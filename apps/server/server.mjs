@@ -17,6 +17,7 @@ import {
 import { recordEvent, stats, saveFeedback, listFeedback } from './lib/insights.mjs';
 import { createWorkerToken, revokeWorkerToken, workerInfo, requireWorker, heartbeat, claimScan, framesZip, submitResult, failScan, cancelScan } from './lib/worker.mjs';
 import { reorientDish } from './lib/dishes.mjs';
+import { configureI18n, languageSettings, saveLanguageSettings, translateMissing, saveCategoryTranslations, exchangeRates } from './lib/i18n.mjs';
 import { configureKiri, kiriInfo, saveKiriSettings, startScan, syncScans, listScans, startScanWatcher, MAX_FRAMES } from './lib/kiri.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -27,6 +28,7 @@ export async function createApp(env = process.env) {
   await initDb(env.DATABASE_URL);
   if (env.SEED !== 'false' && await seedIfEmpty(CARTA_DIR)) console.log('[seed] cargados los platos de demostración');
 
+  configureI18n({ translateUrl: env.TRANSLATE_URL, translateEmail: env.TRANSLATE_EMAIL, ratesUrl: env.RATES_URL });
   configureKiri({ secret: env.SESSION_SECRET, envKey: env.KIRI_API_KEY, baseUrl: env.KIRI_BASE_URL });
   if (env.NODE_ENV !== 'test') startScanWatcher();
   const auth = createAuth({ envPassword: env.ADMIN_PASSWORD, secret: env.SESSION_SECRET });
@@ -47,7 +49,7 @@ export async function createApp(env = process.env) {
   const json = express.json({ limit: '20kb' });
   const upload = multer({
     storage: multer.memoryStorage(),
-    limits: { fileSize: LIMITS.modelBytes, files: 2, fields: 40, fieldSize: 8 * 1024 },
+    limits: { fileSize: LIMITS.modelBytes, files: 2, fields: 120, fieldSize: 8 * 1024 },
   }).fields([{ name: 'photo', maxCount: 1 }, { name: 'model', maxCount: 1 }]);
   const withUpload = (req, res, next) => upload(req, res, (err) => {
     if (!err) return next();
@@ -74,8 +76,13 @@ export async function createApp(env = process.env) {
 
   const sendMenu = wrap(async (req, res) => {
     res.set('Cache-Control', 'no-cache');
-    res.json(await publicMenu());
+    res.json(await publicMenu(typeof req.query.lang === 'string' ? req.query.lang : undefined));
   });
+  app.get('/api/rates', wrap(async (req, res) => {
+    const r = await exchangeRates();
+    res.set('Cache-Control', 'public, max-age=3600');
+    res.json({ base: 'EUR', date: r.date, rates: r.values || {} });
+  }));
   app.get('/api/menu', sendMenu);
   app.get('/menu.json', sendMenu); // la carta lee menu.json: aquí sale de la base de datos
 
@@ -170,6 +177,17 @@ export async function createApp(env = process.env) {
   admin.delete('/worker/token', wrap(async (req, res) => { await revokeWorkerToken(); res.status(204).end(); }));
   admin.post('/scans/:id/cancel', wrap(async (req, res) => { await cancelScan(Number(req.params.id)); res.json({ ok: true }); }));
   admin.post('/dishes/:id/reorient', json, wrap(async (req, res) => res.json(await reorientDish(req.params.id, req.body))));
+  admin.get('/languages', wrap(async (req, res) => res.json(await languageSettings())));
+  admin.put('/languages', json, wrap(async (req, res) => res.json(await saveLanguageSettings(req.body))));
+  admin.put('/categories/i18n', json, wrap(async (req, res) => { await saveCategoryTranslations(req.body); res.json({ ok: true }); }));
+  admin.post('/translate-missing', wrap(async (req, res) => {
+    try {
+      res.json(await translateMissing());
+    } catch (err) {
+      if (err.partial !== undefined) return res.status(err.status || 502).json({ error: err.message, translated: err.partial });
+      throw err;
+    }
+  }));
   admin.get('/settings', wrap(async (req, res) => res.json(await getSettings())));
   admin.put('/settings', json, wrap(async (req, res) => res.json(await saveSettings(req.body))));
   admin.get('/stats', wrap(async (req, res) => res.json(await stats(req.query.days))));

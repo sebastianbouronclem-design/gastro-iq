@@ -142,3 +142,8 @@ model-viewer {
 .btn.ghost-light { background: transparent; color: #fff; border: 1px solid rgba(255,255,255,0.5); }
 .owner-row { display: flex; gap: 8px; padding: 8px 4px 0; }
 body:has(.owner-bar) .chips { top: 54px; }
+
+/* Idioma y moneda */
+.hero-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.lang-select { font: inherit; font-size: 14px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); color: var(--ink); min-height: 40px; max-width: 46%; }
+.fx { font-weight: 400; color: var(--muted); font-size: 0.8em; white-space: nowrap; }

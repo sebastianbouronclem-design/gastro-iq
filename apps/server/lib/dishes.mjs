@@ -4,6 +4,8 @@ import { join } from 'node:path';
 import { q, one, tx } from './db.mjs';
 import { UploadError, savePhoto, saveModel, storeRaw, deleteOrphanMedia, getMedia } from './media.mjs';
 import { toBuffer } from './db.mjs';
+import { BASE_LANG, dictionary, enabledLanguages, parseTranslations, localize, taglineFor } from './i18n.mjs';
+import { getSetting } from './db.mjs';
 
 export const ALLERGENS = {
   gluten: 'Gluten', crustaceos: 'Crustáceos', huevos: 'Huevo', pescado: 'Pescado', cacahuetes: 'Cacahuete',
@@ -103,6 +105,7 @@ async function processFiles(files, f) {
 
 export async function createDish(body, files) {
   const f = parseDishFields(body);
+  const i18n = parseTranslations(body, await enabledLanguages());
   const up = await processFiles(files, f);
   try {
     return await tx(async () => {
@@ -113,11 +116,13 @@ export async function createDish(body, files) {
         `INSERT INTO dishes (id, category_id, name, description, price_cents, ingredients, allergens, portion,
            size_label, width_cm, depth_cm, height_cm, photo_id, model_id, model_status, published, featured, sort)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)`,
+        // i18n se guarda justo después para no alargar la lista de parámetros
         [id, categoryId, f.name, f.description, f.priceCents, f.ingredients, f.allergens, f.portion,
           autoSizeLabel(f, up.model), f.widthCm ?? up.model?.widthCm ?? null, f.depthCm ?? up.model?.depthCm ?? null,
           f.heightCm ?? up.model?.heightCm ?? null, up.photoId ?? null, up.model?.id ?? null, f.modelStatus,
           f.published, f.featured, Number(max) + 1],
       );
+      await q('UPDATE dishes SET i18n = $2 WHERE id = $1', [id, JSON.stringify(i18n)]);
       return { id, model: up.model ? summarizeModel(up.model) : null };
     });
   } catch (err) {
@@ -130,6 +135,9 @@ export async function updateDish(id, body, files) {
   const current = await one('SELECT * FROM dishes WHERE id = $1', [id]);
   if (!current) throw new UploadError('Ese plato no existe', 404);
   const f = parseDishFields(body);
+  const baseChanged = f.name !== current.name || f.description !== current.description
+    || f.portion !== current.portion || (f.sizeLabel && f.sizeLabel !== current.size_label);
+  const i18n = parseTranslations(body, await enabledLanguages(), current.i18n || {}, baseChanged);
   const up = await processFiles(files, f);
   const photoId = up.photoId ?? (f.removePhoto ? null : current.photo_id);
   const modelId = up.model?.id ?? (f.removeModel ? null : current.model_id);
@@ -139,11 +147,11 @@ export async function updateDish(id, body, files) {
       await q(
         `UPDATE dishes SET category_id=$2, name=$3, description=$4, price_cents=$5, ingredients=$6, allergens=$7,
            portion=$8, size_label=$9, width_cm=$10, depth_cm=$11, height_cm=$12, photo_id=$13, model_id=$14,
-           model_status=$15, published=$16, featured=$17, updated_at=now()
+           model_status=$15, published=$16, featured=$17, i18n=$18, updated_at=now()
          WHERE id=$1`,
         [id, categoryId, f.name, f.description, f.priceCents, f.ingredients, f.allergens, f.portion,
           autoSizeLabel(f, up.model), f.widthCm ?? up.model?.widthCm ?? null, f.depthCm ?? up.model?.depthCm ?? null,
-          f.heightCm ?? up.model?.heightCm ?? null, photoId, modelId, f.modelStatus, f.published, f.featured],
+          f.heightCm ?? up.model?.heightCm ?? null, photoId, modelId, f.modelStatus, f.published, f.featured, JSON.stringify(i18n)],
       );
     });
   } catch (err) {
@@ -237,21 +245,41 @@ function dishOut(d) {
   };
 }
 
-/** Carta pública: mismo formato que apps/carta-lab/menu.json, solo platos publicados. */
-export async function publicMenu() {
+/** Carta pública en un idioma: mismo formato que apps/carta-lab/menu.json, solo platos publicados. */
+export async function publicMenu(requestedLang) {
   const settings = await getSettings();
+  const langs = await enabledLanguages();
+  const lang = langs.includes(requestedLang) ? requestedLang : BASE_LANG;
+  const d = await dictionary();
   const categories = await q(
-    `SELECT c.id, c.name FROM categories c
+    `SELECT c.id, c.name, c.i18n FROM categories c
       WHERE EXISTS (SELECT 1 FROM dishes d WHERE d.category_id = c.id AND d.published)
       ORDER BY c.sort, c.name`,
   );
   const dishes = await q('SELECT * FROM dishes WHERE published ORDER BY sort, name');
+  const tagline = await taglineFor(lang);
   return {
     api: true,
-    restaurant: { name: settings.name, tagline: settings.tagline, currency: settings.currency, locale: settings.locale, demo: settings.demo },
-    categories,
-    dishes: dishes.map(dishOut),
-    allergenNames: ALLERGENS,
+    lang,
+    languages: langs.map((code) => ({ code, name: d.languages[code].langName })),
+    showFx: (await getSetting('show_fx')) !== 'false',
+    restaurant: { name: settings.name, tagline: tagline.text, currency: settings.currency, locale: settings.locale, demo: settings.demo },
+    categories: categories.map((c) => ({ id: c.id, name: (lang !== BASE_LANG && c.i18n?.[lang]?.name) || c.name })),
+    dishes: dishes.map((row) => {
+      const base = dishOut(row);
+      const t = localize(row, lang);
+      if (!t.translated) return base;
+      return {
+        ...base,
+        name: t.name || base.name,
+        description: t.description || base.description,
+        portion: t.portion || base.portion,
+        sizeLabel: t.sizeLabel || base.sizeLabel,
+        ingredients: t.ingredients?.length ? t.ingredients : base.ingredients,
+        autoTranslated: t.auto,
+      };
+    }),
+    allergenNames: d.languages[lang].allergenNames,
   };
 }
 
@@ -267,7 +295,7 @@ export async function adminDishes() {
        LEFT JOIN LATERAL (SELECT id, status, error, engine FROM scans WHERE dish_id = d.id ORDER BY id DESC LIMIT 1) s ON true
       ORDER BY c.sort, d.sort, d.name`,
   );
-  const categories = await q('SELECT id, name FROM categories ORDER BY sort, name');
+  const categories = await q('SELECT id, name, i18n FROM categories ORDER BY sort, name');
   return {
     categories,
     allergenNames: ALLERGENS,
@@ -281,6 +309,7 @@ export async function adminDishes() {
       scanError: d.scan_error || null,
       scanEngine: d.scan_engine || null,
       scanId: d.scan_id ? Number(d.scan_id) : null,
+      i18n: d.i18n || {},
       updatedAt: d.updated_at,
     })),
   };

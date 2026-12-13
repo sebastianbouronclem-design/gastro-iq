@@ -5,6 +5,61 @@
 const params = new URLSearchParams(location.search);
 const table = params.get('mesa');
 
+/* ---------- Idioma y moneda ---------- */
+// Idioma: el elegido en la carta (?lang= o guardado) o, si no, el del móvil del visitante.
+// Moneda: el precio oficial es el del restaurante; si el visitante usa otra moneda, se añade un aproximado.
+let dict = null;      // i18n.json
+let lang = 'es';
+let T = {};           // textos del idioma actual
+const t = (key, vars = {}) => String(T[key] ?? dict?.languages?.es?.[key] ?? key).replace(/\{(\w+)\}/g, (_, k) => vars[k] ?? '');
+
+function storedLang() {
+  try { return localStorage.getItem('giq_lang'); } catch { return null; }
+}
+function storeLang(code) {
+  try { localStorage.setItem('giq_lang', code); } catch { /* sin almacenamiento */ }
+}
+
+function pickLang(available) {
+  const codes = available.map((l) => l.code);
+  const wanted = [params.get('lang'), storedLang(), ...(navigator.languages || [navigator.language])].filter(Boolean);
+  for (const w of wanted) {
+    const code = String(w).toLowerCase().slice(0, 2);
+    if (codes.includes(code)) return code;
+  }
+  return codes[0] || 'es';
+}
+
+// Moneda habitual según la región del idioma del navegador (es-MX → MXN, en-US → USD…).
+const REGION_CURRENCY = {
+  US: 'USD', GB: 'GBP', CH: 'CHF', MX: 'MXN', BR: 'BRL', JP: 'JPY', CN: 'CNY', KR: 'KRW', IN: 'INR', CA: 'CAD',
+  AU: 'AUD', NZ: 'NZD', SE: 'SEK', NO: 'NOK', DK: 'DKK', PL: 'PLN', CZ: 'CZK', HU: 'HUF', RO: 'RON', TR: 'TRY',
+  ZA: 'ZAR', IL: 'ILS', SG: 'SGD', HK: 'HKD', TH: 'THB', ID: 'IDR', MY: 'MYR', PH: 'PHP', IS: 'ISK',
+};
+function visitorCurrency() {
+  for (const l of navigator.languages || [navigator.language]) {
+    const region = /[-_]([A-Za-z]{2})$/.exec(l || '')?.[1]?.toUpperCase();
+    if (region && REGION_CURRENCY[region]) return REGION_CURRENCY[region];
+    if (region) return null; // región de la zona euro u otra sin tipo: solo precio oficial
+  }
+  return null;
+}
+
+let fx = null; // { currency, rate }
+async function loadFx(menu) {
+  if (!menu.api || menu.showFx === false) return;
+  const cur = visitorCurrency();
+  if (!cur || cur === (menu.restaurant.currency || 'EUR')) return;
+  try {
+    const r = await fetch('api/rates').then((x) => x.json());
+    if (r.rates?.[cur]) fx = { currency: cur, rate: r.rates[cur] };
+  } catch { /* sin tipo de cambio: solo precio oficial */ }
+}
+
+async function loadDict() {
+  try { dict = await fetch('i18n.json').then((r) => r.json()); } catch { dict = { languages: { es: {} } }; }
+}
+
 function el(tag, attrs = {}, ...children) {
   const node = document.createElement(tag);
   for (const [key, value] of Object.entries(attrs)) {
@@ -22,10 +77,23 @@ function el(tag, attrs = {}, ...children) {
 }
 
 function withTable(url) {
-  if (!table) return url;
   const u = new URL(url, location.href);
-  u.searchParams.set('mesa', table);
+  if (table) u.searchParams.set('mesa', table);
+  if (lang && lang !== 'es') u.searchParams.set('lang', lang);
   return u.pathname.split('/').pop() + u.search;
+}
+
+function languageSwitcher(menu) {
+  if (!menu.languages || menu.languages.length < 2) return null;
+  const select = el('select', { class: 'lang-select', 'aria-label': t('language') },
+    menu.languages.map((l) => el('option', { value: l.code, selected: l.code === lang, text: `${l.code.toUpperCase()} · ${l.name}` })));
+  select.addEventListener('change', () => {
+    storeLang(select.value);
+    const u = new URL(location.href);
+    u.searchParams.set('lang', select.value);
+    location.href = u.toString();
+  });
+  return select;
 }
 
 // En el servidor de Gastro IQ, menu.json sale de la base de datos y lleva "api": true.
@@ -33,10 +101,23 @@ function withTable(url) {
 let apiAvailable = false;
 
 async function loadMenu() {
-  const res = await fetch('menu.json', { cache: 'no-cache' });
+  await loadDict();
+  const static0 = Object.entries(dict.languages || {}).map(([code, l]) => ({ code, name: l.langName }));
+  const guess = pickLang(static0);
+  const res = await fetch(`menu.json?lang=${encodeURIComponent(guess)}`, { cache: 'no-cache' });
   if (!res.ok) throw new Error(`menu.json: ${res.status}`);
-  const menu = await res.json();
+  let menu = await res.json();
   apiAvailable = menu.api === true;
+  // Servidor: solo los idiomas que el restaurante ha activado. Carta estática: solo español.
+  const available = menu.languages || [{ code: 'es', name: 'Español' }];
+  lang = pickLang(available);
+  if (apiAvailable && menu.lang !== lang) {
+    menu = await fetch(`menu.json?lang=${encodeURIComponent(lang)}`, { cache: 'no-cache' }).then((r) => r.json());
+  }
+  if (!apiAvailable) lang = 'es';
+  T = dict.languages?.[lang] || {};
+  document.documentElement.lang = lang;
+  await loadFx(menu);
   return menu;
 }
 
@@ -91,16 +172,22 @@ function track(type, dishId) {
 }
 
 function priceFormatter(menu) {
-  const fmt = new Intl.NumberFormat(menu.restaurant.locale || 'es-ES', {
-    style: 'currency', currency: menu.restaurant.currency || 'EUR',
-  });
-  return (cents) => fmt.format(cents / 100);
+  const locale = T.locale || menu.restaurant.locale || 'es-ES';
+  const fmt = new Intl.NumberFormat(locale, { style: 'currency', currency: menu.restaurant.currency || 'EUR' });
+  const fxFmt = fx ? new Intl.NumberFormat(locale, { style: 'currency', currency: fx.currency, maximumFractionDigits: fx.rate > 50 ? 0 : 2 }) : null;
+  const main = (cents) => fmt.format(cents / 100);
+  main.approx = (cents) => (fxFmt ? `≈ ${fxFmt.format((cents / 100) * fx.rate)}` : null);
+  return main;
+}
+
+function priceNode(price, cents, cls = 'price') {
+  const approx = price.approx(cents);
+  return el('span', { class: cls }, price(cents), approx ? el('small', { class: 'fx', title: t('approx'), text: ` ${approx}` }) : null);
 }
 
 function demoBanner(menu) {
   if (!menu.restaurant.demo) return null;
-  return el('div', { class: 'demo-banner', role: 'note',
-    text: 'Carta de demostración: platos, precios y alérgenos son datos de ejemplo.' });
+  return el('div', { class: 'demo-banner', role: 'note', text: t('demo') });
 }
 
 /* ---------- Página: carta ---------- */
@@ -114,16 +201,16 @@ function renderMenu(menu, root) {
   if (owner) document.body.prepend(ownerBar());
 
   root.append(el('header', { class: 'hero' },
-    el('h1', { text: menu.restaurant.name }),
+    el('div', { class: 'hero-top' }, el('h1', { text: menu.restaurant.name }), languageSwitcher(menu)),
     el('p', { text: menu.restaurant.tagline }),
-    table ? el('span', { class: 'table-tag', text: `Mesa ${table}` }) : null,
+    table ? el('span', { class: 'table-tag', text: t('table', { n: table }) }) : null,
   ));
 
-  const chips = el('nav', { class: 'chips', 'aria-label': 'Categorías' });
+  const chips = el('nav', { class: 'chips', 'aria-label': t('categories') });
   const sections = el('div');
   let active = 'all';
 
-  const categories = [{ id: 'all', name: 'Todo' }, ...menu.categories];
+  const categories = [{ id: 'all', name: t('all') }, ...menu.categories];
   const buttons = categories.map((cat) => {
     const b = el('button', { class: 'chip', type: 'button', 'aria-pressed': String(cat.id === active), text: cat.name });
     b.addEventListener('click', () => {
@@ -144,8 +231,8 @@ function renderMenu(menu, root) {
           el('h3', { text: dish.name }),
           el('p', { class: 'desc', text: dish.description }),
           el('div', { class: 'meta' },
-            el('span', { class: 'price', text: price(dish.priceCents) }),
-            dish.model ? el('span', { class: 'badge-3d', text: '3D · AR' }) : null,
+            priceNode(price, dish.priceCents),
+            dish.model ? el('span', { class: 'badge-3d', text: t('badge3d') }) : null,
           ),
         ),
         thumb,
@@ -176,7 +263,7 @@ function renderMenu(menu, root) {
         el('ul', { class: 'list' }, dishes.map(card)),
       );
     }
-    if (!sections.children.length) sections.append(el('p', { class: 'empty', text: 'No hay platos en esta categoría.' }));
+    if (!sections.children.length) sections.append(el('p', { class: 'empty', text: t('empty') }));
   }
 
   root.append(chips, sections);
@@ -192,13 +279,14 @@ function renderDish(menu, root) {
 
   if (owner) document.body.prepend(ownerBar());
   root.append(el('div', { class: 'topbar' },
-    el('a', { class: 'back', href: withTable('index.html'), text: '← Carta' }),
+    el('a', { class: 'back', href: withTable('index.html'), text: t('back') }),
     owner && params.get('id') ? el('a', { class: 'btn btn-sm', href: editUrl(params.get('id')), text: 'Editar este plato' }) : null,
-    table ? el('span', { class: 'table-tag', text: `Mesa ${table}` }) : null,
+    languageSwitcher(menu),
+    table ? el('span', { class: 'table-tag', text: t('table', { n: table }) }) : null,
   ));
 
   if (!dish) {
-    root.append(el('p', { class: 'error', text: 'Este plato no existe o ya no está en la carta.' }));
+    root.append(el('p', { class: 'error', text: t('notFound') }));
     return;
   }
 
@@ -212,12 +300,12 @@ function renderDish(menu, root) {
 
   if (dish.model) {
     if (dish.modelStatus === 'provisional') {
-      box.append(el('span', { class: 'provisional', text: 'Modelo provisional · no es el plato real' }));
+      box.append(el('span', { class: 'provisional', text: t('provisional') }));
     }
     const viewer = el('model-viewer', {
       src: dish.model,
       poster: dish.poster,
-      alt: `Modelo 3D de ${dish.name}`,
+      alt: t('model3dOf', { name: dish.name }),
       ar: true,
       'ar-modes': 'webxr scene-viewer quick-look',
       'ar-scale': 'fixed',           // tamaño real: el modelo está en metros
@@ -230,12 +318,12 @@ function renderDish(menu, root) {
       'camera-orbit': '30deg 62deg auto',
       loading: 'eager',
     });
-    const arButton = el('button', { class: 'btn ar-btn', slot: 'ar-button', type: 'button', text: 'Ver en mi mesa' });
+    const arButton = el('button', { class: 'btn ar-btn', slot: 'ar-button', type: 'button', text: t('viewOnTable') });
     viewer.append(arButton);
 
     viewer.addEventListener('load', () => {
       if (!viewer.canActivateAR) {
-        note.textContent = 'Tu móvil o navegador no permite AR aquí. Puedes girar y acercar el plato con el dedo.';
+        note.textContent = t('noAR');
         note.hidden = false;
       }
     });
@@ -244,7 +332,7 @@ function renderDish(menu, root) {
       if (e.detail.status === 'session-started') track('ar_session', dish.id);
       if (e.detail.status === 'failed') {
         track('model_error', dish.id);
-        note.textContent = 'No se pudo abrir la realidad aumentada. Prueba con buena luz y apuntando a la mesa.';
+        note.textContent = t('arFailed');
         note.hidden = false;
       }
     });
@@ -254,7 +342,7 @@ function renderDish(menu, root) {
       arButton.remove();
       track('model_error', dish.id);
       if (dish.poster) box.append(el('img', { class: 'fallback', src: dish.poster, alt: dish.name }));
-      note.textContent = 'No se pudo cargar el modelo 3D en este dispositivo. Te mostramos la foto.';
+      note.textContent = t('modelFailed');
       note.hidden = false;
     });
     box.append(viewer);
@@ -264,8 +352,8 @@ function renderDish(menu, root) {
 
   const names = menu.allergenNames || {};
   const facts = el('dl', { class: 'facts' },
-    el('div', { class: 'fact' }, el('dt', { text: 'Ración' }), el('dd', { text: dish.portion || '—' })),
-    el('div', { class: 'fact' }, el('dt', { text: 'Tamaño' }),
+    el('div', { class: 'fact' }, el('dt', { text: t('portion') }), el('dd', { text: dish.portion || '—' })),
+    el('div', { class: 'fact' }, el('dt', { text: t('size') }),
       el('dd', { text: dish.sizeLabel || '—' })),
   );
 
@@ -274,20 +362,21 @@ function renderDish(menu, root) {
     note,
     el('div', { class: 'dish-head' },
       el('h1', { text: dish.name }),
-      el('span', { class: 'price', text: price(dish.priceCents) }),
+      priceNode(price, dish.priceCents),
     ),
     el('p', { class: 'dish-desc', text: dish.description }),
+    dish.autoTranslated ? el('p', { class: 'small', text: t('autoTranslated') }) : null,
     facts,
     el('section', { class: 'block' },
-      el('h2', { text: 'Alérgenos' }),
+      el('h2', { text: t('allergens') }),
       dish.allergens?.length
         ? el('ul', { class: 'tags allergens' }, dish.allergens.map((a) => el('li', { text: names[a] || a })))
-        : el('p', { class: 'small', text: 'Sin alérgenos declarados.' }),
-      el('p', { class: 'small', text: 'Información facilitada por el restaurante. Si tienes una alergia, consulta siempre al personal.' }),
+        : el('p', { class: 'small', text: t('noAllergens') }),
+      el('p', { class: 'small', text: t('allergenNote') }),
     ),
     dish.ingredients?.length
       ? el('section', { class: 'block' },
-          el('h2', { text: 'Ingredientes' }),
+          el('h2', { text: t('ingredients') }),
           el('ul', { class: 'tags' }, dish.ingredients.map((i) => el('li', { text: i }))),
         )
       : null,
@@ -304,5 +393,5 @@ loadMenu()
   })
   .catch((err) => {
     console.error(err);
-    root.replaceChildren(el('p', { class: 'error', text: 'No se pudo cargar la carta. Revisa tu conexión y vuelve a intentarlo.' }));
+    root.replaceChildren(el('p', { class: 'error', text: t('loadError') }));
   });

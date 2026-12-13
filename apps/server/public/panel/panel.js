@@ -152,7 +152,7 @@ async function route() {
 /* ---------------- Platos ---------------- */
 
 async function renderDishes(flash) {
-  state.data = await api('/api/admin/dishes');
+  [state.data, state.langs] = await Promise.all([api('/api/admin/dishes'), api('/api/admin/languages').catch(() => null)]);
   const { dishes } = state.data;
   const wrap = el('section');
   wrap.append(el('div', { class: 'head' },
@@ -310,6 +310,26 @@ function openForm(dish) {
       el('button', { class: 'btn ghost small', type: 'button', text: 'Está tumbado', onclick: () => reorient({ up: 'z' }, 'levantado') }),
       el('button', { class: 'btn ghost small', type: 'button', text: 'Está boca abajo', onclick: () => reorient({ flip: true }, 'girado') }))) : null;
 
+  const otherLangs = (state.langs?.languages || []).filter((l) => l !== 'es');
+  const langName = (code) => state.langs?.supported?.find((x) => x.code === code)?.name || code;
+  const trBlocks = otherLangs.map((code) => {
+    const tr = dish?.i18n?.[code] || {};
+    const inp = (field, attrs = {}) => {
+      const val = field === 'ingredients' ? (tr.ingredients || []).join(', ') : (tr[field] || '');
+      if (attrs.multiline) { const ta = el('textarea', { name: `tr_${code}_${field}`, maxlength: 600 }); ta.value = val; return ta; }
+      return el('input', { type: 'text', name: `tr_${code}_${field}`, maxlength: 120, value: val });
+    };
+    return el('fieldset', {},
+      el('legend', { text: `${langName(code)}${tr.auto ? ' · traducción automática' : ''}` }),
+      el('div', { class: 'grid' },
+        field('Nombre', inp('name')), field('Descripción', inp('description', { multiline: true })),
+        field('Ingredientes', inp('ingredients'), 'Separados por comas'), field('Ración', inp('portion'))));
+  });
+  const translations = otherLangs.length ? el('details', { class: 'card' },
+    el('summary', { text: `Traducciones (${otherLangs.map((c) => c.toUpperCase()).join(', ')})` }),
+    el('p', { class: 'hint', text: 'Si dejas un idioma vacío, se usa el español. En Ajustes y QR puedes traducir automáticamente todo lo que falte y después revisarlo aquí. Si cambias el texto en español, las traducciones automáticas se borran para volver a generarlas.' }),
+    el('div', { class: 'grid' }, trBlocks)) : null;
+
   const msg = el('div');
   const bar = el('span');
   const progress = el('div', { class: 'progress', hidden: true }, bar);
@@ -353,6 +373,7 @@ function openForm(dish) {
         el('div', { class: 'row' }, up, flip),
         editing ? el('button', { class: 'btn', type: 'button', text: '📹 Escanear en 3D con la cámara (KIRI)', onclick: () => renderScan(dish) }) : el('p', { class: 'hint', text: 'Para escanearlo con la cámara, guarda primero el plato y pulsa «3D» en la lista.' }),
         el('a', { href: '/guia.html', target: '_blank', rel: 'noopener', text: 'Cómo escanear un plato' }))),
+    translations,
     msg, progress, progressText,
     el('div', { class: 'row end sticky-save' }, submit),
   );
@@ -543,11 +564,13 @@ async function renderSettings() {
     } catch (err) { pwMsg.append(notice('error', err.message)); }
   });
 
+  const langCard = await renderLanguageSettings();
   const kiriForm = await renderKiriSettings();
   const workerCard = await renderWorkerSettings();
   return el('section', { class: 'stack' },
     el('h1', { text: 'Ajustes y QR' }),
     form,
+    langCard,
     workerCard,
     kiriForm,
     el('div', { class: 'card grid qr' },
@@ -769,6 +792,65 @@ const scanBadge = (d) => {
   return el('span', { class: `badge ${l[1]}`, title: d.scanError || '', text: d.scanStatus === 'fallido' ? l[0] : `${l[0]} (${who})` });
 };
 
+async function renderLanguageSettings() {
+  const cfg = await api('/api/admin/languages');
+  const data = await api('/api/admin/dishes');
+  const msg = el('div');
+  const boxes = cfg.supported.map((l) => el('label', { class: 'check' },
+    el('input', { type: 'checkbox', value: l.code, checked: cfg.languages.includes(l.code), disabled: l.code === 'es' }), l.name));
+  const showFx = el('input', { type: 'checkbox', checked: cfg.showFx });
+  const others = cfg.languages.filter((c) => c !== 'es');
+
+  const taglineInputs = others.map((code) => [code, el('input', { type: 'text', maxlength: 140, value: cfg.taglineI18n?.[code]?.text || '' })]);
+  const catRows = data.categories.map((c) => [c, others.map((code) => [code, el('input', { type: 'text', maxlength: 60, value: c.i18n?.[code]?.name || '', 'aria-label': `${c.name} (${code})` })])]);
+
+  const save = async () => {
+    const languages = boxes.map((b) => b.querySelector('input')).filter((i) => i.checked).map((i) => i.value);
+    await api('/api/admin/languages', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
+      languages, showFx: showFx.checked, taglineI18n: Object.fromEntries(taglineInputs.map(([code, i]) => [code, i.value])),
+    }) });
+    if (catRows.length && others.length) {
+      await api('/api/admin/categories/i18n', { method: 'PUT', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(Object.fromEntries(catRows.map(([c, ins]) => [c.id, Object.fromEntries(ins.map(([code, i]) => [code, i.value]))]))) });
+    }
+  };
+
+  const translateBtn = el('button', { class: 'btn', type: 'button', text: 'Traducir automáticamente lo que falta', disabled: !others.length });
+  translateBtn.addEventListener('click', async () => {
+    translateBtn.disabled = true;
+    msg.replaceChildren(notice('info', 'Traduciendo… puede tardar un minuto.'));
+    try {
+      await save();
+      const r = await api('/api/admin/translate-missing', { method: 'POST' });
+      state.tab = 'ajustes'; await route();
+      view.lastElementChild.prepend(notice('ok', `Listo: ${r.translated} textos traducidos. Revísalos en cada plato (Editar → Traducciones).`));
+    } catch (err) {
+      msg.replaceChildren(notice('error', err.message));
+      translateBtn.disabled = false;
+    }
+  });
+
+  const form = el('form', { class: 'card grid' },
+    el('h2', { text: 'Idiomas y moneda' }),
+    el('p', { class: 'hint', text: 'La carta se abre en el idioma del móvil de cada cliente (si está activado aquí) y tiene un selector de idioma. Los textos de la interfaz y los alérgenos ya están traducidos; los de tus platos los escribes tú o usas la traducción automática gratuita y la revisas.' }),
+    el('div', { class: 'checks' }, boxes),
+    el('label', { class: 'check' }, showFx, 'Mostrar precio aproximado en la moneda del cliente (p. ej. ≈ 14,60 US$). El precio oficial sigue en euros.'),
+    others.length ? el('details', {},
+      el('summary', { text: 'Subtítulo y categorías traducidos' }),
+      el('div', { class: 'grid' },
+        taglineInputs.map(([code, i]) => field(`Subtítulo (${code.toUpperCase()})`, i)),
+        catRows.map(([c, ins]) => el('fieldset', {}, el('legend', { text: c.name }), el('div', { class: 'cols' }, ins.map(([code, i]) => field(code.toUpperCase(), i))))))) : null,
+    msg,
+    el('div', { class: 'row end' }, translateBtn, el('button', { class: 'btn ghost', type: 'submit', text: 'Guardar' })),
+  );
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try { await save(); state.tab = 'ajustes'; await route(); view.lastElementChild.prepend(notice('ok', 'Idiomas guardados.')); }
+    catch (err) { msg.replaceChildren(notice('error', err.message)); }
+  });
+  return form;
+}
+
 async function renderWorkerSettings() {
   const w = await workerStatus();
   const msg = el('div');
@@ -880,7 +962,7 @@ async function start() {
   if (hash.edit || hash.add) {
     history.replaceState(null, '', location.pathname);
     try {
-      state.data = await api('/api/admin/dishes');
+      [state.data, state.langs] = await Promise.all([api('/api/admin/dishes'), api('/api/admin/languages').catch(() => null)]);
       const dish = hash.edit ? state.data.dishes.find((d) => d.id === hash.edit) : null;
       if (hash.add || dish) { openForm(dish || undefined); return; }
     } catch { /* si falla, se muestra la lista */ }

@@ -87,6 +87,14 @@ npm test        # pruebas de la API
 
 En el plan gratuito de Render el servicio se duerme tras unos 15 minutos sin visitas: la primera visita después tarda alrededor de un minuto en responder.
 
+## Idiomas y moneda
+
+- **Idiomas:** español, inglés, francés, alemán, italiano y portugués. El restaurante activa los que quiera en *Panel → Ajustes y QR → Idiomas y moneda* (por defecto español e inglés).
+- **Qué idioma ve cada cliente:** el elegido en el selector de la carta (se recuerda en su móvil) o, si no, el idioma de su móvil, si está activado. Si no, español. No se usa la IP: el idioma del móvil acierta mejor con turistas y no hace falta enviar datos del cliente a terceros.
+- **Textos fijos** (botones, avisos, alérgenos): traducidos a mano en `apps/carta-lab/i18n.json`. Los alérgenos no se traducen nunca con traductor automático.
+- **Textos del restaurante** (platos, categorías, subtítulo): se escriben en *Editar → Traducciones* o con *Traducir automáticamente lo que falta* (MyMemory, gratis, con límite diario: unos 5.000 caracteres al día sin registro, o más con la variable `TRANSLATE_EMAIL`). Lo escrito a mano no se sobrescribe; si cambia el texto en español, las traducciones automáticas de ese plato se descartan para regenerarlas.
+- **Moneda:** el precio oficial es siempre el del restaurante (EUR). Si la región del móvil usa otra moneda (en-US → USD, en-GB → GBP, es-MX → MXN…), se añade un aproximado con los tipos de referencia diarios del Banco Central Europeo (`/api/rates`, caché de 12 h). Se puede desactivar en el panel.
+
 ## Escaneo 3D gratis con tu ordenador (Meshroom)
 
 El motor 3D principal es **gratuito**: el propietario graba el plato desde el panel (cámara o vídeo, 20–100 fotos) y elige *Mi ordenador*. Las fotos esperan en la base de datos hasta que el programa de [`workers/reconstruction`](workers/reconstruction/LEEME.md), que corre en un ordenador con GPU NVIDIA, las recoge, las procesa con **Meshroom** (AliceVision, MPL-2.0), convierte el resultado a GLB, lo aligera (≈150.000 triángulos, texturas WebP de 2048 px) y lo devuelve. El servidor lo ajusta al tamaño real, lo pone en el plato y borra las fotos.

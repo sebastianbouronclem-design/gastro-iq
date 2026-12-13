@@ -91,3 +91,7 @@ CREATE TABLE IF NOT EXISTS scan_frames (
   bytes   bytea NOT NULL,
   PRIMARY KEY (scan_id, idx)
 );
+
+-- Traducciones del restaurante por idioma: {"en": {"name": "...", "description": "...", "auto": true}, ...}
+ALTER TABLE dishes ADD COLUMN IF NOT EXISTS i18n jsonb NOT NULL DEFAULT '{}';
+ALTER TABLE categories ADD COLUMN IF NOT EXISTS i18n jsonb NOT NULL DEFAULT '{}';
