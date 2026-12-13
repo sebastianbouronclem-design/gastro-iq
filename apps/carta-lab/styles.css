@@ -132,3 +132,13 @@ model-viewer {
 @media (prefers-reduced-motion: reduce) {
   * { scroll-behavior: auto !important; transition: none !important; animation: none !important; }
 }
+
+/* Modo propietario (solo visible con sesión iniciada) */
+.owner-bar { position: sticky; top: 0; z-index: 20; display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  flex-wrap: wrap; padding: 8px 16px; background: var(--ink); color: #fff; font-size: 14px; }
+.owner-actions { display: flex; gap: 8px; }
+.btn.btn-sm { min-height: 38px; padding: 0 14px; font-size: 14px; text-decoration: none; }
+.btn.ghost { background: transparent; color: var(--ink); border: 1px solid var(--line); }
+.btn.ghost-light { background: transparent; color: #fff; border: 1px solid rgba(255,255,255,0.5); }
+.owner-row { display: flex; gap: 8px; padding: 8px 4px 0; }
+body:has(.owner-bar) .chips { top: 54px; }

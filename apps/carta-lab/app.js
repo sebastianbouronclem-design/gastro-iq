@@ -11,6 +11,7 @@ function el(tag, attrs = {}, ...children) {
     if (value === undefined || value === null || value === false) continue;
     if (key === 'class') node.className = value;
     else if (key === 'text') node.textContent = value;
+    else if (key.startsWith('on') && typeof value === 'function') node.addEventListener(key.slice(2), value);
     else node.setAttribute(key, value === true ? '' : value);
   }
   for (const child of children.flat()) {
@@ -39,9 +40,45 @@ async function loadMenu() {
   return menu;
 }
 
+// Modo propietario: si quien abre la carta ha entrado en el panel (cookie de sesión), ve botones para
+// editar, ocultar y añadir platos. Quien escanea el QR no tiene sesión y solo ve la carta.
+let owner = false;
+
+async function checkOwner() {
+  if (!apiAvailable) return false;
+  try {
+    const s = await fetch('/api/admin/session', { cache: 'no-store', credentials: 'same-origin' }).then((r) => r.json());
+    return s.loggedIn === true;
+  } catch {
+    return false;
+  }
+}
+
+const here = () => location.pathname + location.search;
+const editUrl = (id) => `/panel/#editar=${encodeURIComponent(id)}&volver=${encodeURIComponent(here())}`;
+
+function ownerBar() {
+  return el('div', { class: 'owner-bar', role: 'region', 'aria-label': 'Modo edición' },
+    el('span', { text: 'Modo edición · solo tú ves estos botones' }),
+    el('div', { class: 'owner-actions' },
+      el('a', { class: 'btn btn-sm', href: `/panel/#nuevo&volver=${encodeURIComponent(here())}`, text: '+ Añadir plato' }),
+      el('a', { class: 'btn btn-sm ghost-light', href: '/panel/', text: 'Panel' }),
+    ),
+  );
+}
+
+async function hideDish(dish, item) {
+  const res = await fetch(`/api/admin/dishes/${encodeURIComponent(dish.id)}/published`, {
+    method: 'PATCH', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ published: false }),
+  });
+  if (!res.ok) throw new Error('No se pudo ocultar');
+  item.remove();
+}
+
 // Medición anónima: solo el tipo de acción, el plato y la mesa. Sin cookies ni datos personales.
+// Las visitas del propietario no se cuentan.
 function track(type, dishId) {
-  if (!apiAvailable) return;
+  if (!apiAvailable || owner) return;
   try {
     fetch('api/events', {
       method: 'POST',
@@ -73,6 +110,7 @@ function renderMenu(menu, root) {
 
   const banner = demoBanner(menu);
   if (banner) document.body.prepend(banner);
+  if (owner) document.body.prepend(ownerBar());
 
   root.append(el('header', { class: 'hero' },
     el('h1', { text: menu.restaurant.name }),
@@ -99,7 +137,7 @@ function renderMenu(menu, root) {
   function card(dish) {
     const thumb = el('div', { class: 'thumb', role: 'img', 'aria-label': dish.name });
     if (dish.poster) thumb.style.backgroundImage = `url("${encodeURI(dish.poster)}")`;
-    return el('li', {},
+    const item = el('li', {},
       el('a', { class: 'card', href: withTable(`plato.html?id=${encodeURIComponent(dish.id)}`) },
         el('div', {},
           el('h3', { text: dish.name }),
@@ -111,7 +149,18 @@ function renderMenu(menu, root) {
         ),
         thumb,
       ),
+      owner ? el('div', { class: 'owner-row' },
+        el('a', { class: 'btn btn-sm', href: editUrl(dish.id), text: 'Editar' }),
+        el('button', {
+          class: 'btn btn-sm ghost', type: 'button', text: 'Ocultar',
+          onclick: async (e) => {
+            const btn = e.currentTarget;
+            btn.disabled = true;
+            try { await hideDish(dish, item); } catch { btn.disabled = false; btn.textContent = 'Reintentar'; }
+          },
+        })) : null,
     );
+    return item;
   }
 
   function draw() {
@@ -139,8 +188,10 @@ function renderDish(menu, root) {
   const price = priceFormatter(menu);
   const dish = menu.dishes.find((d) => d.id === params.get('id'));
 
+  if (owner) document.body.prepend(ownerBar());
   root.append(el('div', { class: 'topbar' },
     el('a', { class: 'back', href: withTable('index.html'), text: '← Carta' }),
+    owner && params.get('id') ? el('a', { class: 'btn btn-sm', href: editUrl(params.get('id')), text: 'Editar este plato' }) : null,
     table ? el('span', { class: 'table-tag', text: `Mesa ${table}` }) : null,
   ));
 
@@ -245,7 +296,10 @@ function renderDish(menu, root) {
 
 const root = document.getElementById('app');
 loadMenu()
-  .then((menu) => (document.body.dataset.page === 'dish' ? renderDish : renderMenu)(menu, root))
+  .then(async (menu) => {
+    owner = await checkOwner();
+    (document.body.dataset.page === 'dish' ? renderDish : renderMenu)(menu, root);
+  })
   .catch((err) => {
     console.error(err);
     root.replaceChildren(el('p', { class: 'error', text: 'No se pudo cargar la carta. Revisa tu conexión y vuelve a intentarlo.' }));

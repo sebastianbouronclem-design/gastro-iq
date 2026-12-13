@@ -9,10 +9,10 @@ import QRCode from 'qrcode';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { initDb, q } from './lib/db.mjs';
-import { createAuth, rateLimit, sameOrigin } from './lib/auth.mjs';
+import { createAuth, rateLimit, sameOrigin, AuthError } from './lib/auth.mjs';
 import { UploadError, LIMITS, getMedia } from './lib/media.mjs';
 import {
-  publicMenu, adminDishes, createDish, updateDish, deleteDish, getSettings, saveSettings, seedIfEmpty,
+  publicMenu, adminDishes, createDish, updateDish, deleteDish, setPublished, getSettings, saveSettings, seedIfEmpty,
 } from './lib/dishes.mjs';
 import { recordEvent, stats, saveFeedback, listFeedback } from './lib/insights.mjs';
 
@@ -24,7 +24,7 @@ export async function createApp(env = process.env) {
   await initDb(env.DATABASE_URL);
   if (env.SEED !== 'false' && await seedIfEmpty(CARTA_DIR)) console.log('[seed] cargados los platos de demostración');
 
-  const auth = createAuth({ password: env.ADMIN_PASSWORD, secret: env.SESSION_SECRET });
+  const auth = createAuth({ envPassword: env.ADMIN_PASSWORD, secret: env.SESSION_SECRET });
   const app = express();
   app.set('trust proxy', 1);
   app.disable('x-powered-by');
@@ -90,21 +90,33 @@ export async function createApp(env = process.env) {
 
   // ---------- Panel ----------
   const loginLimit = rateLimit({ windowMs: 15 * 60_000, max: 10, message: 'Demasiados intentos. Espera 15 minutos.' });
-  app.post('/api/admin/login', loginLimit, json, (req, res) => {
+  app.post('/api/admin/login', loginLimit, json, wrap(async (req, res) => {
     if (!auth.enabled) return res.status(503).json({ error: 'El panel no está configurado.' });
     if (!sameOrigin(req)) return res.status(403).json({ error: 'Petición rechazada.' });
-    if (!auth.checkPassword(req.body?.password)) return res.status(401).json({ error: 'Contraseña incorrecta' });
+    if (!await auth.checkPassword(req.body?.password)) return res.status(401).json({ error: 'Contraseña incorrecta' });
     auth.issue(res, req.secure);
     res.json({ ok: true });
-  });
+  }));
+  app.post('/api/admin/setup', rateLimit({ windowMs: 15 * 60_000, max: 10, message: 'Demasiados intentos. Espera 15 minutos.' }), json, wrap(async (req, res) => {
+    if (!auth.enabled) return res.status(503).json({ error: 'El panel no está configurado.' });
+    if (!sameOrigin(req)) return res.status(403).json({ error: 'Petición rechazada.' });
+    await auth.setup(req.body?.code, req.body?.password);
+    auth.issue(res, req.secure);
+    res.json({ ok: true });
+  }));
   app.post('/api/admin/logout', (req, res) => { auth.clear(res); res.json({ ok: true }); });
-  app.get('/api/admin/session', (req, res) => res.json({ enabled: auth.enabled, loggedIn: auth.valid(req) }));
+  app.get('/api/admin/session', wrap(async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    res.json({ enabled: auth.enabled, loggedIn: auth.valid(req), needsSetup: auth.enabled && !await auth.configured() });
+  }));
 
   const admin = express.Router();
   admin.use(auth.requireAdmin);
   admin.get('/dishes', wrap(async (req, res) => res.json(await adminDishes())));
   admin.post('/dishes', withUpload, wrap(async (req, res) => res.status(201).json(await createDish(req.body, req.files))));
   admin.put('/dishes/:id', withUpload, wrap(async (req, res) => res.json(await updateDish(req.params.id, req.body, req.files))));
+  admin.patch('/dishes/:id/published', json, wrap(async (req, res) => res.json(await setPublished(req.params.id, req.body?.published === true))));
+  admin.post('/password', rateLimit({ windowMs: 15 * 60_000, max: 10, message: 'Demasiados intentos. Espera 15 minutos.' }), json, wrap(async (req, res) => { await auth.changePassword(req.body?.current, req.body?.next); res.json({ ok: true }); }));
   admin.delete('/dishes/:id', wrap(async (req, res) => { await deleteDish(req.params.id); res.status(204).end(); }));
   admin.get('/settings', wrap(async (req, res) => res.json(await getSettings())));
   admin.put('/settings', json, wrap(async (req, res) => res.json(await saveSettings(req.body))));
@@ -129,7 +141,7 @@ export async function createApp(env = process.env) {
   // ---------- Errores ----------
   // eslint-disable-next-line no-unused-vars
   app.use((err, req, res, next) => {
-    if (err instanceof UploadError) return res.status(err.status).json({ error: err.message });
+    if (err instanceof UploadError || err instanceof AuthError) return res.status(err.status).json({ error: err.message });
     if (err?.type === 'entity.too.large') return res.status(413).json({ error: 'Petición demasiado grande' });
     if (err?.type === 'entity.parse.failed') return res.status(400).json({ error: 'Datos no válidos' });
     console.error('[error]', req.method, req.path, err);

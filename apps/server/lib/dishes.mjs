@@ -154,6 +154,12 @@ export async function updateDish(id, body, files) {
   return { id, model: up.model ? summarizeModel(up.model) : null };
 }
 
+export async function setPublished(id, published) {
+  const rows = await q('UPDATE dishes SET published = $2, updated_at = now() WHERE id = $1 RETURNING id, published', [id, published]);
+  if (!rows.length) throw new UploadError('Ese plato no existe', 404);
+  return rows[0];
+}
+
 export async function deleteDish(id) {
   const current = await one('SELECT photo_id, model_id FROM dishes WHERE id = $1', [id]);
   if (!current) throw new UploadError('Ese plato no existe', 404);

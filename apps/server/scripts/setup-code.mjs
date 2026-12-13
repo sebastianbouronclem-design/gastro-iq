@@ -1,0 +1,11 @@
+#!/usr/bin/env node
+// Genera un enlace de activación de un solo uso para que el propietario cree (o recupere) su contraseña.
+// Anula la contraseña actual. Uso:  DATABASE_URL=... PUBLIC_URL=https://gastro-iq.onrender.com node scripts/setup-code.mjs
+import { initDb, closeDb } from '../lib/db.mjs';
+import { createSetupCode } from '../lib/auth.mjs';
+
+await initDb(process.env.DATABASE_URL);
+const code = await createSetupCode();
+await closeDb();
+const base = (process.env.PUBLIC_URL || 'https://gastro-iq.onrender.com').replace(/\/$/, '');
+console.log(`Enlace de activación (un solo uso):\n${base}/panel/#codigo=${code}`);

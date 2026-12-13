@@ -52,6 +52,19 @@ export async function tx(fn) {
   }
 }
 
+export async function getSetting(key) {
+  const row = await one('SELECT value FROM settings WHERE key = $1', [key]);
+  return row ? row.value : null;
+}
+
+export async function setSetting(key, value) {
+  await q('INSERT INTO settings (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value', [key, value]);
+}
+
+export async function deleteSetting(key) {
+  await q('DELETE FROM settings WHERE key = $1', [key]);
+}
+
 export async function closeDb() {
   if (impl) await impl.close();
   impl = null;

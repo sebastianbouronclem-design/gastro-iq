@@ -53,11 +53,24 @@ En producción corre gratis en **Render** (servicio web) con la base de datos en
 | Ruta | Qué es |
 | --- | --- |
 | `/` | Carta pública con los platos publicados (`?mesa=4` para el QR de una mesa) |
-| `/panel/` | Panel con contraseña: alta, edición y borrado de platos; subida de foto y modelo GLB; estadísticas; cuestionarios; QR por mesa |
+| `/panel/` | Panel con contraseña: añadir, editar, ocultar y borrar platos; foto con la cámara o de la galería; modelo GLB; estadísticas; cuestionarios; QR por mesa |
 | `/guia.html` | Guía de escaneo |
 | `/restaurantes.html` | Página y cuestionario para restaurantes |
 
-Variables de entorno: `DATABASE_URL` (Neon), `ADMIN_PASSWORD` (contraseña del panel, la pone el propietario), `SESSION_SECRET` (secreto aleatorio), `PUBLIC_URL` (opcional, para los QR).
+**Quién puede hacer qué**
+
+- **Quien escanea el QR** solo ve la carta: no hay botones de edición y la API de administración rechaza cualquier cambio sin sesión.
+- **El propietario** entra una vez en `/panel/` desde su móvil (la sesión dura 90 días). A partir de ahí, al abrir la carta ve una barra «Modo edición» con *Añadir plato*, y en cada plato *Editar* y *Ocultar*. Sus visitas no cuentan en las estadísticas.
+
+**Contraseña.** La crea el propio propietario con un enlace de activación de un solo uso (`/panel/#codigo=…`). Para generar uno nuevo (primera vez o contraseña olvidada; anula la anterior):
+
+```bash
+cd apps/server && DATABASE_URL="postgres://…" PUBLIC_URL=https://gastro-iq.onrender.com node scripts/setup-code.mjs
+```
+
+Después se puede cambiar en *Panel → Ajustes y QR*. Alternativa: fijarla con la variable `ADMIN_PASSWORD` en el servidor (tiene prioridad).
+
+Variables de entorno: `DATABASE_URL` (Neon), `SESSION_SECRET` (secreto aleatorio), `PUBLIC_URL` (opcional, para los QR), `ADMIN_PASSWORD` (opcional).
 
 Al subir un modelo se exige la medida real (diámetro o lado mayor, en cm): el servidor lo orienta, lo escala a tamaño real, lo apoya en el suelo y lo optimiza (texturas WebP, máximo 8 MB). Las fotos se reducen a 1200 px en WebP y se les quitan los metadatos (GPS incluido).
 
@@ -65,7 +78,7 @@ En local, sin base de datos externa:
 
 ```bash
 cd apps/server && npm install
-npm run dev     # http://localhost:3000 · panel en /panel/ con contraseña «dev»
+npm run dev     # http://localhost:3000 · panel en /panel/ con contraseña «dev» (fijada con ADMIN_PASSWORD)
 npm test        # pruebas de la API
 ```
 
