@@ -12,3 +12,4 @@ Lee esto antes de tocar el repositorio.
 8. No declares nada terminado sin evidencia. Distingue pruebas automáticas, manuales, físicas y pendientes.
 9. Ramas: `main` estable, `feature/*` y `fix/*` para cambios. Commits pequeños y descriptivos. No sobrescribas trabajo ajeno.
 10. Antes de subir cambios del servidor: `cd apps/server && npm test` (PGlite en memoria, sin base de datos externa).
+11. Motor 3D principal: el ordenador del propietario con Meshroom (`workers/reconstruction`). El programa se ejecuta fuera del servidor y habla con él solo por `/api/worker/*` con su clave propia.

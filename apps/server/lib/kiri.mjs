@@ -148,6 +148,7 @@ const num = (v) => {
 };
 
 export async function startScan(dishId, body, frames) {
+  const engine = body.engine === 'kiri' ? 'kiri' : 'local';
   const dish = await one('SELECT id FROM dishes WHERE id = $1', [dishId]);
   if (!dish) throw new UploadError('Ese plato no existe', 404);
   const widthCm = num(body.widthCm);
@@ -160,17 +161,30 @@ export async function startScan(dishId, body, frames) {
     const png = b.subarray(0, 4).toString('latin1') === '\x89PNG';
     if (!jpeg && !png) throw new UploadError('Todas las fotos deben ser JPG o PNG.');
   }
+  const busy = await one(`SELECT id FROM scans WHERE dish_id = $1 AND status IN ('enviando', 'en_cola', 'procesando')`, [dishId]);
+  if (busy) throw new UploadError('Este plato ya tiene un escaneo en proceso. Espera a que termine.', 409);
+
+  if (engine === 'local') {
+    // Gratis: las fotos esperan en la base de datos hasta que el ordenador del propietario las procesa.
+    const [{ id }] = await q(
+      `INSERT INTO scans (dish_id, engine, status, frames, width_cm, depth_cm, height_cm) VALUES ($1, 'local', 'en_cola', $2, $3, $4, $5) RETURNING id`,
+      [dishId, frames.length, widthCm, num(body.depthCm), num(body.heightCm)],
+    );
+    for (const [i, f] of frames.entries()) {
+      await q('INSERT INTO scan_frames (scan_id, idx, bytes) VALUES ($1, $2, $3)', [id, i, f.buffer]);
+    }
+    return { id, status: 'en_cola', engine };
+  }
+
   const key = await apiKey();
   if (!key) throw new UploadError('Falta conectar KIRI Engine: añade tu clave de API en Panel → Ajustes.', 409);
   const limit = await monthlyLimit();
   if (await usedThisMonth() >= limit) {
     throw new UploadError(`Has llegado al límite de ${limit} escaneos este mes. Puedes cambiarlo en Panel → Ajustes.`, 429);
   }
-  const busy = await one(`SELECT id FROM scans WHERE dish_id = $1 AND status IN ('enviando', 'en_cola', 'procesando')`, [dishId]);
-  if (busy) throw new UploadError('Este plato ya tiene un escaneo en proceso. Espera a que termine.', 409);
 
   const [{ id }] = await q(
-    `INSERT INTO scans (dish_id, status, frames, width_cm, depth_cm, height_cm) VALUES ($1, 'enviando', $2, $3, $4, $5) RETURNING id`,
+    `INSERT INTO scans (dish_id, engine, status, frames, width_cm, depth_cm, height_cm) VALUES ($1, 'kiri', 'enviando', $2, $3, $4, $5) RETURNING id`,
     [dishId, frames.length, widthCm, num(body.depthCm), num(body.heightCm)],
   );
 
@@ -186,7 +200,7 @@ export async function startScan(dishId, body, frames) {
     if (!data?.serialize) throw new KiriError('KIRI no devolvió el identificador del escaneo.');
     await q(`UPDATE scans SET serialize = $2, status = 'en_cola', updated_at = now() WHERE id = $1`, [id, String(data.serialize)]);
     pendingHint = true;
-    return { id, status: 'en_cola' };
+    return { id, status: 'en_cola', engine };
   } catch (err) {
     await q(`UPDATE scans SET status = 'fallido', error = $2, updated_at = now() WHERE id = $1`, [id, err.message]);
     throw new UploadError(err.message, err.status || 502);
@@ -203,9 +217,14 @@ async function finishScan(scan) {
   try { files = unzipSync(zip, { filter: (f) => /\.glb$/i.test(f.name) }); } catch { throw Object.assign(new KiriError('El archivo de KIRI no es un ZIP válido.'), { permanent: true }); }
   const glbName = Object.keys(files).sort((a, b) => files[b].length - files[a].length)[0];
   if (!glbName) throw Object.assign(new KiriError('El ZIP de KIRI no contiene un modelo GLB.'), { permanent: true });
-  const model = await saveModel(Buffer.from(files[glbName]), { diameterCm: scan.width_cm, up: 'y' });
+  await attachScanModel(scan, Buffer.from(files[glbName]));
+}
+
+/** Prepara el GLB de un escaneo (escala real con el diámetro medido) y lo pone en el plato. */
+export async function attachScanModel(scan, glb, { up = 'y', flip = false } = {}) {
+  const model = await saveModel(glb, { diameterCm: scan.width_cm, up, flip });
   const dish = await one('SELECT model_id, height_cm FROM dishes WHERE id = $1', [scan.dish_id]);
-  if (!dish) { await deleteOrphanMedia([model.id]); return; }
+  if (!dish) { await deleteOrphanMedia([model.id]); return null; }
   await q(
     `UPDATE dishes SET model_id = $2, model_status = 'escaneado', width_cm = $3, depth_cm = COALESCE($4, depth_cm),
        height_cm = COALESCE($5, height_cm, $6), updated_at = now() WHERE id = $1`,
@@ -213,6 +232,8 @@ async function finishScan(scan) {
   );
   await deleteOrphanMedia([dish.model_id]);
   await q(`UPDATE scans SET status = 'listo', error = NULL, updated_at = now() WHERE id = $1`, [scan.id]);
+  await q('DELETE FROM scan_frames WHERE scan_id = $1', [scan.id]);
+  return model;
 }
 
 let running = null;
@@ -224,7 +245,7 @@ export function syncScans() {
 }
 
 async function doSync() {
-  const pending = await q(`SELECT * FROM scans WHERE status IN ('en_cola', 'procesando') AND serialize IS NOT NULL ORDER BY id LIMIT 10`);
+  const pending = await q(`SELECT * FROM scans WHERE engine = 'kiri' AND status IN ('en_cola', 'procesando') AND serialize IS NOT NULL ORDER BY id LIMIT 10`);
   pendingHint = pending.length > 0;
   if (!pending.length || !await apiKey()) return;
   for (const scan of pending) {
@@ -257,7 +278,7 @@ export function startScanWatcher(intervalMs = 60_000) {
 
 export async function listScans(dishId) {
   return q(
-    `SELECT id, dish_id, status, frames, error, created_at, updated_at FROM scans
+    `SELECT id, dish_id, engine, status, frames, error, created_at, updated_at FROM scans
       WHERE ($1::text IS NULL OR dish_id = $1) ORDER BY id DESC LIMIT 50`,
     [dishId || null],
   );

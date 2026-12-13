@@ -15,6 +15,8 @@ import {
   publicMenu, adminDishes, createDish, updateDish, deleteDish, setPublished, getSettings, saveSettings, seedIfEmpty,
 } from './lib/dishes.mjs';
 import { recordEvent, stats, saveFeedback, listFeedback } from './lib/insights.mjs';
+import { createWorkerToken, revokeWorkerToken, workerInfo, requireWorker, heartbeat, claimScan, framesZip, submitResult, failScan, cancelScan } from './lib/worker.mjs';
+import { reorientDish } from './lib/dishes.mjs';
 import { configureKiri, kiriInfo, saveKiriSettings, startScan, syncScans, listScans, startScanWatcher, MAX_FRAMES } from './lib/kiri.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -108,6 +110,24 @@ export async function createApp(env = process.env) {
     res.status(200).json({ ok: true });
   });
 
+  // ---------- Ordenador del propietario (motor 3D local) ----------
+  const workerRouter = express.Router();
+  workerRouter.use(rateLimit({ windowMs: 60_000, max: 120 }), requireWorker);
+  workerRouter.post('/heartbeat', json, wrap(async (req, res) => res.json(await heartbeat(req.body))));
+  workerRouter.post('/claim', wrap(async (req, res) => {
+    const scan = await claimScan();
+    if (!scan) return res.status(204).end();
+    res.json(scan);
+  }));
+  workerRouter.get('/scans/:id/frames.zip', wrap(async (req, res) => {
+    const zip = await framesZip(Number(req.params.id));
+    res.set({ 'Content-Type': 'application/zip', 'Content-Length': String(zip.length) });
+    res.send(zip);
+  }));
+  workerRouter.post('/scans/:id/result', withUpload, wrap(async (req, res) => res.json(await submitResult(Number(req.params.id), req.files?.model?.[0], req.body))));
+  workerRouter.post('/scans/:id/fail', json, wrap(async (req, res) => { await failScan(Number(req.params.id), req.body); res.json({ ok: true }); }));
+  app.use('/api/worker', workerRouter);
+
   // ---------- Panel ----------
   const loginLimit = rateLimit({ windowMs: 15 * 60_000, max: 10, message: 'Demasiados intentos. Espera 15 minutos.' });
   app.post('/api/admin/login', loginLimit, json, wrap(async (req, res) => {
@@ -145,6 +165,11 @@ export async function createApp(env = process.env) {
     await syncScans().catch(() => {});
     res.json(await listScans(typeof req.query.dish === 'string' ? req.query.dish : null));
   }));
+  admin.get('/worker', wrap(async (req, res) => res.json(await workerInfo())));
+  admin.post('/worker/token', wrap(async (req, res) => res.json({ token: await createWorkerToken() })));
+  admin.delete('/worker/token', wrap(async (req, res) => { await revokeWorkerToken(); res.status(204).end(); }));
+  admin.post('/scans/:id/cancel', wrap(async (req, res) => { await cancelScan(Number(req.params.id)); res.json({ ok: true }); }));
+  admin.post('/dishes/:id/reorient', json, wrap(async (req, res) => res.json(await reorientDish(req.params.id, req.body))));
   admin.get('/settings', wrap(async (req, res) => res.json(await getSettings())));
   admin.put('/settings', json, wrap(async (req, res) => res.json(await saveSettings(req.body))));
   admin.get('/stats', wrap(async (req, res) => res.json(await stats(req.query.days))));

@@ -174,17 +174,24 @@ async function renderDishes(flash) {
       el('div', {},
         el('h3', { text: d.name }),
         el('div', { class: 'meta', text: `${d.categoryName} · ${euros(d.priceCents)}` }),
+        d.scanStatus === 'fallido' && d.scanError ? el('div', { class: 'meta', text: d.scanError }) : null,
         el('div', { class: 'badges' },
           el('span', { class: `badge ${d.published ? 'on' : 'off'}`, text: d.published ? 'Publicado' : 'Oculto' }),
           d.model ? el('span', { class: `badge ${status[1]}`, text: `${status[0]} · ${mb(d.modelBytes)}` }) : el('span', { class: 'badge', text: 'Sin 3D' }),
           d.poster ? null : el('span', { class: 'badge', text: 'Sin foto' }),
-          SCAN_LABEL[d.scanStatus] ? el('span', { class: `badge ${SCAN_LABEL[d.scanStatus][1]}`, title: d.scanError || '', text: SCAN_LABEL[d.scanStatus][0] }) : null,
+          scanBadge(d),
         ),
       ),
       el('div', { class: 'actions' },
         el('a', { class: 'btn ghost small', href: `/plato.html?id=${encodeURIComponent(d.id)}`, target: '_blank', rel: 'noopener', text: 'Ver' }),
         el('button', { class: 'btn ghost small', type: 'button', text: 'Editar', onclick: () => openForm(d) }),
-        el('button', { class: 'btn ghost small', type: 'button', text: '3D', title: 'Escanear en 3D', onclick: () => renderScan(d) }),
+        d.scanEngine === 'local' && ['en_cola', 'procesando'].includes(d.scanStatus)
+          ? el('button', { class: 'btn ghost small', type: 'button', text: 'Cancelar 3D', onclick: async () => {
+            if (!await confirmDialog('¿Cancelar el escaneo?', 'Se borran las fotos grabadas y tendrás que grabar de nuevo.', 'Cancelar escaneo')) return;
+            try { await api(`/api/admin/scans/${d.scanId}/cancel`, { method: 'POST' }); view.lastElementChild.replaceWith(await renderDishes(notice('ok', 'Escaneo cancelado.'))); }
+            catch (err) { alertInline(err.message); }
+          } })
+          : el('button', { class: 'btn ghost small', type: 'button', text: '3D', title: 'Escanear en 3D', onclick: () => renderScan(d) }),
         el('button', {
           class: 'btn ghost small', type: 'button', text: d.published ? 'Ocultar' : 'Mostrar',
           onclick: async () => {
@@ -281,9 +288,27 @@ function openForm(dish) {
       .map(([val, label]) => el('option', { value: val, selected: (dish?.modelStatus || 'escaneado') === val, text: label })));
   const up = el('label', { class: 'check' }, el('input', { type: 'checkbox', name: 'modelUp', value: 'z' }), 'Sale tumbado');
   const flip = el('label', { class: 'check' }, el('input', { type: 'checkbox', name: 'modelFlip', value: 'true' }), 'Sale boca abajo');
-  const currentModel = editing && dish.model ? el('div', { class: 'current' },
-    `Tiene modelo 3D (${mb(dish.modelBytes)}). Si subes otro, se reemplaza.`,
-    el('label', { class: 'check' }, el('input', { type: 'checkbox', name: 'removeModel', value: 'true' }), 'Quitar modelo')) : null;
+  const reorient = async (body, label) => {
+    msg.replaceChildren(notice('info', 'Girando el modelo…'));
+    try {
+      await api(`/api/admin/dishes/${encodeURIComponent(dish.id)}/reorient`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      await showSaved({ id: dish.id, model: null }, `Modelo de «${dish.name}» corregido (${label}).`);
+      const fresh = state.data.dishes.find((x) => x.id === dish.id);
+      if (fresh?.model) {
+        await loadViewer().catch(() => {});
+        view.lastElementChild.insertBefore(el('div', { class: 'card stack' }, el('h2', { text: 'Vista previa' }),
+          el('model-viewer', { src: `/${fresh.model}`, 'camera-controls': true, 'shadow-intensity': '1', 'environment-image': 'neutral', 'camera-orbit': '30deg 62deg auto' })), view.lastElementChild.children[2] || null);
+      }
+    } catch (err) { msg.replaceChildren(notice('error', err.message)); }
+  };
+  const currentModel = editing && dish.model ? el('div', { class: 'grid' },
+    el('div', { class: 'current' },
+      `Tiene modelo 3D (${mb(dish.modelBytes)}). Si subes otro, se reemplaza.`,
+      el('label', { class: 'check' }, el('input', { type: 'checkbox', name: 'removeModel', value: 'true' }), 'Quitar modelo')),
+    el('div', { class: 'row' },
+      el('span', { class: 'hint', text: '¿Se ve mal en la carta?' }),
+      el('button', { class: 'btn ghost small', type: 'button', text: 'Está tumbado', onclick: () => reorient({ up: 'z' }, 'levantado') }),
+      el('button', { class: 'btn ghost small', type: 'button', text: 'Está boca abajo', onclick: () => reorient({ flip: true }, 'girado') }))) : null;
 
   const msg = el('div');
   const bar = el('span');
@@ -519,9 +544,11 @@ async function renderSettings() {
   });
 
   const kiriForm = await renderKiriSettings();
+  const workerCard = await renderWorkerSettings();
   return el('section', { class: 'stack' },
     el('h1', { text: 'Ajustes y QR' }),
     form,
+    workerCard,
     kiriForm,
     el('div', { class: 'card grid qr' },
       el('h2', { text: 'Código QR' }),
@@ -558,8 +585,19 @@ function scaledCanvas(source, w, h) {
 }
 const toJpeg = (canvas) => new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.82));
 
+async function workerStatus() {
+  try { return await api('/api/admin/worker'); } catch { return null; }
+}
+
+function workerLine(w) {
+  if (!w?.paired) return 'Sin conectar. Conéctalo en Ajustes y QR → Mi ordenador.';
+  if (w.online) return `Conectado ahora${w.machine?.name ? ` (${w.machine.name})` : ''}.`;
+  return w.lastSeen ? `Apagado o sin conexión (visto por última vez ${new Date(w.lastSeen).toLocaleString('es-ES')}). Las grabaciones esperarán en cola.` : 'Clave creada, pero el ordenador aún no se ha conectado.';
+}
+
 async function renderScan(dish) {
-  const info = await kiriStatus();
+  const [info, worker] = await Promise.all([kiriStatus(), workerStatus()]);
+  let engine = info?.configured && !worker?.paired ? 'kiri' : 'local';
   const frames = [];
   let stream = null; let timer = null;
 
@@ -576,7 +614,20 @@ async function renderScan(dish) {
   const bar = el('span');
   const progress = el('div', { class: 'progress' }, bar);
   const msg = el('div');
-  const send = el('button', { class: 'btn accent wide', type: 'button', text: 'Enviar a KIRI (1 crédito)', disabled: true });
+  const send = el('button', { class: 'btn accent wide', type: 'button', text: '', disabled: true });
+  const engineHint = el('p', { class: 'hint' });
+  const setEngine = (value) => {
+    engine = value;
+    send.textContent = engine === 'kiri' ? 'Enviar a KIRI (1 crédito)' : 'Enviar a mi ordenador (gratis)';
+    engineHint.textContent = engine === 'kiri'
+      ? `${info.usedThisMonth} de ${info.monthlyLimit} escaneos este mes${info.balance !== null ? ` · ${info.balance} créditos en KIRI` : ''}. Cada escaneo gasta 1 crédito aunque salga mal.`
+      : `Tu ordenador: ${workerLine(worker)} Las fotos se guardan hasta que tu ordenador las procesa y después se borran.`;
+    update();
+  };
+  const engineChoice = el('div', { class: 'checks' },
+    el('label', { class: 'check' }, el('input', { type: 'radio', name: 'engine', value: 'local', checked: engine === 'local', onchange: () => setEngine('local') }), 'Mi ordenador (gratis)'),
+    el('label', { class: 'check' }, el('input', { type: 'radio', name: 'engine', value: 'kiri', checked: engine === 'kiri', disabled: !info?.configured, onchange: () => setEngine('kiri') }),
+      info?.configured ? 'KIRI Engine (1 crédito)' : 'KIRI Engine (no conectado)'));
   const recBtn = el('button', { class: 'btn', type: 'button', text: '📹 Grabar con la cámara' });
   const videoInput = el('input', { type: 'file', accept: 'video/*', class: 'visually-hidden', id: 'scanVideo' });
   const reset = el('button', { class: 'btn ghost small', type: 'button', text: 'Empezar de nuevo', hidden: true });
@@ -585,7 +636,7 @@ async function renderScan(dish) {
     const n = frames.length;
     bar.style.width = `${Math.min(100, (n / SCAN_TARGET) * 100)}%`;
     counter.textContent = n ? `${n} fotos${n < SCAN_MIN ? ` · faltan ${SCAN_MIN - n} como mínimo` : n < SCAN_TARGET ? ' · sigue girando hasta completar la vuelta' : ' · ¡suficientes!'}` : '';
-    send.disabled = n < SCAN_MIN || !info?.configured;
+    send.disabled = n < SCAN_MIN || (engine === 'kiri' && !info?.configured);
     reset.hidden = n === 0;
   };
 
@@ -655,13 +706,14 @@ async function renderScan(dish) {
     frames.forEach((b, i) => data.append('frames', b, `foto-${i + 1}.jpg`));
     data.set('widthCm', width.value);
     if (height.value) data.set('heightCm', height.value);
+    data.set('engine', engine);
     const xhr = new XMLHttpRequest();
     xhr.open('POST', `/api/admin/dishes/${encodeURIComponent(dish.id)}/scan`);
     send.disabled = true; recBtn.disabled = true;
     xhr.upload.onprogress = (ev) => {
       if (!ev.lengthComputable) return;
       const pct = Math.round((ev.loaded / ev.total) * 100);
-      counter.textContent = pct < 100 ? `Subiendo fotos… ${pct} %` : 'Enviando a KIRI…';
+      counter.textContent = pct < 100 ? `Subiendo fotos… ${pct} %` : (engine === 'kiri' ? 'Enviando a KIRI…' : 'Guardando en la cola…');
     };
     xhr.onerror = () => { send.disabled = false; recBtn.disabled = false; msg.append(notice('error', 'Sin conexión. Inténtalo de nuevo.')); };
     xhr.onload = async () => {
@@ -673,7 +725,9 @@ async function renderScan(dish) {
       stopCamera();
       const back = state.returnTo;
       state.returnTo = null;
-      const done = notice('ok', `Enviado a KIRI. El modelo 3D de «${dish.name}» tardará unos minutos; se pondrá solo en la carta. Puedes cerrar esta pantalla.`);
+      const done = notice('ok', engine === 'kiri'
+        ? `Enviado a KIRI. El modelo 3D de «${dish.name}» tardará unos minutos; se pondrá solo en la carta. Puedes cerrar esta pantalla.`
+        : `Grabación guardada. Tu ordenador la procesará con Meshroom (suele tardar entre 10 y 40 minutos) y el modelo aparecerá solo en la carta. ${worker?.online ? '' : 'Ahora mismo tu ordenador no está conectado: enciéndelo y abre el motor 3D.'}`);
       if (back) { shell(el('section', { class: 'stack' }, done, el('a', { class: 'btn', href: back, text: '← Volver a la carta' }))); return; }
       view.lastElementChild.replaceWith(await renderDishes(done));
     };
@@ -686,14 +740,6 @@ async function renderScan(dish) {
     el('h1', { text: `Escanear en 3D: ${dish.name}` }),
     el('button', { class: 'btn ghost small', type: 'button', text: 'Cancelar', onclick: leave }));
 
-  if (!info?.configured) {
-    shell(el('section', { class: 'stack' }, head,
-      notice('info', 'Para escanear desde aquí, conecta tu cuenta de KIRI Engine en Ajustes y QR (clave de API).'),
-      el('button', { class: 'btn', type: 'button', text: 'Ir a Ajustes', onclick: () => { state.tab = 'ajustes'; route(); } })));
-    return;
-  }
-
-  const usage = `${info.usedThisMonth} de ${info.monthlyLimit} escaneos este mes${info.balance !== null ? ` · ${info.balance} créditos en KIRI` : ''}`;
   shell(el('section', { class: 'stack' },
     head,
     el('div', { class: 'card grid' },
@@ -708,14 +754,56 @@ async function renderScan(dish) {
         el('li', { text: 'Da una vuelta completa despacio (≈ 1 minuto): primero a la altura del plato y luego desde más arriba.' }),
         el('li', { text: 'Que el plato se vea entero en todo momento. Se toma una foto por segundo.' }))),
     el('div', { class: 'card grid' },
-      el('h2', { text: '3. Envía a KIRI' }),
-      el('p', { class: 'hint', text: `${usage}. Cada escaneo gasta 1 crédito de KIRI aunque salga mal. Las fotos no se guardan en Gastro IQ.` }),
+      el('h2', { text: '3. ¿Quién genera el 3D?' }),
+      engineChoice, engineHint,
       msg, el('div', { class: 'row end' }, send)),
   ));
-  update();
+  setEngine(engine);
 }
 
-const SCAN_LABEL = { enviando: ['Enviando a KIRI…', 'warn'], en_cola: ['3D en cola (KIRI)', 'warn'], procesando: ['3D procesándose (KIRI)', 'warn'], fallido: ['Escaneo fallido', 'off'] };
+const SCAN_LABEL = { enviando: ['Enviando…', 'warn'], en_cola: ['3D en cola', 'warn'], procesando: ['3D procesándose', 'warn'], fallido: ['Escaneo fallido', 'off'] };
+const scanBadge = (d) => {
+  const l = SCAN_LABEL[d.scanStatus];
+  if (!l) return null;
+  const who = d.scanEngine === 'local' ? 'tu ordenador' : 'KIRI';
+  return el('span', { class: `badge ${l[1]}`, title: d.scanError || '', text: d.scanStatus === 'fallido' ? l[0] : `${l[0]} (${who})` });
+};
+
+async function renderWorkerSettings() {
+  const w = await workerStatus();
+  const msg = el('div');
+  const card = el('div', { class: 'card grid' },
+    el('h2', { text: 'Mi ordenador: escaneo 3D gratis' }),
+    el('p', { class: 'hint', text: 'Tu ordenador con tarjeta NVIDIA procesa las grabaciones con Meshroom (gratis, código abierto) y devuelve el modelo a la carta. Instrucciones en workers/reconstruction/LEEME.md del repositorio.' }),
+    el('p', { class: `badge ${w?.online ? 'on' : w?.paired ? 'warn' : ''}`, text: workerLine(w) }),
+    w && (w.waiting || w.processing) ? el('p', { class: 'hint', text: `En cola: ${w.waiting} · procesándose: ${w.processing}` }) : null,
+    msg,
+    el('div', { class: 'row' },
+      el('button', { class: 'btn', type: 'button', text: w?.paired ? 'Generar clave nueva' : 'Generar clave del ordenador', onclick: async () => {
+        if (w?.paired && !await confirmDialog('¿Generar una clave nueva?', 'La clave anterior dejará de funcionar y tendrás que poner la nueva en el archivo .env del ordenador.', 'Generar')) return;
+        try {
+          const { token } = await api('/api/admin/worker/token', { method: 'POST' });
+          const out = el('input', { type: 'text', readonly: true, value: token, class: 'mono' });
+          msg.replaceChildren(el('div', { class: 'notice info grid' },
+            el('b', { text: 'Copia esta clave ahora: no se volverá a mostrar.' }),
+            out,
+            el('div', { class: 'row' },
+              el('button', { class: 'btn small', type: 'button', text: 'Copiar', onclick: async (e) => {
+                const btn = e.currentTarget;
+                try { await navigator.clipboard.writeText(token); btn.textContent = 'Copiada'; } catch { out.select(); }
+              } })),
+            el('span', { text: 'Pégala en el archivo .env de tu ordenador como GASTRO_WORKER_TOKEN=…' })));
+          out.select();
+        } catch (err) { msg.replaceChildren(notice('error', err.message)); }
+      } }),
+      w?.paired ? el('button', { class: 'btn ghost', type: 'button', text: 'Desconectar', onclick: async () => {
+        if (!await confirmDialog('¿Desconectar tu ordenador?', 'La clave deja de funcionar. Las grabaciones en cola se mantienen.', 'Desconectar')) return;
+        await api('/api/admin/worker/token', { method: 'DELETE' }).catch(() => {});
+        route();
+      } }) : null),
+  );
+  return card;
+}
 
 async function renderKiriSettings() {
   const info = await kiriStatus();

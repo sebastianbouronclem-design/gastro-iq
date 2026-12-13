@@ -2,7 +2,8 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { q, one, tx } from './db.mjs';
-import { UploadError, savePhoto, saveModel, storeRaw, deleteOrphanMedia } from './media.mjs';
+import { UploadError, savePhoto, saveModel, storeRaw, deleteOrphanMedia, getMedia } from './media.mjs';
+import { toBuffer } from './db.mjs';
 
 export const ALLERGENS = {
   gluten: 'Gluten', crustaceos: 'Crustáceos', huevos: 'Huevo', pescado: 'Pescado', cacahuetes: 'Cacahuete',
@@ -160,6 +161,21 @@ export async function setPublished(id, published) {
   return rows[0];
 }
 
+/** Gira el modelo actual del plato (tumbado o boca abajo) sin volver a subirlo. Mantiene la medida real. */
+export async function reorientDish(id, body) {
+  const dish = await one('SELECT model_id, width_cm, height_cm FROM dishes WHERE id = $1', [id]);
+  if (!dish) throw new UploadError('Ese plato no existe', 404);
+  if (!dish.model_id) throw new UploadError('Este plato no tiene modelo 3D');
+  const up = body?.up === 'z' ? 'z' : 'y';
+  const flip = body?.flip === true;
+  if (up === 'y' && !flip) throw new UploadError('Elige si el modelo está tumbado o boca abajo');
+  const media = await getMedia(dish.model_id);
+  const model = await saveModel(toBuffer(media.bytes), { diameterCm: dish.width_cm || undefined, heightCm: dish.width_cm ? undefined : dish.height_cm || 10, up, flip });
+  await q('UPDATE dishes SET model_id = $2, updated_at = now() WHERE id = $1', [id, model.id]);
+  await deleteOrphanMedia([dish.model_id]);
+  return { id, model: { widthCm: model.widthCm, heightCm: model.heightCm } };
+}
+
 export async function deleteDish(id) {
   const current = await one('SELECT photo_id, model_id FROM dishes WHERE id = $1', [id]);
   if (!current) throw new UploadError('Ese plato no existe', 404);
@@ -243,12 +259,12 @@ export async function publicMenu() {
 export async function adminDishes() {
   const rows = await q(
     `SELECT d.*, c.name AS category_name, pm.size_bytes AS photo_bytes, mm.size_bytes AS model_bytes,
-            s.status AS scan_status, s.error AS scan_error
+            s.status AS scan_status, s.error AS scan_error, s.engine AS scan_engine, s.id AS scan_id
        FROM dishes d
        JOIN categories c ON c.id = d.category_id
        LEFT JOIN media pm ON pm.id = d.photo_id
        LEFT JOIN media mm ON mm.id = d.model_id
-       LEFT JOIN LATERAL (SELECT status, error FROM scans WHERE dish_id = d.id ORDER BY id DESC LIMIT 1) s ON true
+       LEFT JOIN LATERAL (SELECT id, status, error, engine FROM scans WHERE dish_id = d.id ORDER BY id DESC LIMIT 1) s ON true
       ORDER BY c.sort, d.sort, d.name`,
   );
   const categories = await q('SELECT id, name FROM categories ORDER BY sort, name');
@@ -263,6 +279,8 @@ export async function adminDishes() {
       modelBytes: d.model_bytes,
       scanStatus: d.scan_status || null,
       scanError: d.scan_error || null,
+      scanEngine: d.scan_engine || null,
+      scanId: d.scan_id ? Number(d.scan_id) : null,
       updatedAt: d.updated_at,
     })),
   };

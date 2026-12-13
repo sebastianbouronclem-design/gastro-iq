@@ -44,6 +44,7 @@ Variables en Render: `DATABASE_URL`, `SESSION_SECRET`, `PUBLIC_URL`, `NODE_VERSI
 | Guía de escaneo en la web | Implementada | `guia.html` |
 | QR por mesa desde el panel | Implementada | Prueba automática |
 | Escaneo 3D desde el panel con KIRI Engine (cámara o vídeo → fotos → API → GLB a tamaño real en el plato) | Implementada, sin validar con KIRI real | 8 pruebas contra un KIRI simulado (clave cifrada, mínimo 20 fotos, ciclo completo, fallo, límite mensual, sin saldo, webhook) y prueba en navegador con cámara simulada (23 fotos → modelo en el plato). Falta la clave real del propietario y un escaneo de verdad |
+| Motor 3D gratis en el ordenador del propietario (Meshroom): cola, clave del ordenador, programa para Windows, elección de motor en el panel, cancelar, corregir orientación | Implementada, sin validar con Meshroom real | 8 pruebas de API (clave, cola, descarga de fotos, entrega, fallo, recuperación a las 3 h, cancelar, reorientar). Programa probado contra un servidor local con Meshroom simulado (OBJ texturizado de 304.200 triángulos → ~150.000, 2,6 MB) y modelo comprobado en la carta. Falta la prueba en la laptop con GPU NVIDIA |
 | Notebook TripoSR para Colab | Implementado, sin validar | No se ha ejecutado: requiere Colab. Comandos según el `run.py` oficial |
 | AR en iPhone (AR Quick Look) | Pendiente — prueba física | |
 | AR en Android (WebXR / Scene Viewer) | Pendiente — prueba física | |
@@ -56,12 +57,13 @@ Variables en Render: `DATABASE_URL`, `SESSION_SECRET`, `PUBLIC_URL`, `NODE_VERSI
 
 - 13-12-2026 · El propietario pide subir platos y fotos con almacenamiento persistente ya en la Fase 0. Se crea un servidor de laboratorio de **un solo restaurante** (Express + PostgreSQL) en lugar del monolito Next.js multiempresa del plan. Se migrará en la Fase 2. Los archivos van en la base de datos (bytea) para no depender de un almacenamiento externo; con más de unos cientos de MB se moverán a almacenamiento compatible con S3.
 - 13-12-2026 · Repositorio público para poder usar GitHub Pages gratis.
+- 13-12-2026 · El propietario descarta pagar KIRI por ahora y pide una opción gratuita integrada: el motor principal pasa a ser su laptop con Meshroom (fotogrametría local). KIRI queda como opción de pago desactivada.
 - 13-12-2026 · El propietario elige KIRI Engine para escanear dentro de la app (Scaniverse no ofrece integración para web). Coste: 1 USD por escaneo; compra mínima de 500 créditos. Se usa con los créditos gratuitos y un límite mensual; no se compran créditos sin su autorización.
 - 13-12-2026 · El propietario pide que editar sea más sencillo: se edita desde la propia carta cuando hay sesión; la contraseña la crea él con un enlace de un solo uso en lugar de configurarla en Render.
 
 ## Pruebas ejecutadas
 
-- Automáticas: `apps/server/test/*.test.mjs`, 22/22 correctas (carta desde la base de datos, sesión, subida y escala, validación de archivos, edición/ocultar/borrar con limpieza de archivos, CSRF, eventos, cuestionario, QR y ajustes).
+- Automáticas: `apps/server/test/*.test.mjs`, 30/30 correctas (carta desde la base de datos, sesión, subida y escala, validación de archivos, edición/ocultar/borrar con limpieza de archivos, CSRF, eventos, cuestionario, QR y ajustes).
 - Navegador local (Chrome headless, 390×844): panel completo, carta con el plato nuevo, cuestionario, estadísticas, QR; sin errores de consola.
 - Producción: despliegue en Render correcto; `/api/menu` devuelve los 5 platos desde Neon.
 - Físicas: ninguna todavía.
@@ -69,7 +71,8 @@ Variables en Render: `DATABASE_URL`, `SESSION_SECRET`, `PUBLIC_URL`, `NODE_VERSI
 ## Próximos pasos
 
 1. Propietario: abrir el enlace de activación, crear la contraseña y probar el modo edición desde el móvil.
-2. Propietario: crear cuenta de desarrollador en KIRI Engine, pegar la clave en Ajustes y escanear un plato real.
+2. Propietario: instalar el motor 3D en la laptop con NVIDIA (`workers/reconstruction/LEEME.md`), ejecutar `probar.bat` y escanear un plato real eligiendo «Mi ordenador».
+3. Opcional: conectar KIRI Engine (de pago) si se quiere comparar calidad.
 2. Abrir la carta en un iPhone y un Android y probar «Ver en mi mesa».
 3. Escanear platos reales y subirlos desde el panel.
 4. Probar el notebook de TripoSR con una foto.

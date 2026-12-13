@@ -50,7 +50,7 @@ async function frames(n) {
   const jpg = await sharp({ create: { width: 640, height: 360, channels: 3, background: '#aa7744' } }).jpeg().toBuffer();
   const form = new FormData();
   for (let i = 0; i < n; i++) form.append('frames', new Blob([jpg], { type: 'image/jpeg' }), `f${i}.jpg`);
-  form.set('widthCm', '27'); form.set('heightCm', '7');
+  form.set('widthCm', '27'); form.set('heightCm', '7'); form.set('engine', 'kiri');
   return form;
 }
 

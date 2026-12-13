@@ -26,6 +26,9 @@ apps/server/           Servidor de laboratorio (Node + Express + PostgreSQL)
   lib/                 Base de datos, subida de fotos y modelos, sesión, medición
   public/panel/        Panel del restaurante: platos, fotos, modelos 3D, estadísticas, QR
   test/                Pruebas de la API (PGlite en memoria)
+workers/reconstruction/ Motor 3D local (Node + Meshroom) para el ordenador del propietario
+  gastro-worker.mjs    Recoge grabaciones, ejecuta Meshroom, convierte y sube el GLB
+  LEEME.md             Instalación en Windows (instalar.bat, probar.bat, iniciar.bat)
 notebooks/
   triposr_colab.ipynb  Modelo 3D desde una foto con TripoSR en Google Colab (gratis)
 docs/
@@ -84,7 +87,16 @@ npm test        # pruebas de la API
 
 En el plan gratuito de Render el servicio se duerme tras unos 15 minutos sin visitas: la primera visita después tarda alrededor de un minuto en responder.
 
-## Escaneo 3D desde el panel (KIRI Engine)
+## Escaneo 3D gratis con tu ordenador (Meshroom)
+
+El motor 3D principal es **gratuito**: el propietario graba el plato desde el panel (cámara o vídeo, 20–100 fotos) y elige *Mi ordenador*. Las fotos esperan en la base de datos hasta que el programa de [`workers/reconstruction`](workers/reconstruction/LEEME.md), que corre en un ordenador con GPU NVIDIA, las recoge, las procesa con **Meshroom** (AliceVision, MPL-2.0), convierte el resultado a GLB, lo aligera (≈150.000 triángulos, texturas WebP de 2048 px) y lo devuelve. El servidor lo ajusta al tamaño real, lo pone en el plato y borra las fotos.
+
+- El ordenador se autentica con una **clave propia** generada en *Panel → Ajustes y QR → Mi ordenador* (se guarda solo su hash).
+- API del ordenador: `POST /api/worker/heartbeat`, `POST /api/worker/claim`, `GET /api/worker/scans/:id/frames.zip`, `POST /api/worker/scans/:id/result`, `POST /api/worker/scans/:id/fail`.
+- Si el ordenador se apaga a mitad, el escaneo vuelve a la cola a las 3 horas. Desde el panel se puede cancelar.
+- Si un modelo sale tumbado o boca abajo, se corrige en *Editar → Modelo 3D* sin volver a subirlo.
+
+## Escaneo 3D desde el panel (KIRI Engine, opcional y de pago)
 
 El propietario escanea el plato sin salir de Gastro IQ: en la carta (modo edición) o en el panel pulsa **Escanear 3D**, mide el plato y rodea el plato grabando con la cámara (una foto por segundo, 20–100 fotos) o elige un vídeo. Las fotos se envían a la API de fotogrametría de [KIRI Engine](https://www.kiriengine.app/api); el servidor consulta el estado (cada minuto mientras haya escaneos pendientes, al abrir el panel y cuando KIRI llama a `/api/kiri/webhook`), descarga el GLB, lo ajusta a tamaño real y lo pone en el plato. Las fotos no se guardan.
 
