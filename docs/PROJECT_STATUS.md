@@ -11,7 +11,7 @@
 | Herramienta de preparación de escaneos (escala real, centrado, optimización) | Implementada | `tools/prepare-model.mjs`, probada con los provisionales (reescalado 27→30 cm correcto) |
 | Generación de imágenes de los platos | Implementada | `tools/make-posters.mjs` (render con Chrome) |
 | Carta web: categorías, ficha, visor 3D, botón AR, degradación a foto | Implementada | Probada en Chrome de escritorio a 390 px: carga sin errores de consola; plato inexistente muestra aviso |
-| Publicación en GitHub Pages + QR por mesa | Implementada, sin validar | Falta crear el repositorio y publicar |
+| Publicación en GitHub Pages + QR por mesa | Validada | https://sebastianbouronclem-design.github.io/gastro-iq/ — despliegue con Actions correcto; ficha de pizza carga el modelo en la web publicada, sin errores de consola |
 | AR en iPhone (AR Quick Look) | Pendiente — prueba física | Requiere publicar con HTTPS |
 | AR en Android (WebXR / Scene Viewer) | Pendiente — prueba física | Requiere publicar con HTTPS |
 | Vía 2: escaneo con app de los 5 platos | Pendiente | Requiere platos reales y móvil |
@@ -27,8 +27,7 @@
 
 ## Próximos pasos
 
-1. Crear el repositorio en GitHub y activar Pages (Settings → Pages → GitHub Actions).
-2. Abrir la carta en un iPhone y un Android y probar «Ver en mi mesa».
-3. Escanear los 5 platos con una app gratuita y prepararlos con `prepare-model.mjs`.
-4. Probar TripoSR con una foto de cada plato.
-5. Rellenar la tabla comparativa y decidir la vía principal para la Fase 1.
+1. Abrir la carta en un iPhone y un Android y probar «Ver en mi mesa».
+2. Escanear los 5 platos con una app gratuita y prepararlos con `prepare-model.mjs`.
+3. Probar TripoSR con una foto de cada plato.
+4. Rellenar la tabla comparativa y decidir la vía principal para la Fase 1.
