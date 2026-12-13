@@ -1,0 +1,191 @@
+{
+  "restaurant": {
+    "name": "Casa Demo",
+    "tagline": "Carta de prueba de Gastro IQ",
+    "currency": "EUR",
+    "locale": "es-ES",
+    "demo": true
+  },
+  "categories": [
+    {
+      "id": "principales",
+      "name": "Principales"
+    },
+    {
+      "id": "japones",
+      "name": "Japonés"
+    },
+    {
+      "id": "postres",
+      "name": "Postres"
+    }
+  ],
+  "dishes": [
+    {
+      "id": "hamburguesa",
+      "category": "principales",
+      "name": "Hamburguesa clásica",
+      "description": "Carne de vacuno a la plancha, queso cheddar, lechuga, tomate y pan brioche con sésamo.",
+      "priceCents": 1350,
+      "ingredients": [
+        "carne de vacuno",
+        "pan brioche",
+        "queso cheddar",
+        "lechuga",
+        "tomate",
+        "sésamo"
+      ],
+      "allergens": [
+        "gluten",
+        "lacteos",
+        "huevos",
+        "sesamo"
+      ],
+      "dimensions": {
+        "widthCm": 27,
+        "depthCm": 27,
+        "heightCm": 9
+      },
+      "portion": "1 unidad · aprox. 350 g",
+      "model": "models/hamburguesa.glb",
+      "poster": "posters/hamburguesa.webp",
+      "modelStatus": "provisional",
+      "featured": true,
+      "sizeLabel": "Plato de 27 cm · 9 cm de alto"
+    },
+    {
+      "id": "pizza",
+      "category": "principales",
+      "name": "Pizza margarita",
+      "description": "Masa fina, tomate, mozzarella fresca y albahaca.",
+      "priceCents": 1200,
+      "ingredients": [
+        "masa de trigo",
+        "tomate",
+        "mozzarella",
+        "albahaca",
+        "aceite de oliva"
+      ],
+      "allergens": [
+        "gluten",
+        "lacteos"
+      ],
+      "dimensions": {
+        "widthCm": 32,
+        "depthCm": 32,
+        "heightCm": 2.4
+      },
+      "portion": "1 pizza · 30 cm",
+      "model": "models/pizza.glb",
+      "poster": "posters/pizza.webp",
+      "modelStatus": "provisional",
+      "featured": true,
+      "sizeLabel": "Pizza de 30 cm · plato de 32 cm"
+    },
+    {
+      "id": "pasta",
+      "category": "principales",
+      "name": "Espaguetis a la boloñesa",
+      "description": "Espaguetis con salsa boloñesa de cocción lenta y parmesano.",
+      "priceCents": 1150,
+      "ingredients": [
+        "espaguetis",
+        "carne picada",
+        "tomate",
+        "cebolla",
+        "zanahoria",
+        "parmesano"
+      ],
+      "allergens": [
+        "gluten",
+        "lacteos",
+        "apio"
+      ],
+      "dimensions": {
+        "widthCm": 27,
+        "depthCm": 27,
+        "heightCm": 7.3
+      },
+      "portion": "Aprox. 300 g",
+      "model": "models/pasta.glb",
+      "poster": "posters/pasta.webp",
+      "modelStatus": "provisional",
+      "featured": false,
+      "sizeLabel": "Plato de 27 cm · 7 cm de alto"
+    },
+    {
+      "id": "sushi",
+      "category": "japones",
+      "name": "Nigiri de salmón (6 uds.)",
+      "description": "Arroz de sushi y salmón fresco, servido sobre pizarra.",
+      "priceCents": 1400,
+      "ingredients": [
+        "arroz",
+        "salmón",
+        "vinagre de arroz",
+        "azúcar"
+      ],
+      "allergens": [
+        "pescado"
+      ],
+      "dimensions": {
+        "widthCm": 28,
+        "depthCm": 12,
+        "heightCm": 3.4
+      },
+      "portion": "6 piezas",
+      "model": "models/sushi.glb",
+      "poster": "posters/sushi.webp",
+      "modelStatus": "provisional",
+      "featured": false,
+      "sizeLabel": "Pizarra de 28 × 12 cm"
+    },
+    {
+      "id": "postre",
+      "category": "postres",
+      "name": "Tarta de queso con frutos rojos",
+      "description": "Tarta de queso individual sobre base de galleta, con coulis de frutos rojos y arándanos.",
+      "priceCents": 650,
+      "ingredients": [
+        "queso crema",
+        "galleta",
+        "mantequilla",
+        "huevo",
+        "azúcar",
+        "frutos rojos"
+      ],
+      "allergens": [
+        "gluten",
+        "lacteos",
+        "huevos"
+      ],
+      "dimensions": {
+        "widthCm": 20,
+        "depthCm": 20,
+        "heightCm": 6.1
+      },
+      "portion": "1 unidad",
+      "model": "models/postre.glb",
+      "poster": "posters/postre.webp",
+      "modelStatus": "provisional",
+      "featured": true,
+      "sizeLabel": "Tarta de 9 cm · 6 cm de alto"
+    }
+  ],
+  "allergenNames": {
+    "gluten": "Gluten",
+    "crustaceos": "Crustáceos",
+    "huevos": "Huevo",
+    "pescado": "Pescado",
+    "cacahuetes": "Cacahuete",
+    "soja": "Soja",
+    "lacteos": "Lácteos",
+    "frutos_cascara": "Frutos de cáscara",
+    "apio": "Apio",
+    "mostaza": "Mostaza",
+    "sesamo": "Sésamo",
+    "sulfitos": "Sulfitos",
+    "altramuces": "Altramuces",
+    "moluscos": "Moluscos"
+  }
+}

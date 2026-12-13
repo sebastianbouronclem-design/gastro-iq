@@ -1,0 +1,227 @@
+// Gastro IQ · Carta de laboratorio (Fase 0)
+// Sin dependencias ni build: lee menu.json y pinta la carta o la ficha del plato.
+// Todo el texto se inserta con textContent (nunca innerHTML) para evitar XSS.
+
+const params = new URLSearchParams(location.search);
+const table = params.get('mesa');
+
+function el(tag, attrs = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(attrs)) {
+    if (value === undefined || value === null || value === false) continue;
+    if (key === 'class') node.className = value;
+    else if (key === 'text') node.textContent = value;
+    else node.setAttribute(key, value === true ? '' : value);
+  }
+  for (const child of children.flat()) {
+    if (child === null || child === undefined) continue;
+    node.append(child instanceof Node ? child : document.createTextNode(String(child)));
+  }
+  return node;
+}
+
+function withTable(url) {
+  if (!table) return url;
+  const u = new URL(url, location.href);
+  u.searchParams.set('mesa', table);
+  return u.pathname.split('/').pop() + u.search;
+}
+
+async function loadMenu() {
+  const res = await fetch('menu.json', { cache: 'no-cache' });
+  if (!res.ok) throw new Error(`menu.json: ${res.status}`);
+  return res.json();
+}
+
+function priceFormatter(menu) {
+  const fmt = new Intl.NumberFormat(menu.restaurant.locale || 'es-ES', {
+    style: 'currency', currency: menu.restaurant.currency || 'EUR',
+  });
+  return (cents) => fmt.format(cents / 100);
+}
+
+function demoBanner(menu) {
+  if (!menu.restaurant.demo) return null;
+  return el('div', { class: 'demo-banner', role: 'note',
+    text: 'Carta de demostración: platos, precios y alérgenos son datos de ejemplo.' });
+}
+
+/* ---------- Página: carta ---------- */
+
+function renderMenu(menu, root) {
+  const price = priceFormatter(menu);
+  document.title = `${menu.restaurant.name} · Carta`;
+
+  const banner = demoBanner(menu);
+  if (banner) document.body.prepend(banner);
+
+  root.append(el('header', { class: 'hero' },
+    el('h1', { text: menu.restaurant.name }),
+    el('p', { text: menu.restaurant.tagline }),
+    table ? el('span', { class: 'table-tag', text: `Mesa ${table}` }) : null,
+  ));
+
+  const chips = el('nav', { class: 'chips', 'aria-label': 'Categorías' });
+  const sections = el('div');
+  let active = 'all';
+
+  const categories = [{ id: 'all', name: 'Todo' }, ...menu.categories];
+  const buttons = categories.map((cat) => {
+    const b = el('button', { class: 'chip', type: 'button', 'aria-pressed': String(cat.id === active), text: cat.name });
+    b.addEventListener('click', () => {
+      active = cat.id;
+      buttons.forEach((x, i) => x.setAttribute('aria-pressed', String(categories[i].id === active)));
+      draw();
+    });
+    return b;
+  });
+  chips.append(...buttons);
+
+  function card(dish) {
+    const thumb = el('div', { class: 'thumb', role: 'img', 'aria-label': dish.name });
+    if (dish.poster) thumb.style.backgroundImage = `url("${encodeURI(dish.poster)}")`;
+    return el('li', {},
+      el('a', { class: 'card', href: withTable(`plato.html?id=${encodeURIComponent(dish.id)}`) },
+        el('div', {},
+          el('h3', { text: dish.name }),
+          el('p', { class: 'desc', text: dish.description }),
+          el('div', { class: 'meta' },
+            el('span', { class: 'price', text: price(dish.priceCents) }),
+            dish.model ? el('span', { class: 'badge-3d', text: '3D · AR' }) : null,
+          ),
+        ),
+        thumb,
+      ),
+    );
+  }
+
+  function draw() {
+    sections.replaceChildren();
+    const visible = menu.categories.filter((c) => active === 'all' || c.id === active);
+    for (const cat of visible) {
+      const dishes = menu.dishes.filter((d) => d.category === cat.id);
+      if (!dishes.length) continue;
+      sections.append(
+        el('h2', { class: 'section-title', text: cat.name }),
+        el('ul', { class: 'list' }, dishes.map(card)),
+      );
+    }
+    if (!sections.children.length) sections.append(el('p', { class: 'empty', text: 'No hay platos en esta categoría.' }));
+  }
+
+  root.append(chips, sections);
+  draw();
+}
+
+/* ---------- Página: ficha del plato ---------- */
+
+function renderDish(menu, root) {
+  const price = priceFormatter(menu);
+  const dish = menu.dishes.find((d) => d.id === params.get('id'));
+
+  root.append(el('div', { class: 'topbar' },
+    el('a', { class: 'back', href: withTable('index.html'), text: '← Carta' }),
+    table ? el('span', { class: 'table-tag', text: `Mesa ${table}` }) : null,
+  ));
+
+  if (!dish) {
+    root.append(el('p', { class: 'error', text: 'Este plato no existe o ya no está en la carta.' }));
+    return;
+  }
+
+  document.title = `${dish.name} · ${menu.restaurant.name}`;
+  const banner = demoBanner(menu);
+  if (banner) document.body.prepend(banner);
+
+  const box = el('div', { class: 'viewer-box' });
+  const note = el('p', { class: 'ar-note', hidden: true });
+
+  if (dish.model) {
+    if (dish.modelStatus === 'provisional') {
+      box.append(el('span', { class: 'provisional', text: 'Modelo provisional · no es el plato real' }));
+    }
+    const viewer = el('model-viewer', {
+      src: dish.model,
+      poster: dish.poster,
+      alt: `Modelo 3D de ${dish.name}`,
+      ar: true,
+      'ar-modes': 'webxr scene-viewer quick-look',
+      'ar-scale': 'fixed',           // tamaño real: el modelo está en metros
+      'ar-placement': 'floor',       // sobre una superficie horizontal (la mesa)
+      'camera-controls': true,
+      'touch-action': 'pan-y',
+      'interaction-prompt': 'auto',
+      'shadow-intensity': '1',
+      'environment-image': 'neutral',
+      'camera-orbit': '30deg 62deg auto',
+      loading: 'eager',
+    });
+    const arButton = el('button', { class: 'btn ar-btn', slot: 'ar-button', type: 'button', text: 'Ver en mi mesa' });
+    viewer.append(arButton);
+
+    viewer.addEventListener('load', () => {
+      if (!viewer.canActivateAR) {
+        note.textContent = 'Tu móvil o navegador no permite AR aquí. Puedes girar y acercar el plato con el dedo.';
+        note.hidden = false;
+      }
+    });
+    viewer.addEventListener('ar-status', (e) => {
+      if (e.detail.status === 'failed') {
+        note.textContent = 'No se pudo abrir la realidad aumentada. Prueba con buena luz y apuntando a la mesa.';
+        note.hidden = false;
+      }
+    });
+    viewer.addEventListener('error', () => {
+      // Degradación: si el 3D no carga, se muestra la foto. La carta nunca deja de funcionar.
+      viewer.remove();
+      arButton.remove();
+      if (dish.poster) box.append(el('img', { class: 'fallback', src: dish.poster, alt: dish.name }));
+      note.textContent = 'No se pudo cargar el modelo 3D en este dispositivo. Te mostramos la foto.';
+      note.hidden = false;
+    });
+    box.append(viewer);
+  } else if (dish.poster) {
+    box.append(el('img', { class: 'fallback', src: dish.poster, alt: dish.name }));
+  }
+
+  const names = menu.allergenNames || {};
+  const facts = el('dl', { class: 'facts' },
+    el('div', { class: 'fact' }, el('dt', { text: 'Ración' }), el('dd', { text: dish.portion || '—' })),
+    el('div', { class: 'fact' }, el('dt', { text: 'Tamaño' }),
+      el('dd', { text: dish.sizeLabel || '—' })),
+  );
+
+  root.append(
+    box,
+    note,
+    el('div', { class: 'dish-head' },
+      el('h1', { text: dish.name }),
+      el('span', { class: 'price', text: price(dish.priceCents) }),
+    ),
+    el('p', { class: 'dish-desc', text: dish.description }),
+    facts,
+    el('section', { class: 'block' },
+      el('h2', { text: 'Alérgenos' }),
+      dish.allergens?.length
+        ? el('ul', { class: 'tags allergens' }, dish.allergens.map((a) => el('li', { text: names[a] || a })))
+        : el('p', { class: 'small', text: 'Sin alérgenos declarados.' }),
+      el('p', { class: 'small', text: 'Información facilitada por el restaurante. Si tienes una alergia, consulta siempre al personal.' }),
+    ),
+    dish.ingredients?.length
+      ? el('section', { class: 'block' },
+          el('h2', { text: 'Ingredientes' }),
+          el('ul', { class: 'tags' }, dish.ingredients.map((i) => el('li', { text: i }))),
+        )
+      : null,
+  );
+}
+
+/* ---------- Arranque ---------- */
+
+const root = document.getElementById('app');
+loadMenu()
+  .then((menu) => (document.body.dataset.page === 'dish' ? renderDish : renderMenu)(menu, root))
+  .catch((err) => {
+    console.error(err);
+    root.replaceChildren(el('p', { class: 'error', text: 'No se pudo cargar la carta. Revisa tu conexión y vuelve a intentarlo.' }));
+  });
