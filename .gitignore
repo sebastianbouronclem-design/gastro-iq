@@ -6,3 +6,5 @@ node_modules/
 !.env.example
 # Escaneos originales: no se suben al repositorio (pueden pesar mucho)
 scans/
+# Base de datos local de desarrollo (PGlite)
+.data/

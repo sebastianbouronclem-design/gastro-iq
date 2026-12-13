@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#ffffff">
+  <title>Gastro IQ para restaurantes</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Ccircle cx=%2216%22 cy=%2216%22 r=%2214%22 fill=%22%23a8482a%22/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="styles.css">
+  <style>
+    .lead { font-size: 18px; color: var(--muted); margin: 8px 0 18px; }
+    .cta-row { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 26px; }
+    .btn.ghost { background: transparent; color: var(--ink); border: 1px solid var(--line); }
+    .how { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; margin-bottom: 26px; }
+    .how .block b { display: block; font-size: 15px; margin-bottom: 4px; }
+    .how .block p { margin: 0; color: var(--muted); font-size: 15px; }
+    form { display: grid; gap: 14px; }
+    label.q { display: grid; gap: 6px; font-weight: 600; }
+    label.q small { font-weight: 400; color: var(--muted); }
+    input[type="text"], input[type="email"], select, textarea { font: inherit; font-size: 16px; padding: 10px 12px; border: 1px solid #cfcbc3; border-radius: 10px; width: 100%; background: #fff; color: var(--ink); }
+    textarea { min-height: 80px; }
+    .scale { display: flex; gap: 6px; flex-wrap: wrap; }
+    .scale label { flex: 1 1 48px; border: 1px solid var(--line); border-radius: 10px; text-align: center; padding: 10px 0; cursor: pointer; font-weight: 700; }
+    .scale input { position: absolute; opacity: 0; }
+    .scale label:has(input:checked) { background: var(--ink); color: #fff; border-color: var(--ink); }
+    .scale label:has(input:focus-visible) { outline: 3px solid var(--accent); outline-offset: 2px; }
+    .consent { display: flex; gap: 10px; align-items: flex-start; font-size: 14px; color: var(--muted); }
+    .consent input { width: 20px; height: 20px; margin-top: 2px; accent-color: var(--accent); }
+    .msg { padding: 12px 14px; border-radius: 12px; }
+    .msg.ok { background: #dff3e4; color: #145c2a; }
+    .msg.err { background: #fdecef; color: #8c0b20; }
+  </style>
+</head>
+<body>
+  <main class="wrap">
+    <header class="hero">
+      <h1>Que tus clientes vean el plato antes de pedirlo</h1>
+      <p class="lead">Gastro IQ convierte tu carta en una carta digital por QR donde cada plato se ve en 3D y, con el móvil, sobre la propia mesa a tamaño real. Sin app y sin registro para el cliente.</p>
+      <div class="cta-row">
+        <a class="btn" href="index.html">Ver la carta de demostración</a>
+        <a class="btn ghost" href="#cuestionario">Darnos tu opinión (2 min)</a>
+      </div>
+    </header>
+
+    <section class="how" aria-label="Cómo funciona">
+      <div class="block"><b>1. Escaneas el plato</b><p>Con el móvil y una app gratuita, o te lo hacemos nosotros en el piloto.</p></div>
+      <div class="block"><b>2. Lo subes a tu panel</b><p>Foto, precio, alérgenos y el modelo 3D. Se ajusta solo a su tamaño real.</p></div>
+      <div class="block"><b>3. El cliente escanea el QR</b><p>Abre la carta, gira el plato y lo ve en su mesa antes de pedir.</p></div>
+      <div class="block"><b>Y tú ves qué interesa</b><p>Qué platos se miran más y cuáles se quieren ver en la mesa.</p></div>
+    </section>
+
+    <section id="cuestionario" class="block">
+      <h2>Cuestionario para restaurantes</h2>
+      <p class="small">Estamos preparando un piloto gratuito en Madrid. Tus respuestas nos ayudan a decidir qué construir.</p>
+      <form id="form" novalidate>
+        <label class="q">Nombre del local <small>(opcional)</small><input type="text" name="local" maxlength="120"></label>
+        <label class="q">Tipo de negocio
+          <select name="tipo"><option value="">Elige una opción</option><option>Restaurante</option><option>Cafetería</option><option>Bar / tapas</option><option>Pastelería</option><option>Hotel</option><option>Otro</option></select></label>
+        <label class="q">¿Cuántos platos tiene tu carta?
+          <select name="platos"><option value="">Elige una opción</option><option>Menos de 20</option><option>20–50</option><option>50–100</option><option>Más de 100</option></select></label>
+        <fieldset class="q" style="border:0;padding:0;margin:0">
+          <legend style="font-weight:600;margin-bottom:6px">¿Te ayudaría que los clientes vean los platos en 3D antes de pedir? <small style="font-weight:400;color:var(--muted)">1 = nada · 5 = mucho</small></legend>
+          <div class="scale">
+            <label><input type="radio" name="interes" value="1">1</label><label><input type="radio" name="interes" value="2">2</label>
+            <label><input type="radio" name="interes" value="3">3</label><label><input type="radio" name="interes" value="4">4</label>
+            <label><input type="radio" name="interes" value="5">5</label>
+          </div>
+        </fieldset>
+        <label class="q">¿Qué platos te gustaría mostrar en 3D?<textarea name="platos_3d" maxlength="400" placeholder="Tus platos estrella, postres, raciones para compartir…"></textarea></label>
+        <label class="q">Si te convence, ¿cuánto pagarías al mes?
+          <select name="precio"><option value="">Elige una opción</option><option>Nada, solo gratis</option><option>Menos de 20 €</option><option>20–49 €</option><option>50–99 €</option><option>100 € o más</option></select></label>
+        <label class="q">¿Te interesa participar en el piloto gratuito?
+          <select name="piloto"><option value="">Elige una opción</option><option>Sí</option><option>Quizá</option><option>No</option></select></label>
+        <label class="q">Comentarios <small>(opcional)</small><textarea name="comentarios" maxlength="1000"></textarea></label>
+        <label class="q">Email o teléfono para contactarte <small>(opcional)</small><input type="text" name="contacto" maxlength="160" autocomplete="email"></label>
+        <label class="consent"><input type="checkbox" name="consentimiento" value="true">
+          <span>Acepto que Gastro IQ, proyecto en fase de pruebas, guarde estos datos solo para contactarme sobre el piloto. Puedo pedir que se borren en cualquier momento escribiendo a ese mismo contacto.</span></label>
+        <div id="msg" aria-live="polite"></div>
+        <button class="btn" type="submit">Enviar respuestas</button>
+      </form>
+    </section>
+  </main>
+
+  <script type="module">
+    {
+      const form = document.getElementById('form');
+      const msg = document.getElementById('msg');
+      const show = (kind, text) => { msg.className = `msg ${kind}`; msg.textContent = text; };
+      form.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const data = Object.fromEntries(new FormData(form));
+        data.consentimiento = form.consentimiento.checked;
+        if (data.contacto && !data.consentimiento) { show('err', 'Para dejar un contacto marca la casilla de consentimiento.'); return; }
+        const btn = form.querySelector('button[type="submit"]');
+        btn.disabled = true;
+        try {
+          const res = await fetch('api/feedback', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
+          if (res.status === 404 || res.status === 405) throw new Error('Esta copia de la página no guarda respuestas. Ábrela desde el enlace de Gastro IQ que te hemos pasado.');
+          const body = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(body.error || 'No se pudo enviar. Inténtalo de nuevo.');
+          form.reset();
+          show('ok', '¡Gracias! Hemos recibido tus respuestas.');
+        } catch (err) {
+          show('err', err.message);
+        } finally {
+          btn.disabled = false;
+        }
+      });
+    }
+  </script>
+</body>
+</html>

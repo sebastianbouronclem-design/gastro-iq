@@ -1,0 +1,29 @@
+{
+  "name": "gastro-iq-server",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "description": "Servidor de laboratorio de Gastro IQ: carta dinámica, panel de subida de platos y API",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node server.mjs",
+    "dev": "DATABASE_URL=pglite:./.data ADMIN_PASSWORD=dev SESSION_SECRET=dev node server.mjs",
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "@gltf-transform/core": "^4.5.1",
+    "@gltf-transform/extensions": "^4.5.1",
+    "@gltf-transform/functions": "^4.5.1",
+    "express": "^5.3.0",
+    "meshoptimizer": "^1.3.0",
+    "multer": "^2.5.0",
+    "pg": "^8.23.1",
+    "qrcode": "^1.5.4",
+    "sharp": "^0.35.6"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.6.3"
+  }
+}

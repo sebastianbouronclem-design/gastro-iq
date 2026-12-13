@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#ffffff">
+  <title>Cómo escanear un plato · Gastro IQ</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Ccircle cx=%2216%22 cy=%2216%22 r=%2214%22 fill=%22%23a8482a%22/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="styles.css">
+  <style>
+    .steps { list-style: none; padding: 0; margin: 0; counter-reset: s; display: grid; gap: 12px; }
+    .steps li { counter-increment: s; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 16px 14px 60px; position: relative; }
+    .steps li::before { content: counter(s); position: absolute; left: 16px; top: 14px; width: 30px; height: 30px; border-radius: 50%;
+      background: var(--accent); color: #fff; font-weight: 800; display: grid; place-items: center; }
+    .steps h2 { font-size: 17px; margin: 2px 0 4px; }
+    .steps p { margin: 0; color: var(--muted); }
+    .tip { background: var(--warn-bg); color: var(--warn-ink); border-radius: var(--radius); padding: 12px 16px; margin: 16px 0; }
+    .do-dont { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; margin-top: 16px; }
+    .do-dont ul { margin: 6px 0 0; padding-left: 18px; }
+  </style>
+</head>
+<body>
+  <main class="wrap">
+    <div class="topbar"><a class="back" href="index.html">← Carta</a></div>
+    <header class="hero">
+      <h1>Cómo escanear un plato</h1>
+      <p>En unos 5 minutos, con el móvil y una app gratuita. El resultado se sube al panel y aparece en la carta en 3D.</p>
+    </header>
+
+    <ol class="steps">
+      <li><h2>Instala una app gratuita</h2>
+        <p>Scaniverse o KIRI Engine. Si te pregunta el modo, elige escaneo de objeto con <b>malla (mesh)</b>, no «splat» ni nube de puntos.</p></li>
+      <li><h2>Prepara el plato y la luz</h2>
+        <p>Plato recién servido sobre una mesa mate con algo de textura (madera, mantel con dibujo). Luz difusa, junto a una ventana sin sol directo. Sin flash.</p></li>
+      <li><h2>Mide el plato</h2>
+        <p>Diámetro del plato (o largo × ancho si es rectangular) y altura del plato montado, en cm. Sin la medida no puede salir a tamaño real en la mesa.</p></li>
+      <li><h2>Rodéalo despacio</h2>
+        <p>El plato no se mueve: te mueves tú. 2 o 3 vueltas completas a 30–50 cm: a la altura del plato, a 45° y casi desde arriba. Que siempre se vea el borde entero.</p></li>
+      <li><h2>Revisa el resultado</h2>
+        <p>Gíralo en la app. Si hay agujeros o partes deformadas, repite con mejor luz o con más pasadas desde arriba.</p></li>
+      <li><h2>Exporta en GLB y súbelo</h2>
+        <p>Exporta el modelo como <b>.glb</b>. En el panel: «Nuevo plato» o «Editar», escribe la medida y sube el archivo. Se ajusta solo al tamaño real.</p></li>
+    </ol>
+
+    <p class="tip">Sin app de escaneo: haz una foto de frente al plato con buena luz y genera el modelo con IA (TripoSR) desde el panel → Ajustes → Enlaces. Es más rápido pero menos fiel: las partes que no se ven se inventan.</p>
+
+    <div class="do-dont">
+      <section class="block"><h2>Funciona bien</h2>
+        <ul><li>Hamburguesas, tartas, bollería</li><li>Pizzas y platos planos con relieve</li><li>Sushi, tapas, postres emplatados</li></ul></section>
+      <section class="block"><h2>Suele fallar</h2>
+        <ul><li>Sopas y salsas muy brillantes</li><li>Vasos, copas y cristal</li><li>Cubiertos o bandejas de metal</li></ul></section>
+    </div>
+  </main>
+</body>
+</html>

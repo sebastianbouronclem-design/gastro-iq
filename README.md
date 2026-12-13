@@ -2,15 +2,17 @@
 
 Carta digital por QR para restaurantes, con cada plato en 3D y en realidad aumentada (AR) a tamaño real. Sin app ni registro para el comensal.
 
-Este repositorio está en la **Fase 0 — Laboratorio 3D y AR**: una carta de prueba estática para validar que los platos se ven bien en 3D y en AR en móviles reales, antes de construir la plataforma. El plan completo está en *Gastro IQ — Master Development Plan v2.1* y el estado en [`docs/PROJECT_STATUS.md`](docs/PROJECT_STATUS.md).
+Este repositorio está en la **Fase 0 — Laboratorio 3D y AR**: una carta de prueba para validar que los platos se ven bien en 3D y en AR en móviles reales, con un servidor de laboratorio de un solo restaurante donde se suben los platos, sus fotos y sus modelos 3D. El plan completo está en *Gastro IQ — Master Development Plan v2.1* y el estado en [`docs/PROJECT_STATUS.md`](docs/PROJECT_STATUS.md).
 
 ## Estructura
 
 ```
-apps/carta-lab/        Carta de prueba (HTML + JS sin build)
+apps/carta-lab/        Carta (HTML + JS sin build); en el servidor lee los platos de la base de datos
   index.html           Carta: categorías y platos
   plato.html           Ficha del plato: visor 3D + botón «Ver en mi mesa» (AR)
-  menu.json            Datos de la carta (platos, precios, alérgenos, medidas, modelo)
+  guia.html            Guía para escanear un plato con el móvil
+  restaurantes.html    Página para restaurantes con cuestionario (validación comercial)
+  menu.json            Datos de demostración (en el servidor, /menu.json sale de la base de datos)
   models/*.glb         Modelos 3D en metros, base en el suelo (y = 0)
   posters/*.webp       Imagen de cada plato (miniatura y respaldo si falla el 3D)
   vendor/              Model Viewer (Google, open source), servido desde el propio sitio
@@ -19,6 +21,13 @@ tools/
   make-posters.mjs     Genera las imágenes de los platos a partir de los modelos
   make-placeholders.py Genera los 5 modelos provisionales
   qr.mjs               Genera el QR de la carta o de una mesa
+apps/server/           Servidor de laboratorio (Node + Express + PostgreSQL)
+  server.mjs           Carta pública, panel, API y archivos (/media)
+  lib/                 Base de datos, subida de fotos y modelos, sesión, medición
+  public/panel/        Panel del restaurante: platos, fotos, modelos 3D, estadísticas, QR
+  test/                Pruebas de la API (PGlite en memoria)
+notebooks/
+  triposr_colab.ipynb  Modelo 3D desde una foto con TripoSR en Google Colab (gratis)
 docs/
   PROJECT_STATUS.md    Estado de la fase y próximos pasos
   3D_ENGINE.md         Vías de captura, guía de escaneo y tabla comparativa
@@ -37,9 +46,41 @@ python3 -m http.server 8000
 
 En el ordenador verás el visor 3D. La AR solo aparece en móviles compatibles y con HTTPS, así que para probarla hay que publicar (siguiente apartado).
 
+## Servidor y panel (subir platos, fotos y modelos)
+
+En producción corre gratis en **Render** (servicio web) con la base de datos en **Neon** (PostgreSQL). Las fotos y modelos se guardan en la base de datos.
+
+| Ruta | Qué es |
+| --- | --- |
+| `/` | Carta pública con los platos publicados (`?mesa=4` para el QR de una mesa) |
+| `/panel/` | Panel con contraseña: alta, edición y borrado de platos; subida de foto y modelo GLB; estadísticas; cuestionarios; QR por mesa |
+| `/guia.html` | Guía de escaneo |
+| `/restaurantes.html` | Página y cuestionario para restaurantes |
+
+Variables de entorno: `DATABASE_URL` (Neon), `ADMIN_PASSWORD` (contraseña del panel, la pone el propietario), `SESSION_SECRET` (secreto aleatorio), `PUBLIC_URL` (opcional, para los QR).
+
+Al subir un modelo se exige la medida real (diámetro o lado mayor, en cm): el servidor lo orienta, lo escala a tamaño real, lo apoya en el suelo y lo optimiza (texturas WebP, máximo 8 MB). Las fotos se reducen a 1200 px en WebP y se les quitan los metadatos (GPS incluido).
+
+En local, sin base de datos externa:
+
+```bash
+cd apps/server && npm install
+npm run dev     # http://localhost:3000 · panel en /panel/ con contraseña «dev»
+npm test        # pruebas de la API
+```
+
+En el plan gratuito de Render el servicio se duerme tras unos 15 minutos sin visitas: la primera visita después tarda alrededor de un minuto en responder.
+
+## Modelo 3D desde una foto (TripoSR)
+
+[Abrir el notebook en Google Colab](https://colab.research.google.com/github/sebastianbouronclem-design/gastro-iq/blob/main/notebooks/triposr_colab.ipynb): subes una foto, genera un `.glb` y lo descargas para subirlo al panel. La IA inventa las partes que no se ven: márcalo como «Generado con IA».
+
 ## Publicar gratis en GitHub Pages (HTTPS)
 
-1. Sube este repositorio a GitHub (puede ser privado si tu plan lo permite para Pages; si no, público).
+GitHub Pages publica la carta **estática** de demostración (los 5 platos de `menu.json`), sin panel. La carta con los platos subidos es la del servidor.
+
+
+1. El repositorio es público: con el plan gratuito de GitHub, Pages solo publica repositorios públicos.
 2. En el repositorio: **Settings → Pages → Source: GitHub Actions**.
 3. Cada `push` a `main` publica `apps/carta-lab` en `https://<usuario>.github.io/<repositorio>/`.
 4. Genera el QR:
@@ -52,7 +93,7 @@ node qr.mjs "https://<usuario>.github.io/<repositorio>/?mesa=4" qr-mesa-4.png
 
 ## Añadir un plato escaneado
 
-Resumen (la guía completa está en [`docs/3D_ENGINE.md`](docs/3D_ENGINE.md)):
+Lo normal es subirlo desde el **panel** (se prepara solo). Para la carta estática de GitHub Pages, a mano (guía completa en [`docs/3D_ENGINE.md`](docs/3D_ENGINE.md)):
 
 1. Escanea el plato con una app gratuita (Scaniverse, KIRI Engine…) y exporta **GLB**.
 2. Mide el plato real (diámetro, o largo si es rectangular) en cm.

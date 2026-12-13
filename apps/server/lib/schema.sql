@@ -1,0 +1,65 @@
+-- Gastro IQ · esquema de laboratorio (v1). Un solo restaurante: el multiempresa llega en la Fase 2.
+-- Precios en céntimos, fechas en UTC (timestamptz), archivos en la tabla media (bytea).
+
+CREATE TABLE IF NOT EXISTS settings (
+  key   text PRIMARY KEY,
+  value text NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS categories (
+  id   text PRIMARY KEY,
+  name text NOT NULL,
+  sort integer NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS media (
+  id         uuid PRIMARY KEY,
+  kind       text NOT NULL CHECK (kind IN ('photo', 'model')),
+  mime       text NOT NULL,
+  bytes      bytea NOT NULL,
+  size_bytes integer NOT NULL CHECK (size_bytes > 0),
+  sha256     text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS dishes (
+  id           text PRIMARY KEY,
+  category_id  text NOT NULL REFERENCES categories(id) ON UPDATE CASCADE,
+  name         text NOT NULL CHECK (length(name) BETWEEN 1 AND 120),
+  description  text NOT NULL DEFAULT '',
+  price_cents  integer NOT NULL CHECK (price_cents >= 0),
+  ingredients  text[] NOT NULL DEFAULT '{}',
+  allergens    text[] NOT NULL DEFAULT '{}',
+  portion      text NOT NULL DEFAULT '',
+  size_label   text NOT NULL DEFAULT '',
+  width_cm     real,
+  depth_cm     real,
+  height_cm    real,
+  photo_id     uuid REFERENCES media(id) ON DELETE SET NULL,
+  model_id     uuid REFERENCES media(id) ON DELETE SET NULL,
+  model_status text NOT NULL DEFAULT 'provisional'
+               CHECK (model_status IN ('provisional', 'escaneado', 'ia', 'externo')),
+  published    boolean NOT NULL DEFAULT true,
+  featured     boolean NOT NULL DEFAULT false,
+  sort         integer NOT NULL DEFAULT 0,
+  created_at   timestamptz NOT NULL DEFAULT now(),
+  updated_at   timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS dishes_category_idx ON dishes (category_id, sort);
+
+-- Eventos anónimos de la carta: sin IP, sin cookies, sin identificadores de persona.
+CREATE TABLE IF NOT EXISTS events (
+  id          bigserial PRIMARY KEY,
+  type        text NOT NULL CHECK (type IN ('menu_open', 'dish_view', 'ar_click', 'ar_session', 'model_error')),
+  dish_id     text,
+  table_label text,
+  created_at  timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS events_created_idx ON events (created_at);
+
+-- Respuestas del cuestionario para restaurantes (validación comercial, Fase 1).
+CREATE TABLE IF NOT EXISTS feedback (
+  id         bigserial PRIMARY KEY,
+  answers    jsonb NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);

@@ -1,0 +1,283 @@
+// Platos, categorías y carta pública.
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { q, one, tx } from './db.mjs';
+import { UploadError, savePhoto, saveModel, storeRaw, deleteOrphanMedia } from './media.mjs';
+
+export const ALLERGENS = {
+  gluten: 'Gluten', crustaceos: 'Crustáceos', huevos: 'Huevo', pescado: 'Pescado', cacahuetes: 'Cacahuete',
+  soja: 'Soja', lacteos: 'Lácteos', frutos_cascara: 'Frutos de cáscara', apio: 'Apio', mostaza: 'Mostaza',
+  sesamo: 'Sésamo', sulfitos: 'Sulfitos', altramuces: 'Altramuces', moluscos: 'Moluscos',
+};
+const MODEL_STATUS = ['provisional', 'escaneado', 'ia', 'externo'];
+
+export function slugify(text) {
+  return String(text).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'plato';
+}
+
+const str = (v, max = 500) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
+const list = (v, max = 30) => str(v, 2000).split(',').map((s) => s.trim()).filter(Boolean).slice(0, max);
+const bool = (v) => v === true || v === 'true' || v === 'on' || v === '1';
+function num(v) {
+  const n = Number(String(v ?? '').replace(',', '.'));
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+function priceToCents(v) {
+  const n = Number(String(v ?? '').replace(/[€\s]/g, '').replace(',', '.'));
+  if (!Number.isFinite(n) || n < 0 || n > 10000) throw new UploadError('Precio no válido (por ejemplo 12,50)');
+  return Math.round(n * 100);
+}
+
+/** Valida y normaliza los campos del formulario del panel. */
+export function parseDishFields(body) {
+  const name = str(body.name, 120);
+  if (!name) throw new UploadError('El plato necesita un nombre');
+  const allergens = [].concat(body.allergens || []).map(String).filter((a) => a in ALLERGENS);
+  const status = MODEL_STATUS.includes(body.modelStatus) ? body.modelStatus : 'escaneado';
+  return {
+    name,
+    categoryName: str(body.category, 60),
+    description: str(body.description, 600),
+    priceCents: priceToCents(body.price),
+    ingredients: list(body.ingredients),
+    allergens: [...new Set(allergens)],
+    portion: str(body.portion, 80),
+    sizeLabel: str(body.sizeLabel, 80),
+    widthCm: num(body.widthCm),
+    depthCm: num(body.depthCm),
+    heightCm: num(body.heightCm),
+    modelStatus: status,
+    modelUp: body.modelUp === 'z' ? 'z' : 'y',
+    modelFlip: bool(body.modelFlip),
+    published: body.published === undefined ? true : bool(body.published),
+    featured: bool(body.featured),
+    removePhoto: bool(body.removePhoto),
+    removeModel: bool(body.removeModel),
+  };
+}
+
+async function ensureCategory(name) {
+  const clean = name || 'Carta';
+  const id = slugify(clean);
+  const existing = await one('SELECT id FROM categories WHERE id = $1', [id]);
+  if (existing) return id;
+  const { max } = await one('SELECT COALESCE(MAX(sort), 0) AS max FROM categories');
+  await q('INSERT INTO categories (id, name, sort) VALUES ($1, $2, $3)', [id, clean, Number(max) + 1]);
+  return id;
+}
+
+async function uniqueDishId(name) {
+  const base = slugify(name);
+  let id = base;
+  for (let i = 2; await one('SELECT 1 FROM dishes WHERE id = $1', [id]); i++) id = `${base}-${i}`;
+  return id;
+}
+
+function autoSizeLabel(f, model) {
+  if (f.sizeLabel) return f.sizeLabel;
+  const w = f.widthCm || model?.widthCm;
+  const h = f.heightCm || model?.heightCm;
+  if (!w) return '';
+  const fmt = (n) => String(Math.round(n * 10) / 10).replace('.', ',');
+  return h ? `${fmt(w)} cm · ${fmt(h)} cm de alto` : `${fmt(w)} cm`;
+}
+
+/** Procesa los archivos (fuera de la transacción: pueden tardar) y devuelve los ids nuevos. */
+async function processFiles(files, f) {
+  const out = {};
+  const photo = files?.photo?.[0];
+  const model = files?.model?.[0];
+  if (photo) out.photoId = await savePhoto(photo.buffer);
+  if (model) {
+    if (!f.widthCm && !f.heightCm) {
+      throw new UploadError('Para el modelo 3D indica la medida real: diámetro (o lado mayor) del plato en cm.');
+    }
+    out.model = await saveModel(model.buffer, {
+      diameterCm: f.widthCm, heightCm: f.widthCm ? undefined : f.heightCm, up: f.modelUp, flip: f.modelFlip,
+    });
+  }
+  return out;
+}
+
+export async function createDish(body, files) {
+  const f = parseDishFields(body);
+  const up = await processFiles(files, f);
+  try {
+    return await tx(async () => {
+      const categoryId = await ensureCategory(f.categoryName);
+      const id = await uniqueDishId(f.name);
+      const { max } = await one('SELECT COALESCE(MAX(sort), 0) AS max FROM dishes WHERE category_id = $1', [categoryId]);
+      await q(
+        `INSERT INTO dishes (id, category_id, name, description, price_cents, ingredients, allergens, portion,
+           size_label, width_cm, depth_cm, height_cm, photo_id, model_id, model_status, published, featured, sort)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)`,
+        [id, categoryId, f.name, f.description, f.priceCents, f.ingredients, f.allergens, f.portion,
+          autoSizeLabel(f, up.model), f.widthCm ?? up.model?.widthCm ?? null, f.depthCm ?? up.model?.depthCm ?? null,
+          f.heightCm ?? up.model?.heightCm ?? null, up.photoId ?? null, up.model?.id ?? null, f.modelStatus,
+          f.published, f.featured, Number(max) + 1],
+      );
+      return { id, model: up.model ? summarizeModel(up.model) : null };
+    });
+  } catch (err) {
+    await deleteOrphanMedia([up.photoId, up.model?.id]);
+    throw err;
+  }
+}
+
+export async function updateDish(id, body, files) {
+  const current = await one('SELECT * FROM dishes WHERE id = $1', [id]);
+  if (!current) throw new UploadError('Ese plato no existe', 404);
+  const f = parseDishFields(body);
+  const up = await processFiles(files, f);
+  const photoId = up.photoId ?? (f.removePhoto ? null : current.photo_id);
+  const modelId = up.model?.id ?? (f.removeModel ? null : current.model_id);
+  try {
+    await tx(async () => {
+      const categoryId = await ensureCategory(f.categoryName);
+      await q(
+        `UPDATE dishes SET category_id=$2, name=$3, description=$4, price_cents=$5, ingredients=$6, allergens=$7,
+           portion=$8, size_label=$9, width_cm=$10, depth_cm=$11, height_cm=$12, photo_id=$13, model_id=$14,
+           model_status=$15, published=$16, featured=$17, updated_at=now()
+         WHERE id=$1`,
+        [id, categoryId, f.name, f.description, f.priceCents, f.ingredients, f.allergens, f.portion,
+          autoSizeLabel(f, up.model), f.widthCm ?? up.model?.widthCm ?? null, f.depthCm ?? up.model?.depthCm ?? null,
+          f.heightCm ?? up.model?.heightCm ?? null, photoId, modelId, f.modelStatus, f.published, f.featured],
+      );
+    });
+  } catch (err) {
+    await deleteOrphanMedia([up.photoId, up.model?.id]);
+    throw err;
+  }
+  await deleteOrphanMedia([current.photo_id, current.model_id]);
+  await deleteEmptyCategories();
+  return { id, model: up.model ? summarizeModel(up.model) : null };
+}
+
+export async function deleteDish(id) {
+  const current = await one('SELECT photo_id, model_id FROM dishes WHERE id = $1', [id]);
+  if (!current) throw new UploadError('Ese plato no existe', 404);
+  await q('DELETE FROM dishes WHERE id = $1', [id]);
+  await deleteOrphanMedia([current.photo_id, current.model_id]);
+  await deleteEmptyCategories();
+}
+
+async function deleteEmptyCategories() {
+  await q('DELETE FROM categories c WHERE NOT EXISTS (SELECT 1 FROM dishes d WHERE d.category_id = c.id)');
+}
+
+function summarizeModel(m) {
+  return { widthCm: m.widthCm, depthCm: m.depthCm, heightCm: m.heightCm, triangles: m.triangles, sizeMb: Math.round(m.sizeBytes / 10485.76) / 100 };
+}
+
+export async function getSettings() {
+  const rows = await q('SELECT key, value FROM settings');
+  const s = Object.fromEntries(rows.map((r) => [r.key, r.value]));
+  return {
+    name: s.name || 'Mi restaurante',
+    tagline: s.tagline || '',
+    demo: s.demo !== 'false',
+    currency: s.currency || 'EUR',
+    locale: s.locale || 'es-ES',
+  };
+}
+
+export async function saveSettings(body) {
+  const entries = {
+    name: str(body.name, 80) || 'Mi restaurante',
+    tagline: str(body.tagline, 140),
+    demo: bool(body.demo) ? 'true' : 'false',
+  };
+  for (const [key, value] of Object.entries(entries)) {
+    await q('INSERT INTO settings (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value', [key, value]);
+  }
+  return getSettings();
+}
+
+const mediaUrl = (id, ext) => (id ? `media/${id}.${ext}` : null);
+
+function dishOut(d) {
+  return {
+    id: d.id,
+    category: d.category_id,
+    name: d.name,
+    description: d.description,
+    priceCents: d.price_cents,
+    ingredients: d.ingredients,
+    allergens: d.allergens,
+    portion: d.portion,
+    sizeLabel: d.size_label,
+    dimensions: { widthCm: d.width_cm, depthCm: d.depth_cm, heightCm: d.height_cm },
+    model: mediaUrl(d.model_id, 'glb'),
+    poster: mediaUrl(d.photo_id, 'webp'),
+    modelStatus: d.model_status,
+    featured: d.featured,
+  };
+}
+
+/** Carta pública: mismo formato que apps/carta-lab/menu.json, solo platos publicados. */
+export async function publicMenu() {
+  const settings = await getSettings();
+  const categories = await q(
+    `SELECT c.id, c.name FROM categories c
+      WHERE EXISTS (SELECT 1 FROM dishes d WHERE d.category_id = c.id AND d.published)
+      ORDER BY c.sort, c.name`,
+  );
+  const dishes = await q('SELECT * FROM dishes WHERE published ORDER BY sort, name');
+  return {
+    api: true,
+    restaurant: { name: settings.name, tagline: settings.tagline, currency: settings.currency, locale: settings.locale, demo: settings.demo },
+    categories,
+    dishes: dishes.map(dishOut),
+    allergenNames: ALLERGENS,
+  };
+}
+
+/** Lista para el panel: incluye ocultos y datos de los archivos. */
+export async function adminDishes() {
+  const rows = await q(
+    `SELECT d.*, c.name AS category_name, pm.size_bytes AS photo_bytes, mm.size_bytes AS model_bytes
+       FROM dishes d
+       JOIN categories c ON c.id = d.category_id
+       LEFT JOIN media pm ON pm.id = d.photo_id
+       LEFT JOIN media mm ON mm.id = d.model_id
+      ORDER BY c.sort, d.sort, d.name`,
+  );
+  const categories = await q('SELECT id, name FROM categories ORDER BY sort, name');
+  return {
+    categories,
+    allergenNames: ALLERGENS,
+    dishes: rows.map((d) => ({
+      ...dishOut(d),
+      categoryName: d.category_name,
+      published: d.published,
+      photoBytes: d.photo_bytes,
+      modelBytes: d.model_bytes,
+      updatedAt: d.updated_at,
+    })),
+  };
+}
+
+/** Primera vez: carga los 5 platos de demostración de la carta de laboratorio. */
+export async function seedIfEmpty(cartaDir) {
+  const { n } = await one('SELECT COUNT(*)::int AS n FROM dishes');
+  if (n > 0) return false;
+  const menu = JSON.parse(await readFile(join(cartaDir, 'menu.json'), 'utf8'));
+  await saveSettings({ name: menu.restaurant.name, tagline: menu.restaurant.tagline, demo: 'true' });
+  for (const [i, c] of menu.categories.entries()) {
+    await q('INSERT INTO categories (id, name, sort) VALUES ($1, $2, $3) ON CONFLICT (id) DO NOTHING', [c.id, c.name, i + 1]);
+  }
+  for (const [i, d] of menu.dishes.entries()) {
+    const modelId = d.model ? await storeRaw('model', 'model/gltf-binary', await readFile(join(cartaDir, d.model))) : null;
+    const photoId = d.poster ? await storeRaw('photo', 'image/webp', await readFile(join(cartaDir, d.poster))) : null;
+    await q(
+      `INSERT INTO dishes (id, category_id, name, description, price_cents, ingredients, allergens, portion, size_label,
+         width_cm, depth_cm, height_cm, photo_id, model_id, model_status, published, featured, sort)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,true,$16,$17)`,
+      [d.id, d.category, d.name, d.description, d.priceCents, d.ingredients, d.allergens, d.portion || '', d.sizeLabel || '',
+        d.dimensions?.widthCm ?? null, d.dimensions?.depthCm ?? null, d.dimensions?.heightCm ?? null,
+        photoId, modelId, d.modelStatus || 'provisional', Boolean(d.featured), i + 1],
+    );
+  }
+  return true;
+}

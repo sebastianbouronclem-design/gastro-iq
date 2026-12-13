@@ -1,5 +1,5 @@
 // Gastro IQ · Carta de laboratorio (Fase 0)
-// Sin dependencias ni build: lee menu.json y pinta la carta o la ficha del plato.
+// Sin dependencias ni build: lee menu.json (estático o desde el servidor) y pinta la carta o la ficha.
 // Todo el texto se inserta con textContent (nunca innerHTML) para evitar XSS.
 
 const params = new URLSearchParams(location.search);
@@ -27,10 +27,29 @@ function withTable(url) {
   return u.pathname.split('/').pop() + u.search;
 }
 
+// En el servidor de Gastro IQ, menu.json sale de la base de datos y lleva "api": true.
+// En GitHub Pages es el archivo estático de demostración.
+let apiAvailable = false;
+
 async function loadMenu() {
   const res = await fetch('menu.json', { cache: 'no-cache' });
   if (!res.ok) throw new Error(`menu.json: ${res.status}`);
-  return res.json();
+  const menu = await res.json();
+  apiAvailable = menu.api === true;
+  return menu;
+}
+
+// Medición anónima: solo el tipo de acción, el plato y la mesa. Sin cookies ni datos personales.
+function track(type, dishId) {
+  if (!apiAvailable) return;
+  try {
+    fetch('api/events', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ type, dishId, mesa: table || undefined }),
+      keepalive: true,
+    }).catch(() => {});
+  } catch { /* la medición nunca debe romper la carta */ }
 }
 
 function priceFormatter(menu) {
@@ -111,6 +130,7 @@ function renderMenu(menu, root) {
 
   root.append(chips, sections);
   draw();
+  track('menu_open');
 }
 
 /* ---------- Página: ficha del plato ---------- */
@@ -130,6 +150,7 @@ function renderDish(menu, root) {
   }
 
   document.title = `${dish.name} · ${menu.restaurant.name}`;
+  track('dish_view', dish.id);
   const banner = demoBanner(menu);
   if (banner) document.body.prepend(banner);
 
@@ -165,8 +186,11 @@ function renderDish(menu, root) {
         note.hidden = false;
       }
     });
+    arButton.addEventListener('click', () => track('ar_click', dish.id));
     viewer.addEventListener('ar-status', (e) => {
+      if (e.detail.status === 'session-started') track('ar_session', dish.id);
       if (e.detail.status === 'failed') {
+        track('model_error', dish.id);
         note.textContent = 'No se pudo abrir la realidad aumentada. Prueba con buena luz y apuntando a la mesa.';
         note.hidden = false;
       }
@@ -175,6 +199,7 @@ function renderDish(menu, root) {
       // Degradación: si el 3D no carga, se muestra la foto. La carta nunca deja de funcionar.
       viewer.remove();
       arButton.remove();
+      track('model_error', dish.id);
       if (dish.poster) box.append(el('img', { class: 'fallback', src: dish.poster, alt: dish.name }));
       note.textContent = 'No se pudo cargar el modelo 3D en este dispositivo. Te mostramos la foto.';
       note.hidden = false;

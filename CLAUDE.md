@@ -3,7 +3,7 @@
 Lee esto antes de tocar el repositorio.
 
 1. El plan maestro es *Gastro IQ — Master Development Plan v2.1*. El estado real está en `docs/PROJECT_STATUS.md`: léelo al empezar y actualízalo al terminar cada bloque.
-2. Fase actual: **0 — Laboratorio 3D y AR**. No construyas backend, base de datos ni multiempresa hasta que la Fase 0 y la validación comercial (Fase 1) estén cerradas.
+2. Fase actual: **0 — Laboratorio 3D y AR**. Excepción autorizada por el propietario (13-12-2026): `apps/server` es un servidor de laboratorio de **un solo restaurante** (panel para subir platos, fotos y modelos; Neon + Render gratis). No construyas multiempresa, usuarios ni roles hasta cerrar la Fase 0 y la validación comercial (Fase 1); entonces se migra a la arquitectura del plan (Next.js, Drizzle, RLS).
 3. Presupuesto de servicios: 0 €. No actives nada que pueda generar cargos.
 4. Antes de añadir una herramienta, revisa su licencia y la de sus dependencias. Excluidas para uso comercial: TRELLIS / TRELLIS.2 (dependencias NVIDIA no comerciales) y Hunyuan3D (licencia excluye la UE).
 5. Modelos 3D: GLB en metros, +Y arriba, base en y = 0, centrados en planta, < 5 MB. Prepáralos siempre con `tools/prepare-model.mjs` y la medida real.
@@ -11,3 +11,4 @@ Lee esto antes de tocar el repositorio.
 7. Los alérgenos los aporta el restaurante. Nunca afirmes que un plato es seguro para una persona alérgica.
 8. No declares nada terminado sin evidencia. Distingue pruebas automáticas, manuales, físicas y pendientes.
 9. Ramas: `main` estable, `feature/*` y `fix/*` para cambios. Commits pequeños y descriptivos. No sobrescribas trabajo ajeno.
+10. Antes de subir cambios del servidor: `cd apps/server && npm test` (PGlite en memoria, sin base de datos externa).
