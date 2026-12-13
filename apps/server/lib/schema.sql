@@ -63,3 +63,19 @@ CREATE TABLE IF NOT EXISTS feedback (
   answers    jsonb NOT NULL,
   created_at timestamptz NOT NULL DEFAULT now()
 );
+
+-- Escaneos 3D enviados a KIRI Engine (API de pago por uso: 1 crédito por escaneo).
+CREATE TABLE IF NOT EXISTS scans (
+  id         bigserial PRIMARY KEY,
+  dish_id    text NOT NULL REFERENCES dishes(id) ON DELETE CASCADE ON UPDATE CASCADE,
+  serialize  text UNIQUE,
+  status     text NOT NULL CHECK (status IN ('enviando', 'en_cola', 'procesando', 'listo', 'fallido')),
+  frames     integer NOT NULL,
+  width_cm   real,
+  depth_cm   real,
+  height_cm  real,
+  error      text,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS scans_status_idx ON scans (status);

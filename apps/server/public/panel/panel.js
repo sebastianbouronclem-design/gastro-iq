@@ -178,11 +178,13 @@ async function renderDishes(flash) {
           el('span', { class: `badge ${d.published ? 'on' : 'off'}`, text: d.published ? 'Publicado' : 'Oculto' }),
           d.model ? el('span', { class: `badge ${status[1]}`, text: `${status[0]} · ${mb(d.modelBytes)}` }) : el('span', { class: 'badge', text: 'Sin 3D' }),
           d.poster ? null : el('span', { class: 'badge', text: 'Sin foto' }),
+          SCAN_LABEL[d.scanStatus] ? el('span', { class: `badge ${SCAN_LABEL[d.scanStatus][1]}`, title: d.scanError || '', text: SCAN_LABEL[d.scanStatus][0] }) : null,
         ),
       ),
       el('div', { class: 'actions' },
         el('a', { class: 'btn ghost small', href: `/plato.html?id=${encodeURIComponent(d.id)}`, target: '_blank', rel: 'noopener', text: 'Ver' }),
         el('button', { class: 'btn ghost small', type: 'button', text: 'Editar', onclick: () => openForm(d) }),
+        el('button', { class: 'btn ghost small', type: 'button', text: '3D', title: 'Escanear en 3D', onclick: () => renderScan(d) }),
         el('button', {
           class: 'btn ghost small', type: 'button', text: d.published ? 'Ocultar' : 'Mostrar',
           onclick: async () => {
@@ -209,6 +211,15 @@ async function renderDishes(flash) {
     ));
   }
   wrap.append(list);
+  if (dishes.some((d) => ['enviando', 'en_cola', 'procesando'].includes(d.scanStatus))) {
+    wrap.append(el('p', { class: 'hint', text: 'Hay escaneos 3D en proceso. Esta lista se actualiza sola cada 30 segundos.' }));
+    clearTimeout(state.scanRefresh);
+    state.scanRefresh = setTimeout(async () => {
+      if (state.tab !== 'platos' || !document.body.contains(wrap)) return;
+      await api('/api/admin/scans').catch(() => {});
+      wrap.replaceWith(await renderDishes());
+    }, 30_000);
+  }
   return wrap;
 }
 
@@ -315,6 +326,7 @@ function openForm(dish) {
         field('Subir modelo 3D (.glb)', model, 'Hasta 30 MB. Se ajusta a la medida y se optimiza para móvil.'),
         field('Origen del modelo', status),
         el('div', { class: 'row' }, up, flip),
+        editing ? el('button', { class: 'btn', type: 'button', text: '📹 Escanear en 3D con la cámara (KIRI)', onclick: () => renderScan(dish) }) : el('p', { class: 'hint', text: 'Para escanearlo con la cámara, guarda primero el plato y pulsa «3D» en la lista.' }),
         el('a', { href: '/guia.html', target: '_blank', rel: 'noopener', text: 'Cómo escanear un plato' }))),
     msg, progress, progressText,
     el('div', { class: 'row end sticky-save' }, submit),
@@ -506,9 +518,11 @@ async function renderSettings() {
     } catch (err) { pwMsg.append(notice('error', err.message)); }
   });
 
+  const kiriForm = await renderKiriSettings();
   return el('section', { class: 'stack' },
     el('h1', { text: 'Ajustes y QR' }),
     form,
+    kiriForm,
     el('div', { class: 'card grid qr' },
       el('h2', { text: 'Código QR' }),
       field('Mesa', mesa, 'Cada mesa puede tener su QR; así ves desde qué mesa se abre la carta.'),
@@ -523,6 +537,222 @@ async function renderSettings() {
   );
 }
 
+
+/* ---------------- Escaneo 3D con KIRI Engine ---------------- */
+
+const SCAN_TARGET = 60;   // fotos objetivo (KIRI pide 20–300; enviamos 20–100)
+const SCAN_MIN = 20;
+const SCAN_MAX = 100;
+const FRAME_MAX_SIDE = 1920;
+
+async function kiriStatus() {
+  try { return await api('/api/admin/kiri'); } catch { return null; }
+}
+
+function scaledCanvas(source, w, h) {
+  const k = Math.min(1, FRAME_MAX_SIDE / Math.max(w, h));
+  const c = document.createElement('canvas');
+  c.width = Math.round(w * k); c.height = Math.round(h * k);
+  c.getContext('2d').drawImage(source, 0, 0, c.width, c.height);
+  return c;
+}
+const toJpeg = (canvas) => new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.82));
+
+async function renderScan(dish) {
+  const info = await kiriStatus();
+  const frames = [];
+  let stream = null; let timer = null;
+
+  const stopCamera = () => {
+    clearInterval(timer); timer = null;
+    if (stream) stream.getTracks().forEach((t) => t.stop());
+    stream = null;
+  };
+
+  const width = el('input', { type: 'number', min: '1', max: '200', step: '0.1', inputmode: 'decimal', value: dish.dimensions?.widthCm ?? '' });
+  const height = el('input', { type: 'number', min: '0.1', max: '100', step: '0.1', inputmode: 'decimal', value: dish.dimensions?.heightCm ?? '' });
+  const video = el('video', { class: 'scan-video', playsinline: true, muted: true, autoplay: true, hidden: true });
+  const counter = el('p', { class: 'scan-count', text: '' });
+  const bar = el('span');
+  const progress = el('div', { class: 'progress' }, bar);
+  const msg = el('div');
+  const send = el('button', { class: 'btn accent wide', type: 'button', text: 'Enviar a KIRI (1 crédito)', disabled: true });
+  const recBtn = el('button', { class: 'btn', type: 'button', text: '📹 Grabar con la cámara' });
+  const videoInput = el('input', { type: 'file', accept: 'video/*', class: 'visually-hidden', id: 'scanVideo' });
+  const reset = el('button', { class: 'btn ghost small', type: 'button', text: 'Empezar de nuevo', hidden: true });
+
+  const update = () => {
+    const n = frames.length;
+    bar.style.width = `${Math.min(100, (n / SCAN_TARGET) * 100)}%`;
+    counter.textContent = n ? `${n} fotos${n < SCAN_MIN ? ` · faltan ${SCAN_MIN - n} como mínimo` : n < SCAN_TARGET ? ' · sigue girando hasta completar la vuelta' : ' · ¡suficientes!'}` : '';
+    send.disabled = n < SCAN_MIN || !info?.configured;
+    reset.hidden = n === 0;
+  };
+
+  async function grab() {
+    if (!video.videoWidth || frames.length >= SCAN_MAX) return;
+    frames.push(await toJpeg(scaledCanvas(video, video.videoWidth, video.videoHeight)));
+    update();
+    if (frames.length >= SCAN_MAX) stopRecording();
+  }
+
+  function stopRecording() {
+    stopCamera();
+    video.hidden = true;
+    recBtn.textContent = '📹 Grabar otra vez';
+    update();
+  }
+
+  recBtn.addEventListener('click', async () => {
+    msg.replaceChildren();
+    if (timer) { stopRecording(); return; }
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false,
+      });
+    } catch {
+      msg.append(notice('error', 'No se pudo abrir la cámara. Da permiso a la cámara en el navegador o usa «Usar un vídeo».'));
+      return;
+    }
+    video.srcObject = stream;
+    video.hidden = false;
+    await video.play().catch(() => {});
+    recBtn.textContent = '⏹ Terminar';
+    timer = setInterval(grab, 1000); // una foto por segundo mientras rodeas el plato
+  });
+
+  videoInput.addEventListener('change', async () => {
+    const file = videoInput.files[0];
+    if (!file) return;
+    msg.replaceChildren(notice('info', 'Sacando fotos del vídeo…'));
+    const v = document.createElement('video');
+    v.muted = true; v.playsInline = true; v.preload = 'auto';
+    v.src = URL.createObjectURL(file);
+    try {
+      await new Promise((ok, ko) => { v.onloadeddata = ok; v.onerror = () => ko(new Error('formato')); });
+      const n = Math.max(SCAN_MIN + 10, Math.min(SCAN_TARGET + 20, Math.round(v.duration)));
+      frames.length = 0;
+      for (let i = 0; i < n; i++) {
+        await new Promise((ok) => { v.onseeked = ok; v.currentTime = ((i + 0.5) * v.duration) / n; });
+        frames.push(await toJpeg(scaledCanvas(v, v.videoWidth, v.videoHeight)));
+        update();
+      }
+      msg.replaceChildren(notice('ok', `Listas ${frames.length} fotos sacadas del vídeo.`));
+    } catch {
+      msg.replaceChildren(notice('error', 'Este navegador no puede leer ese vídeo. Prueba a grabar con la cámara desde aquí.'));
+    } finally {
+      URL.revokeObjectURL(v.src);
+      videoInput.value = '';
+    }
+  });
+
+  reset.addEventListener('click', () => { frames.length = 0; update(); });
+
+  send.addEventListener('click', () => {
+    msg.replaceChildren();
+    if (!width.value) { msg.append(notice('error', 'Indica el diámetro (o lado mayor) real del plato en cm.')); width.focus(); return; }
+    const data = new FormData();
+    frames.forEach((b, i) => data.append('frames', b, `foto-${i + 1}.jpg`));
+    data.set('widthCm', width.value);
+    if (height.value) data.set('heightCm', height.value);
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', `/api/admin/dishes/${encodeURIComponent(dish.id)}/scan`);
+    send.disabled = true; recBtn.disabled = true;
+    xhr.upload.onprogress = (ev) => {
+      if (!ev.lengthComputable) return;
+      const pct = Math.round((ev.loaded / ev.total) * 100);
+      counter.textContent = pct < 100 ? `Subiendo fotos… ${pct} %` : 'Enviando a KIRI…';
+    };
+    xhr.onerror = () => { send.disabled = false; recBtn.disabled = false; msg.append(notice('error', 'Sin conexión. Inténtalo de nuevo.')); };
+    xhr.onload = async () => {
+      recBtn.disabled = false;
+      let body = {};
+      try { body = JSON.parse(xhr.responseText || '{}'); } catch { /* vacío */ }
+      if (xhr.status === 401) return renderLogin('La sesión ha caducado.');
+      if (xhr.status >= 400) { send.disabled = false; msg.append(notice('error', body.error || `Error ${xhr.status}`)); update(); return; }
+      stopCamera();
+      const back = state.returnTo;
+      state.returnTo = null;
+      const done = notice('ok', `Enviado a KIRI. El modelo 3D de «${dish.name}» tardará unos minutos; se pondrá solo en la carta. Puedes cerrar esta pantalla.`);
+      if (back) { shell(el('section', { class: 'stack' }, done, el('a', { class: 'btn', href: back, text: '← Volver a la carta' }))); return; }
+      view.lastElementChild.replaceWith(await renderDishes(done));
+    };
+    xhr.send(data);
+  });
+
+  const leave = () => { stopCamera(); leaveForm(); };
+
+  const head = el('div', { class: 'head' },
+    el('h1', { text: `Escanear en 3D: ${dish.name}` }),
+    el('button', { class: 'btn ghost small', type: 'button', text: 'Cancelar', onclick: leave }));
+
+  if (!info?.configured) {
+    shell(el('section', { class: 'stack' }, head,
+      notice('info', 'Para escanear desde aquí, conecta tu cuenta de KIRI Engine en Ajustes y QR (clave de API).'),
+      el('button', { class: 'btn', type: 'button', text: 'Ir a Ajustes', onclick: () => { state.tab = 'ajustes'; route(); } })));
+    return;
+  }
+
+  const usage = `${info.usedThisMonth} de ${info.monthlyLimit} escaneos este mes${info.balance !== null ? ` · ${info.balance} créditos en KIRI` : ''}`;
+  shell(el('section', { class: 'stack' },
+    head,
+    el('div', { class: 'card grid' },
+      el('h2', { text: '1. Mide el plato' }),
+      el('div', { class: 'cols' }, field('Diámetro o lado mayor (cm)', width), field('Alto (cm)', height, 'Opcional'))),
+    el('div', { class: 'card grid' },
+      el('h2', { text: '2. Rodea el plato' }),
+      el('div', { class: 'row' }, recBtn, el('label', { class: 'btn ghost', for: 'scanVideo', text: 'Usar un vídeo' }), videoInput, reset),
+      video, progress, counter,
+      el('ul', { class: 'tips' },
+        el('li', { text: 'Plato quieto sobre una mesa con algo de textura; luz de ventana, sin flash.' }),
+        el('li', { text: 'Da una vuelta completa despacio (≈ 1 minuto): primero a la altura del plato y luego desde más arriba.' }),
+        el('li', { text: 'Que el plato se vea entero en todo momento. Se toma una foto por segundo.' }))),
+    el('div', { class: 'card grid' },
+      el('h2', { text: '3. Envía a KIRI' }),
+      el('p', { class: 'hint', text: `${usage}. Cada escaneo gasta 1 crédito de KIRI aunque salga mal. Las fotos no se guardan en Gastro IQ.` }),
+      msg, el('div', { class: 'row end' }, send)),
+  ));
+  update();
+}
+
+const SCAN_LABEL = { enviando: ['Enviando a KIRI…', 'warn'], en_cola: ['3D en cola (KIRI)', 'warn'], procesando: ['3D procesándose (KIRI)', 'warn'], fallido: ['Escaneo fallido', 'off'] };
+
+async function renderKiriSettings() {
+  const info = await kiriStatus();
+  const key = el('input', { type: 'password', autocomplete: 'off', placeholder: info?.configured ? `Guardada (${info.keyHint})` : 'kiri-…' });
+  const limit = el('input', { type: 'number', min: '0', max: '500', step: '1', value: info?.monthlyLimit ?? 10 });
+  const msg = el('div');
+  const form = el('form', { class: 'card grid' },
+    el('h2', { text: 'Escaneo 3D con KIRI Engine' }),
+    el('p', { class: 'hint', text: info?.configured
+      ? `Conectado. ${info.usedThisMonth} de ${info.monthlyLimit} escaneos este mes${info.balance !== null ? ` · ${info.balance} créditos disponibles` : ''}.`
+      : 'Crea una cuenta de desarrollador en KIRI Engine, genera una clave de API (empieza por «kiri-») y pégala aquí. Al darte de alta KIRI regala créditos de prueba; cada escaneo gasta 1.' }),
+    info?.fromEnv ? null : field('Clave de API de KIRI', key, info?.configured ? 'Déjalo vacío para mantener la actual.' : 'Se guarda cifrada y no se vuelve a mostrar.'),
+    field('Máximo de escaneos al mes', limit, 'Freno de gasto: al llegar al límite no se envían más escaneos.'),
+    el('a', { href: 'https://www.kiriengine.app/api', target: '_blank', rel: 'noopener', text: 'Abrir KIRI Engine API (crear cuenta y clave)' }),
+    msg,
+    el('div', { class: 'row end' },
+      info?.configured && !info.fromEnv ? el('button', { class: 'btn ghost', type: 'button', text: 'Desconectar', onclick: async () => {
+        if (!await confirmDialog('¿Desconectar KIRI?', 'Se borra la clave guardada. Los modelos ya creados se mantienen.', 'Desconectar')) return;
+        try { await api('/api/admin/kiri', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ apiKey: '' }) }); route(); }
+        catch (err) { msg.replaceChildren(notice('error', err.message)); }
+      } }) : null,
+      el('button', { class: 'btn', type: 'submit', text: 'Guardar' })),
+  );
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    msg.replaceChildren(notice('info', 'Comprobando con KIRI…'));
+    const body = { monthlyLimit: Number(limit.value) };
+    if (key.value.trim()) body.apiKey = key.value.trim();
+    try {
+      await api('/api/admin/kiri', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      key.value = '';
+      route();
+    } catch (err) { msg.replaceChildren(notice('error', err.message)); }
+  });
+  return form;
+}
+
 /* ---------------- Arranque ---------------- */
 
 // Enlaces desde la carta: /panel/#editar=<id>&volver=/plato.html?id=<id>  ·  /panel/#nuevo&volver=/
@@ -532,6 +762,7 @@ function readHash() {
   return {
     code: h.get('codigo'),
     edit: h.get('editar'),
+    scan: h.get('escanear'),
     add: h.has('nuevo'),
     back: back && back.startsWith('/') && !back.startsWith('//') ? back : null,
   };
@@ -550,6 +781,14 @@ async function start() {
   }
   if (!s.loggedIn) { renderLogin(); return; }
   state.returnTo = hash.back;
+  if (hash.scan) {
+    history.replaceState(null, '', location.pathname);
+    try {
+      state.data = await api('/api/admin/dishes');
+      const dish = state.data.dishes.find((d) => d.id === hash.scan);
+      if (dish) { await renderScan(dish); return; }
+    } catch { /* lista */ }
+  }
   if (hash.edit || hash.add) {
     history.replaceState(null, '', location.pathname);
     try {

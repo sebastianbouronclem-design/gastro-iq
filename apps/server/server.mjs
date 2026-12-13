@@ -15,6 +15,7 @@ import {
   publicMenu, adminDishes, createDish, updateDish, deleteDish, setPublished, getSettings, saveSettings, seedIfEmpty,
 } from './lib/dishes.mjs';
 import { recordEvent, stats, saveFeedback, listFeedback } from './lib/insights.mjs';
+import { configureKiri, kiriInfo, saveKiriSettings, startScan, syncScans, listScans, startScanWatcher, MAX_FRAMES } from './lib/kiri.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const CARTA_DIR = join(here, '../carta-lab');
@@ -24,6 +25,8 @@ export async function createApp(env = process.env) {
   await initDb(env.DATABASE_URL);
   if (env.SEED !== 'false' && await seedIfEmpty(CARTA_DIR)) console.log('[seed] cargados los platos de demostración');
 
+  configureKiri({ secret: env.SESSION_SECRET, envKey: env.KIRI_API_KEY, baseUrl: env.KIRI_BASE_URL });
+  if (env.NODE_ENV !== 'test') startScanWatcher();
   const auth = createAuth({ envPassword: env.ADMIN_PASSWORD, secret: env.SESSION_SECRET });
   const app = express();
   app.set('trust proxy', 1);
@@ -47,6 +50,16 @@ export async function createApp(env = process.env) {
   const withUpload = (req, res, next) => upload(req, res, (err) => {
     if (!err) return next();
     const msg = err.code === 'LIMIT_FILE_SIZE' ? 'Archivo demasiado grande (máximo 30 MB)' : 'No se pudo leer la subida';
+    res.status(413).json({ error: msg });
+  });
+  const framesUpload = multer({
+    storage: multer.memoryStorage(),
+    limits: { fileSize: 2.5 * 1024 * 1024, files: MAX_FRAMES, fields: 10, fieldSize: 1024 },
+  }).array('frames', MAX_FRAMES);
+  const withFrames = (req, res, next) => framesUpload(req, res, (err) => {
+    if (!err) return next();
+    const msg = err.code === 'LIMIT_FILE_SIZE' ? 'Alguna foto es demasiado grande (máx. 2,5 MB)'
+      : err.code === 'LIMIT_FILE_COUNT' || err.code === 'LIMIT_UNEXPECTED_FILE' ? `Máximo ${MAX_FRAMES} fotos por escaneo` : 'No se pudo leer la subida';
     res.status(413).json({ error: msg });
   });
   const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
@@ -88,6 +101,13 @@ export async function createApp(env = process.env) {
     res.status(201).json({ ok: true });
   }));
 
+  // KIRI avisa aquí cuando termina un escaneo. No se confía en el contenido: solo sirve para despertar
+  // el servidor y volver a consultar el estado a KIRI con nuestra clave.
+  app.post('/api/kiri/webhook', rateLimit({ windowMs: 60_000, max: 30 }), (req, res) => {
+    syncScans().catch(() => {});
+    res.status(200).json({ ok: true });
+  });
+
   // ---------- Panel ----------
   const loginLimit = rateLimit({ windowMs: 15 * 60_000, max: 10, message: 'Demasiados intentos. Espera 15 minutos.' });
   app.post('/api/admin/login', loginLimit, json, wrap(async (req, res) => {
@@ -118,6 +138,13 @@ export async function createApp(env = process.env) {
   admin.patch('/dishes/:id/published', json, wrap(async (req, res) => res.json(await setPublished(req.params.id, req.body?.published === true))));
   admin.post('/password', rateLimit({ windowMs: 15 * 60_000, max: 10, message: 'Demasiados intentos. Espera 15 minutos.' }), json, wrap(async (req, res) => { await auth.changePassword(req.body?.current, req.body?.next); res.json({ ok: true }); }));
   admin.delete('/dishes/:id', wrap(async (req, res) => { await deleteDish(req.params.id); res.status(204).end(); }));
+  admin.get('/kiri', wrap(async (req, res) => res.json(await kiriInfo({ withBalance: true }))));
+  admin.put('/kiri', json, wrap(async (req, res) => res.json(await saveKiriSettings(req.body))));
+  admin.post('/dishes/:id/scan', withFrames, wrap(async (req, res) => res.status(202).json(await startScan(req.params.id, req.body, req.files))));
+  admin.get('/scans', wrap(async (req, res) => {
+    await syncScans().catch(() => {});
+    res.json(await listScans(typeof req.query.dish === 'string' ? req.query.dish : null));
+  }));
   admin.get('/settings', wrap(async (req, res) => res.json(await getSettings())));
   admin.put('/settings', json, wrap(async (req, res) => res.json(await saveSettings(req.body))));
   admin.get('/stats', wrap(async (req, res) => res.json(await stats(req.query.days))));

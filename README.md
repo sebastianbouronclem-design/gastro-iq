@@ -84,6 +84,14 @@ npm test        # pruebas de la API
 
 En el plan gratuito de Render el servicio se duerme tras unos 15 minutos sin visitas: la primera visita después tarda alrededor de un minuto en responder.
 
+## Escaneo 3D desde el panel (KIRI Engine)
+
+El propietario escanea el plato sin salir de Gastro IQ: en la carta (modo edición) o en el panel pulsa **Escanear 3D**, mide el plato y rodea el plato grabando con la cámara (una foto por segundo, 20–100 fotos) o elige un vídeo. Las fotos se envían a la API de fotogrametría de [KIRI Engine](https://www.kiriengine.app/api); el servidor consulta el estado (cada minuto mientras haya escaneos pendientes, al abrir el panel y cuando KIRI llama a `/api/kiri/webhook`), descarga el GLB, lo ajusta a tamaño real y lo pone en el plato. Las fotos no se guardan.
+
+- **Coste:** 1 crédito por escaneo (1 USD), aunque falle. Al darse de alta KIRI regala créditos de prueba; para comprar más pide un mínimo de 500 créditos. Hay un **límite mensual** configurable en *Panel → Ajustes y QR* (por defecto 10).
+- **Clave de API:** se pega en *Panel → Ajustes y QR*; se comprueba con KIRI, se guarda cifrada (AES-256-GCM con `SESSION_SECRET`) y no se vuelve a mostrar. Alternativa: variable `KIRI_API_KEY`.
+- **Webhook (opcional):** en el panel de KIRI, *Settings → Webhooks*, URL `https://gastro-iq.onrender.com/api/kiri/webhook`. Despierta el servidor cuando termina un escaneo; el estado siempre se vuelve a consultar a KIRI.
+
 ## Modelo 3D desde una foto (TripoSR)
 
 [Abrir el notebook en Google Colab](https://colab.research.google.com/github/sebastianbouronclem-design/gastro-iq/blob/main/notebooks/triposr_colab.ipynb): subes una foto, genera un `.glb` y lo descargas para subirlo al panel. La IA inventa las partes que no se ven: márcalo como «Generado con IA».

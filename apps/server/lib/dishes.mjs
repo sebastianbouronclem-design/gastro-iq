@@ -242,11 +242,13 @@ export async function publicMenu() {
 /** Lista para el panel: incluye ocultos y datos de los archivos. */
 export async function adminDishes() {
   const rows = await q(
-    `SELECT d.*, c.name AS category_name, pm.size_bytes AS photo_bytes, mm.size_bytes AS model_bytes
+    `SELECT d.*, c.name AS category_name, pm.size_bytes AS photo_bytes, mm.size_bytes AS model_bytes,
+            s.status AS scan_status, s.error AS scan_error
        FROM dishes d
        JOIN categories c ON c.id = d.category_id
        LEFT JOIN media pm ON pm.id = d.photo_id
        LEFT JOIN media mm ON mm.id = d.model_id
+       LEFT JOIN LATERAL (SELECT status, error FROM scans WHERE dish_id = d.id ORDER BY id DESC LIMIT 1) s ON true
       ORDER BY c.sort, d.sort, d.name`,
   );
   const categories = await q('SELECT id, name FROM categories ORDER BY sort, name');
@@ -259,6 +261,8 @@ export async function adminDishes() {
       published: d.published,
       photoBytes: d.photo_bytes,
       modelBytes: d.model_bytes,
+      scanStatus: d.scan_status || null,
+      scanError: d.scan_error || null,
       updatedAt: d.updated_at,
     })),
   };

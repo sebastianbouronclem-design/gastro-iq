@@ -56,6 +56,7 @@ async function checkOwner() {
 
 const here = () => location.pathname + location.search;
 const editUrl = (id) => `/panel/#editar=${encodeURIComponent(id)}&volver=${encodeURIComponent(here())}`;
+const scanUrl = (id) => `/panel/#escanear=${encodeURIComponent(id)}&volver=${encodeURIComponent(here())}`;
 
 function ownerBar() {
   return el('div', { class: 'owner-bar', role: 'region', 'aria-label': 'Modo edición' },
@@ -151,6 +152,7 @@ function renderMenu(menu, root) {
       ),
       owner ? el('div', { class: 'owner-row' },
         el('a', { class: 'btn btn-sm', href: editUrl(dish.id), text: 'Editar' }),
+        el('a', { class: 'btn btn-sm ghost', href: scanUrl(dish.id), text: 'Escanear 3D' }),
         el('button', {
           class: 'btn btn-sm ghost', type: 'button', text: 'Ocultar',
           onclick: async (e) => {
