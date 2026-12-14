@@ -1,17 +1,21 @@
 """Gastro IQ · deja solo el plato de una reconstrucción por fotogrametría (COLMAP).
 
-La fotogrametría reconstruye el plato *y la mesa*. Este paso:
-  1. encuentra el plano de la mesa (RANSAC sobre los vértices),
-  2. lo pone horizontal (+Y arriba) y a la altura 0,
-  3. se queda con lo que sobresale de la mesa en un círculo alrededor del plato,
-  4. elimina la mesa y los restos sueltos, y exporta en GLB con su textura.
+La fotogrametría reconstruye el plato *y la mesa*. Se analiza la escena una vez:
+  1. plano de la mesa (RANSAC) con su ruido real, y qué lado es «arriba» (donde están las cámaras),
+  2. centro del plato (el punto al que miran las cámaras) y su borde (perfil de alturas),
+y con ese análisis se trabaja en tres momentos del proceso:
+  --modo puntos  nube densa de COLMAP → solo el plato y un anillo de mesa (la superficie sale con
+                 todo su detalle en el plato) y guarda el análisis en JSON;
+  --modo malla   superficie → quita la mesa y los restos (en las coordenadas de COLMAP, para
+                 texturizar después solo el plato a la resolución de las fotos);
+  --modo final   malla texturizada → +Y arriba, base en y = 0, centrada → GLB.
+Sin --modo se hace todo de una vez sobre una malla (uso antiguo).
 La escala la ajusta después el servidor con el tamaño real del plato.
 
-Uso: python limpiar_escena.py --entrada textured.obj --salida plato.glb [--camaras images.txt]
-     --camaras: images.txt de COLMAP (modelo en texto); las cámaras están por encima de la mesa,
-     así se sabe con seguridad qué lado es «arriba».
+Uso: python limpiar_escena.py --entrada X --salida Y [--camaras images.txt] [--modo M --analisis a.json]
 """
 import argparse
+import json
 import sys
 from pathlib import Path
 
@@ -117,6 +121,31 @@ def cargar(entrada):
     return mesh, None, None
 
 
+def rellenar_atlas(img):
+    """El atlas de textura tiene fondo negro entre trozos; al reducirlo para el móvil ese negro se
+    cuela en los bordes (puntos y líneas oscuras). Se rellena con el color de los vecinos."""
+    import cv2
+    a = np.asarray(img.convert("RGB"), dtype=np.float32)
+    vacio = a.max(axis=2) < 4
+    if not vacio.any():
+        return img
+    lleno = (~vacio).astype(np.float32)
+    suma = a * lleno[..., None]
+    for _ in range(48):
+        if lleno.min() > 0:
+            break
+        s2 = cv2.blur(suma, (3, 3))
+        p2 = cv2.blur(lleno, (3, 3))
+        nuevo = (lleno == 0) & (p2 > 0)
+        suma[nuevo] = s2[nuevo] / p2[nuevo][:, None]
+        lleno[nuevo] = 1.0
+    resto = lleno == 0
+    if resto.any():
+        suma[resto] = suma[~resto].mean(axis=0)
+    from PIL import Image
+    return Image.fromarray(np.clip(suma, 0, 255).astype(np.uint8))
+
+
 def exportar(mesh, uv, textura, salida):
     if uv is None:
         mesh.export(salida)
@@ -124,6 +153,7 @@ def exportar(mesh, uv, textura, salida):
     # Se desdobla cada cara para llevar su propia coordenada de textura.
     from PIL import Image
     img = Image.open(textura).convert("RGB") if isinstance(textura, str) else textura
+    img = rellenar_atlas(img)
     v = mesh.vertices[mesh.faces].reshape(-1, 3)
     f = np.arange(len(v)).reshape(-1, 3)
     material = trimesh.visual.material.PBRMaterial(baseColorTexture=img, metallicFactor=0.0, roughnessFactor=0.9)
@@ -158,31 +188,87 @@ def borde_del_plato(pts, centro, umbral, diag):
     return None
 
 
-def limpiar(entrada, salida, camaras=None):
-    mesh, uv, textura = cargar(entrada)
-    if uv is not None:
-        log(f"malla con textura ({len(mesh.faces):,} triángulos)".replace(",", "."))
-    if not isinstance(mesh, trimesh.Trimesh) or len(mesh.faces) < 100:
-        raise RuntimeError("La reconstrucción no tiene una malla utilizable.")
-    v = mesh.vertices
-    diag = float(np.linalg.norm(v.max(0) - v.min(0)))
+def leer_ply(ruta):
+    """PLY binario (little endian) de COLMAP: devuelve (cabecera de vértice, vértices estructurados,
+    caras (F,3) o None)."""
+    tipos = {"float": "<f4", "float32": "<f4", "double": "<f8", "float64": "<f8", "uchar": "u1",
+             "uint8": "u1", "int": "<i4", "int32": "<i4", "uint": "<u4", "uint32": "<u4"}
+    with open(ruta, "rb") as f:
+        props, elem, nv, nf, binario = [], None, 0, 0, False
+        lista = ("u1", "<i4")
+        while True:
+            linea = f.readline().decode("ascii", "replace").strip()
+            if linea == "end_header" or not linea:
+                break
+            p = linea.split()
+            if p[0] == "format":
+                binario = p[1] == "binary_little_endian"
+            elif p[0] == "element":
+                elem = p[1]
+                if elem == "vertex":
+                    nv = int(p[2])
+                elif elem == "face":
+                    nf = int(p[2])
+            elif p[0] == "property" and elem == "vertex":
+                props.append((p[2], tipos[p[1]]))
+            elif p[0] == "property" and elem == "face" and p[1] == "list":
+                lista = (tipos[p[2]], tipos[p[3]])
+        if not binario:
+            raise RuntimeError(f"{Path(ruta).name}: se esperaba un PLY binario")
+        dt = np.dtype(props)
+        vert = np.frombuffer(f.read(nv * dt.itemsize), dtype=dt, count=nv)
+        caras = None
+        if nf:
+            dt_cara = np.dtype([("n", lista[0]), ("i", lista[1], 3)])
+            rec = np.frombuffer(f.read(nf * dt_cara.itemsize), dtype=dt_cara, count=nf)
+            if not (rec["n"] == 3).all():
+                raise RuntimeError("La malla tiene caras que no son triángulos")
+            caras = rec["i"].astype(np.int64)
+    return props, vert, caras
+
+
+def escribir_ply_puntos(ruta, props, vert):
+    nombres = {"<f4": "float", "<f8": "double", "u1": "uchar", "<i4": "int", "<u4": "uint"}
+    cab = ["ply", "format binary_little_endian 1.0", f"element vertex {len(vert)}"]
+    cab += [f"property {nombres[t]} {n}" for n, t in props] + ["end_header", ""]
+    with open(ruta, "wb") as f:
+        f.write("\n".join(cab).encode("ascii"))
+        f.write(np.ascontiguousarray(vert).tobytes())
+
+
+def escribir_ply_malla(ruta, v, caras):
+    cab = ["ply", "format binary_little_endian 1.0", f"element vertex {len(v)}",
+           "property float x", "property float y", "property float z",
+           f"element face {len(caras)}", "property list uchar int vertex_index", "end_header", ""]
+    rec = np.empty(len(caras), dtype=np.dtype([("n", "u1"), ("i", "<i4", 3)]))
+    rec["n"] = 3
+    rec["i"] = caras
+    with open(ruta, "wb") as f:
+        f.write("\n".join(cab).encode("ascii"))
+        f.write(np.asarray(v, dtype="<f4").tobytes())
+        f.write(rec.tobytes())
+
+
+def analizar(pts, camaras=None):
+    """Analiza la escena con puntos repartidos por ella. Devuelve la transformación M (escena →
+    marco del plato: mesa en y = 0, +Y arriba, plato centrado en x = z = 0), el margen de la mesa,
+    el radio del plato y el tamaño de la escena."""
+    lo, hi = np.percentile(pts, [1, 99], axis=0)  # sin puntos sueltos lejanos
+    diag = float(np.linalg.norm(hi - lo))
     umbral = diag * 0.006
-    # El plano se busca sobre puntos repartidos por superficie: la mesa es lo que más área ocupa,
-    # aunque el plato tenga más vértices (una malla fina en el plato y gruesa en la mesa).
-    muestras, _ = trimesh.sample.sample_surface(mesh, 30000, seed=5)
-    n, d, frac = plano_mesa(muestras, umbral)
+    n, d, frac = plano_mesa(pts, umbral)
     # El umbral inicial depende del tamaño de toda la escena y puede superar la altura del plato
     # (unos 2 cm). Se ajusta al grosor real de la mesa: el ruido de los puntos que caen en ella.
-    cerca = np.abs(muestras @ n + d)
+    cerca = np.abs(pts @ n + d)
     cerca = cerca[cerca < umbral]
     if len(cerca) > 100:
         ruido = 1.4826 * float(np.median(cerca))
         umbral = max(min(umbral, 4 * ruido), diag * 0.0008)
-    log(f"mesa encontrada ({frac:.0%} de la superficie), margen {umbral / diag:.4f} de la escena")
+    log(f"mesa encontrada ({frac:.0%} de la escena), margen {umbral / diag:.4f} de la escena")
 
     # «Arriba» es el lado de la mesa donde están las cámaras (si se conocen); si no, el lado
-    # con más superficie cerca del centro de la escena (el plato sobresale de la mesa).
-    dist = v @ n + d
+    # con más puntos que sobresalen (el plato sobresale de la mesa).
+    dist = pts @ n + d
     cams = centros_camaras(camaras) if camaras else np.empty((0, 6))
     if len(cams):
         arriba = np.median(cams[:, :3] @ n + d) > 0
@@ -194,27 +280,18 @@ def limpiar(entrada, salida, camaras=None):
 
     # Rotar para que la normal de la mesa sea +Y y llevar la mesa a y = 0.
     R = trimesh.geometry.align_vectors(n, [0, 1, 0])
-    mesh.apply_transform(R)
-    v = mesh.vertices
-    y0 = float(np.median(v[np.abs(dist) < umbral] @ np.array([0, 1, 0])))
-    mesh.apply_translation([0, -y0, 0])
-    v = mesh.vertices
-
-    # Zona del plato: lo que sobresale de la mesa, alrededor de su centro. Se mide sobre puntos
-    # repartidos por superficie (no por vértice): un plato liso tiene pocos vértices pero mucha área.
-    pts, _ = trimesh.sample.sample_surface(mesh, 60000, seed=3)
-    alto = pts[pts[:, 1] > 2 * umbral]
+    p = pts @ R[:3, :3].T
+    y0 = float(np.median(p[np.abs(dist) < umbral][:, 1]))
+    p[:, 1] -= y0
+    alto = p[p[:, 1] > 2 * umbral]
     if len(alto) < 200:
         raise RuntimeError("No se distingue el plato de la mesa. Graba más cerca y con el plato entero en el encuadre.")
     # Centro: el punto al que miran las cámaras (se graba dando la vuelta al plato); si no se
     # conocen, la mediana de lo que sobresale. Borde: donde la altura mediana vuelve a la mesa.
-    if len(cams):
-        centro = (R[:3, :3] @ punto_mirado(cams))[[0, 2]]
-    else:
-        centro = np.median(alto[:, [0, 2]], axis=0)
+    centro = (R[:3, :3] @ punto_mirado(cams))[[0, 2]] if len(cams) else np.median(alto[:, [0, 2]], axis=0)
     radio = None
     for _ in range(2):
-        radio_nuevo = borde_del_plato(pts, centro, umbral, diag)
+        radio_nuevo = borde_del_plato(p, centro, umbral, diag)
         if radio_nuevo is None:
             break
         radio = radio_nuevo
@@ -222,34 +299,150 @@ def limpiar(entrada, salida, camaras=None):
         if len(dentro_r) > 200:
             centro = np.median(dentro_r[:, [0, 2]], axis=0)
     if radio is None:
-        xz = alto[:, [0, 2]]
-        radio = float(np.percentile(np.linalg.norm(xz - centro, axis=1), 99)) * 1.08
+        radio = float(np.percentile(np.linalg.norm(alto[:, [0, 2]] - centro, axis=1), 99)) * 1.08
     log(f"plato de radio {radio / diag:.3f} de la escena")
-    horiz = np.linalg.norm(v[:, [0, 2]] - centro, axis=1)
+    T = np.eye(4)
+    T[:3, 3] = [-centro[0], -y0, -centro[1]]
+    return {"M": (T @ R).tolist(), "umbral": umbral, "radio": radio, "diag": diag}
 
+
+def en_marco(a, v):
+    M = np.array(a["M"])
+    return v @ M[:3, :3].T + M[:3, 3]
+
+
+def caras_del_plato(mesh, a, minimo=0.03):
+    """Máscara de caras del plato: dentro del círculo, por encima de la mesa y sin restos sueltos."""
+    v = en_marco(a, mesh.vertices)
     caras = mesh.faces
+    horiz = np.linalg.norm(v[:, [0, 2]], axis=1)
     y = v[:, 1]
-    dentro = (horiz[caras] <= radio).all(axis=1)
-    sobre_mesa = y[caras].max(axis=1) > umbral   # quita la mesa (caras planas a la altura 0)
-    no_debajo = y[caras].min(axis=1) > -umbral   # y lo que queda por debajo de ella
-    mesh, uv = quedarse(mesh, uv, dentro & sobre_mesa & no_debajo)
-
-    # Quita restos sueltos (trozos de mesa o del fondo): se quedan las piezas con área apreciable.
-    piezas = trimesh.graph.connected_components(mesh.face_adjacency, nodes=np.arange(len(mesh.faces)), min_len=1)
+    u = a["umbral"]
+    dentro = (horiz[caras] <= a["radio"]).all(axis=1)
+    sobre_mesa = y[caras].max(axis=1) > u   # quita la mesa (caras planas a la altura 0)
+    no_debajo = y[caras].min(axis=1) > -u   # y lo que queda por debajo de ella
+    mascara = dentro & sobre_mesa & no_debajo
+    # Restos sueltos (trozos de mesa o del fondo): se quedan las piezas con área apreciable.
+    idx = np.flatnonzero(mascara)
+    sub = trimesh.Trimesh(mesh.vertices, caras[idx], process=False)
+    piezas = trimesh.graph.connected_components(sub.face_adjacency, nodes=np.arange(len(idx)), min_len=1)
     if len(piezas) > 1:
-        areas = mesh.area_faces
+        areas = sub.area_faces
         total = float(areas.sum())
-        quedan = np.zeros(len(mesh.faces), dtype=bool)
+        quedan = np.zeros(len(idx), dtype=bool)
         for p in piezas:
-            if areas[p].sum() >= 0.03 * total:
+            if areas[p].sum() >= minimo * total:
                 quedan[p] = True
-        mesh, uv = quedarse(mesh, uv, quedan)
-    if len(mesh.faces) < 200:
+        mascara = np.zeros(len(caras), dtype=bool)
+        mascara[idx[quedan]] = True
+    if mascara.sum() < 200:
         raise RuntimeError("Quedó muy poco del plato tras quitar la mesa.")
-    mesh.apply_translation([-centro[0], -float(mesh.vertices[:, 1].min()), -centro[1]])
-    exportar(mesh, uv, textura, salida)
+    return mascara
+
+
+def a_marco_final(mesh, a):
+    mesh.apply_transform(np.array(a["M"]))
+    b = mesh.bounds
+    mesh.apply_translation([-(b[0][0] + b[1][0]) / 2, -b[0][1], -(b[0][2] + b[1][2]) / 2])
+
+
+def resumen(mesh):
     ext = mesh.extents
     log(f"plato: {len(mesh.faces):,} triángulos, proporción ancho/alto {max(ext[0], ext[2]) / max(ext[1], 1e-9):.1f}".replace(",", "."))
+
+
+def modo_puntos(entrada, salida, camaras, ruta_analisis):
+    props, vert, _ = leer_ply(entrada)
+    xyz = np.c_[vert["x"], vert["y"], vert["z"]].astype(np.float64)
+    log(f"nube densa: {len(xyz):,} puntos".replace(",", "."))
+    rng = np.random.default_rng(11)
+    muestra = xyz if len(xyz) <= 200000 else xyz[rng.choice(len(xyz), 200000, replace=False)]
+    a = analizar(muestra, camaras)
+    p = en_marco(a, xyz)
+    horiz = np.linalg.norm(p[:, [0, 2]], axis=1)
+    # El plato y un anillo de mesa alrededor (para que la base de la superficie quede bien asentada).
+    quedan = (horiz <= a["radio"] * 1.25) & (p[:, 1] > -4 * a["umbral"]) & (p[:, 1] < a["radio"] * 2.5)
+    escribir_ply_puntos(salida, props, vert[quedan])
+    with open(ruta_analisis, "w", encoding="utf-8") as f:
+        json.dump(a, f)
+    log(f"puntos del plato: {int(quedan.sum()):,} ({quedan.mean():.0%} de la escena)".replace(",", "."))
+
+
+def faldon(mesh, a):
+    """Prolonga el borde exterior del plato hasta la mesa (y = 0): el lateral del plato, que al
+    quitar la mesa queda roto, se cierra y recibe después la textura real de las fotos."""
+    M = np.array(a["M"])
+    Minv = np.linalg.inv(M)
+    v = en_marco(a, mesh.vertices)
+    # Aristas de borde con su sentido dentro de su cara (i → j): la cara nueva las recorre al revés
+    # (j → i), así queda orientada igual que la malla.
+    _, inv, cuenta = np.unique(mesh.edges_sorted, axis=0, return_inverse=True, return_counts=True)
+    borde = mesh.edges[cuenta[inv.reshape(-1)] == 1]
+    if not len(borde):
+        return mesh
+    r = np.linalg.norm(v[:, [0, 2]], axis=1)
+    exterior = borde[(r[borde] >= 0.75 * r.max()).all(axis=1)]
+    if not len(exterior):
+        return mesh
+    ids = np.unique(exterior)
+    # Contorno suavizado (en planta): el borde de la superficie sale en diente de sierra.
+    vecinos = {int(i): [] for i in ids}
+    for i, j in exterior:
+        vecinos[int(i)].append(int(j))
+        vecinos[int(j)].append(int(i))
+    v = v.copy()
+    for _ in range(6):
+        nuevo_xz = {i: v[[i] + vs][:, [0, 2]].mean(axis=0) for i, vs in vecinos.items() if vs}
+        for i, xz in nuevo_xz.items():
+            v[i, [0, 2]] = xz
+    abajo = v[ids].copy()
+    abajo[:, 1] = 0.0
+    nuevo = {int(i): len(v) + k for k, i in enumerate(ids)}
+    caras = []
+    for i, j in exterior:
+        i2, j2 = nuevo[int(i)], nuevo[int(j)]
+        caras += [[j, i, i2], [j, i2, j2]]
+    caras = np.array(caras)
+    todos = np.vstack([v, abajo])
+    todos_orig = todos @ Minv[:3, :3].T + Minv[:3, 3]
+    log(f"lateral del plato cerrado hasta la mesa ({len(exterior):,} aristas)".replace(",", "."))
+    return trimesh.Trimesh(todos_orig, np.vstack([mesh.faces, caras]), process=False)
+
+
+def modo_malla(entrada, salida, ruta_analisis):
+    a = json.load(open(ruta_analisis, encoding="utf-8"))
+    _, vert, caras = leer_ply(entrada)
+    mesh = trimesh.Trimesh(np.c_[vert["x"], vert["y"], vert["z"]], caras, process=False)
+    mesh.update_faces(caras_del_plato(mesh, a, minimo=0.10))
+    mesh.remove_unreferenced_vertices()
+    mesh = faldon(mesh, a)
+    escribir_ply_malla(salida, mesh.vertices, mesh.faces)
+    log(f"superficie del plato: {len(mesh.faces):,} triángulos".replace(",", "."))
+
+
+def modo_final(entrada, salida, ruta_analisis):
+    a = json.load(open(ruta_analisis, encoding="utf-8"))
+    mesh, uv, textura = cargar(entrada)
+    a_marco_final(mesh, a)
+    exportar(mesh, uv, textura, salida)
+    resumen(mesh)
+
+
+def limpiar(entrada, salida, camaras=None):
+    """Todo de una vez sobre una malla (texturizada o no)."""
+    mesh, uv, textura = cargar(entrada)
+    if uv is not None:
+        log(f"malla con textura ({len(mesh.faces):,} triángulos)".replace(",", "."))
+    if not isinstance(mesh, trimesh.Trimesh) or len(mesh.faces) < 100:
+        raise RuntimeError("La reconstrucción no tiene una malla utilizable.")
+    # Puntos repartidos por superficie: la mesa es lo que más área ocupa, aunque el plato tenga
+    # más vértices (una malla fina en el plato y gruesa en la mesa).
+    muestras, _ = trimesh.sample.sample_surface(mesh, 60000, seed=5)
+    a = analizar(muestras, camaras)
+    mesh, uv = quedarse(mesh, uv, caras_del_plato(mesh, a))
+    a_marco_final(mesh, a)
+    exportar(mesh, uv, textura, salida)
+    resumen(mesh)
 
 
 def main():
@@ -257,9 +450,18 @@ def main():
     p.add_argument("--entrada", required=True)
     p.add_argument("--salida", required=True)
     p.add_argument("--camaras")
+    p.add_argument("--modo", choices=["escena", "puntos", "malla", "final"], default="escena")
+    p.add_argument("--analisis")
     a = p.parse_args()
     try:
-        limpiar(a.entrada, a.salida, a.camaras)
+        if a.modo == "puntos":
+            modo_puntos(a.entrada, a.salida, a.camaras, a.analisis)
+        elif a.modo == "malla":
+            modo_malla(a.entrada, a.salida, a.analisis)
+        elif a.modo == "final":
+            modo_final(a.entrada, a.salida, a.analisis)
+        else:
+            limpiar(a.entrada, a.salida, a.camaras)
         return 0
     except Exception as err:  # noqa: BLE001
         print(f"ERROR: {err}", file=sys.stderr, flush=True)

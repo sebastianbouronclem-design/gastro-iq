@@ -28,7 +28,7 @@ import { fileURLToPath } from 'node:url';
 import { unzipSync } from 'fflate';
 import obj2gltf from 'obj2gltf';
 import { NodeIO, Logger } from '@gltf-transform/core';
-import { ALL_EXTENSIONS } from '@gltf-transform/extensions';
+import { ALL_EXTENSIONS, KHRMaterialsUnlit } from '@gltf-transform/extensions';
 import { dedup, prune, weld, flatten, join as joinMeshes, simplify, quantize, textureCompress } from '@gltf-transform/functions';
 import { MeshoptSimplifier } from 'meshoptimizer';
 import sharp from 'sharp';
@@ -68,7 +68,10 @@ const cfg = {
   pollSeconds: Number(process.env.POLL_SECONDS) || 5,
   // Fotogrametría: COLMAP 4 (instalar.bat lo deja en la carpeta colmap)
   colmap: process.env.COLMAP || join(here, 'colmap', 'bin', process.platform === 'win32' ? 'colmap.exe' : 'colmap'),
-  denseSize: Number(process.env.DENSO_MAX) || 1200,
+  denseSize: Number(process.env.DENSO_MAX) || 1200,      // profundidad (GPU): más grande = más lento
+  photoSize: Number(process.env.FOTO_MAX) || 2000,       // fotos para la textura
+  poissonDepth: Number(process.env.POISSON_DEPTH) || 10, // detalle de la superficie del plato
+  textureFaces: Number(process.env.CARAS_TEXTURA) || 300_000,
   // IA (TripoSR): la instala instalar.bat en la carpeta ia\venv
   iaPython: process.env.IA_PYTHON || join(here, 'ia', 'venv', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python'),
   iaScript: process.env.IA_SCRIPT || join(here, 'ia', 'generar.py'),
@@ -149,7 +152,7 @@ async function findFile(dir, pattern) {
 }
 
 /** Aligera el GLB en el ordenador (con potencia de sobra) antes de subirlo. */
-async function optimize(glb) {
+async function optimize(glb, { unlit = false } = {}) {
   await MeshoptSimplifier.ready;
   const io = new NodeIO().registerExtensions(ALL_EXTENSIONS);
   const doc = await io.readBinary(glb);
@@ -161,6 +164,14 @@ async function optimize(glb) {
   if (ratio < 1) steps.push(simplify({ simplifier: MeshoptSimplifier, ratio, error: 0.002 }));
   steps.push(prune(), quantize(), textureCompress({ encoder: sharp, targetFormat: 'webp', resize: [cfg.texture, cfg.texture] }));
   await doc.transform(...steps);
+  if (unlit) {
+    // Fotogrametría: la textura ya trae la luz real de las fotos. Sin iluminar se ve con los colores
+    // fotografiados; iluminada otra vez se apaga y se ve de plástico.
+    const u = doc.createExtension(KHRMaterialsUnlit).createUnlit();
+    for (const m of doc.getRoot().listMaterials()) {
+      m.setExtension('KHR_materials_unlit', u).setBaseColorFactor([1, 1, 1, 1]).setMetallicFactor(0).setRoughnessFactor(1);
+    }
+  }
   log(`  malla: ${Math.round(triangles).toLocaleString('es-ES')} → ~${Math.round(triangles * ratio).toLocaleString('es-ES')} triángulos`);
   return io.writeBinary(doc);
 }
@@ -173,6 +184,12 @@ async function aiFromPhotos(photos, outDir) {
   const best = Number(/ELEGIDA=(\d+)/.exec(out || '')?.[1] ?? 0);
   log(`  IA terminó en ${Math.round((Date.now() - started) / 1000)} s${photos.length > 1 ? ` (usó la foto ${best + 1})` : ''}`);
   return { glb: await optimize(new Uint8Array(await readFile(glbPath))), bestFrame: best };
+}
+
+/** Número de caras de un PLY (lee solo la cabecera). */
+async function plyFaceCount(path) {
+  const head = (await readFile(path)).subarray(0, 2048).toString('latin1');
+  return Number(/element face (\d+)/.exec(head)?.[1] || 0);
 }
 
 /** Fotogrametría con COLMAP 4: fotos → cámaras → nube densa → malla → textura → solo el plato. */
@@ -201,20 +218,31 @@ async function photogrammetry(imagesDir, dir) {
   let model = models[0]; let bestSize = 0;
   for (const m of models) { const size = (await readFile(join(sparse, m, 'images.bin'))).length; if (size > bestSize) { bestSize = size; model = m; } }
   const sparseModel = join(sparse, model);
-  await colmap('4/8 corrigiendo las fotos', ['image_undistorter', '--image_path', imagesDir, '--input_path', sparseModel, '--output_path', dense, '--output_type', 'COLMAP', '--max_image_size', String(cfg.denseSize)]);
+  await colmap('cámaras en texto', ['model_converter', '--input_path', sparseModel, '--output_path', ws, '--output_type', 'TXT']);
+  // Fotos corregidas a buena resolución (la textura sale de ellas); la profundidad se calcula más pequeña.
+  await colmap('4/8 corrigiendo las fotos', ['image_undistorter', '--image_path', imagesDir, '--input_path', sparseModel, '--output_path', dense, '--output_type', 'COLMAP', '--max_image_size', String(cfg.photoSize)]);
   await colmap('5/8 profundidad de cada foto (GPU)', ['patch_match_stereo', '--workspace_path', dense, '--workspace_format', 'COLMAP', '--PatchMatchStereo.geom_consistency', 'true', '--PatchMatchStereo.max_image_size', String(cfg.denseSize), '--PatchMatchStereo.num_iterations', '3']);
   await colmap('6/8 nube de puntos', ['stereo_fusion', '--workspace_path', dense, '--workspace_format', 'COLMAP', '--input_type', 'geometric', '--StereoFusion.min_num_pixels', '3', '--output_path', join(dense, 'fused.ply')]);
-  await colmap('7/8 superficie', ['poisson_mesher', '--input_path', join(dense, 'fused.ply'), '--output_path', join(dense, 'meshed.ply'), '--PoissonMeshing.depth', '11', '--PoissonMeshing.trim', '5']);
-  await colmap('7/8 aligerando la superficie', ['mesh_simplifier', '--input_path', join(dense, 'meshed.ply'), '--output_path', join(dense, 'meshed-ligero.ply'), '--MeshSimplification.target_face_ratio', '0.25']);
-  await colmap('8/8 textura con los colores reales', ['mesh_texturer', '--workspace_path', dense, '--input_path', join(dense, 'meshed-ligero.ply'), '--output_path', textured, '--output_type', 'TXT']);
-  await colmap('cámaras en texto', ['model_converter', '--input_path', sparseModel, '--output_path', ws, '--output_type', 'TXT']);
+  const py = (title, argv) => { log(`✂ ${title}…`); return run(cfg.iaPython, [join(dirname(cfg.iaScript), 'limpiar_escena.py'), ...argv], dirname(cfg.iaScript), 'La limpieza'); };
+  const analysis = join(ws, 'analisis.json');
+  // Solo el plato (y un anillo de mesa): toda la resolución de la superficie va al plato.
+  await py('buscando el plato en la escena', ['--modo', 'puntos', '--entrada', join(dense, 'fused.ply'), '--salida', join(dense, 'fused-plato.ply'), '--camaras', join(ws, 'images.txt'), '--analisis', analysis]);
+  await colmap('7/8 superficie del plato', ['poisson_mesher', '--input_path', join(dense, 'fused-plato.ply'), '--output_path', join(dense, 'meshed.ply'), '--PoissonMeshing.depth', String(cfg.poissonDepth), '--PoissonMeshing.trim', '5']);
+  await py('quitando la mesa', ['--modo', 'malla', '--entrada', join(dense, 'meshed.ply'), '--salida', join(dense, 'plato.ply'), '--analisis', analysis]);
+  const faces = await plyFaceCount(join(dense, 'plato.ply'));
+  let toTexture = join(dense, 'plato.ply');
+  if (faces > cfg.textureFaces) {
+    await colmap('7/8 aligerando la superficie', ['mesh_simplifier', '--input_path', toTexture, '--output_path', join(dense, 'plato-ligero.ply'), '--MeshSimplification.target_face_ratio', (cfg.textureFaces / faces).toFixed(4)]);
+    toTexture = join(dense, 'plato-ligero.ply');
+  }
+  // Textura solo del plato, a la resolución de las fotos.
+  await colmap('8/8 textura con los colores reales', ['mesh_texturer', '--workspace_path', dense, '--input_path', toTexture, '--output_path', textured, '--output_type', 'TXT', '--MeshTextureMapping.atlas_patch_padding', '6', '--MeshTextureMapping.inpaint_radius', '12']);
   const mesh = existsSync(join(textured, 'mesh.ply')) ? join(textured, 'mesh.ply') : await findFile(textured, /\.(obj|ply)$/i);
   if (!mesh) throw new Error(`COLMAP no generó la malla con textura (contenido de ${textured}: ${(await readdir(textured)).join(', ') || 'vacío'})`);
   const glbPath = join(dir, 'plato-real.glb');
-  log('✂ quitando la mesa y enderezando el plato…');
-  await run(cfg.iaPython, [join(dirname(cfg.iaScript), 'limpiar_escena.py'), '--entrada', mesh, '--salida', glbPath, '--camaras', join(ws, 'images.txt')], dirname(cfg.iaScript), 'La limpieza');
+  await py('enderezando el plato', ['--modo', 'final', '--entrada', mesh, '--salida', glbPath, '--analisis', analysis]);
   log(`  fotogrametría completa en ${Math.round((Date.now() - started) / 60000)} min`);
-  return optimize(new Uint8Array(await readFile(glbPath)));
+  return optimize(new Uint8Array(await readFile(glbPath)), { unlit: true });
 }
 
 async function reconstruct(scan, dir) {

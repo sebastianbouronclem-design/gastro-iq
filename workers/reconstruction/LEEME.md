@@ -71,7 +71,8 @@ Más fiel pero mucho más pesado (descarga de unos 10 GB y 10-40 minutos por pla
 
 - `node gastro-worker.mjs --prueba` comprueba conexión, IA y GPU; `--una-vez` procesa como mucho un trabajo; `--modelo-ejemplo` entrega un modelo de ejemplo sin IA.
 - `probar-real.bat` reconstruye las fotos de `prueba-real\fotos` sin pasar por el panel y deja `prueba-real\resultado.glb`.
-- `ia/limpiar_escena.py` recibe la malla con textura de COLMAP, encuentra la mesa (plano con más superficie), orienta el plato con las cámaras (arriba es donde estaban), recorta el plato, quita restos sueltos y exporta GLB con la textura.
+- Proceso del 3D real: COLMAP sitúa las cámaras y calcula la nube densa → `ia/limpiar_escena.py --modo puntos` encuentra la mesa (con su ruido real), el centro del plato (donde miran las cámaras) y su borde (perfil de alturas), y deja solo el plato con un anillo de mesa → superficie Poisson solo del plato (todo el detalle va al plato) → `--modo malla` quita la mesa y los restos → textura solo del plato, a la resolución de las fotos (hasta 2000 px) → `--modo final` lo endereza → GLB **sin iluminar** (KHR_materials_unlit), porque la textura ya trae la luz real de las fotos.
+- Ajustes en `.env` (opcionales): `DENSO_MAX` (1200, profundidad), `FOTO_MAX` (2000, fotos para la textura), `POISSON_DEPTH` (10), `CARAS_TEXTURA` (300000).
 - `ia/generar.py` envuelve TripoSR (`ia/tsr`, copia del código oficial con licencia MIT; `torchmcubes` sustituido por scikit-image para no compilar nada en Windows).
 - `ia/requirements-windows.txt` fija versiones con paquetes precompilados para Windows y Python 3.11. PyTorch 2.5.1 con CUDA 12.4 se instala desde download.pytorch.org.
 - `IA_PYTHON` / `IA_SCRIPT` permiten usar otro Python o un script simulado en pruebas.

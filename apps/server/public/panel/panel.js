@@ -672,7 +672,7 @@ function workerLine(w) {
 
 const CAPTURE_MAX = 60;        // imágenes por plato (con 20+ se hace 3D real)
 const VIDEO_FRAMES = 48;       // fotogramas que se sacan de un vídeo
-const CAPTURE_SIDE = 1440;     // lado mayor de cada imagen subida (calidad suficiente y subida ligera)
+const CAPTURE_SIDE = 1920;     // lado mayor de cada imagen subida: la textura del 3D real sale de ellas
 const BATCH = 8;               // imágenes por petición: se suben mientras se siguen sacando
 const PLATE_SIZES = [['Pequeño', 18], ['Normal', 26], ['Grande', 30]];
 
