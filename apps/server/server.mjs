@@ -18,6 +18,7 @@ import { recordEvent, stats, saveFeedback, listFeedback } from './lib/insights.m
 import { createWorkerToken, revokeWorkerToken, workerInfo, requireWorker, heartbeat, claimScan, framesZip, submitResult, failScan, cancelScan } from './lib/worker.mjs';
 import { reorientDish } from './lib/dishes.mjs';
 import { configureI18n, languageSettings, saveLanguageSettings, translateMissing, saveCategoryTranslations, exchangeRates } from './lib/i18n.mjs';
+import { designInfo, saveTheme, saveLogo, deleteLogo, currentThemeCss } from './lib/design.mjs';
 import { configureKiri, kiriInfo, saveKiriSettings, startScan, syncScans, listScans, startScanWatcher, MAX_FRAMES } from './lib/kiri.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -188,6 +189,10 @@ export async function createApp(env = process.env) {
       throw err;
     }
   }));
+  admin.get('/design', wrap(async (req, res) => res.json(await designInfo())));
+  admin.put('/design', json, wrap(async (req, res) => res.json(await saveTheme(req.body))));
+  admin.post('/design/logo', withUpload, wrap(async (req, res) => res.json(await saveLogo(req.files?.photo?.[0]?.buffer))));
+  admin.delete('/design/logo', wrap(async (req, res) => res.json(await deleteLogo())));
   admin.get('/settings', wrap(async (req, res) => res.json(await getSettings())));
   admin.put('/settings', json, wrap(async (req, res) => res.json(await saveSettings(req.body))));
   admin.get('/stats', wrap(async (req, res) => res.json(await stats(req.query.days))));
@@ -203,6 +208,12 @@ export async function createApp(env = process.env) {
   app.use('/api/admin', admin);
 
   // ---------- Archivos estáticos ----------
+  // Diseño elegido en el panel. no-cache + ETag: los cambios se ven en la siguiente visita.
+  app.get('/theme.css', wrap(async (req, res) => {
+    res.set('Cache-Control', 'no-cache');
+    res.type('text/css').send(await currentThemeCss());
+  }));
+  app.use('/fonts', express.static(join(CARTA_DIR, 'fonts'), { maxAge: '30d', immutable: true }));
   app.use('/panel', express.static(PANEL_DIR, { maxAge: '5m' }));
   app.use(express.static(CARTA_DIR, { maxAge: '5m', index: 'index.html' }));
 

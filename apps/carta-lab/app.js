@@ -4,6 +4,8 @@
 
 const params = new URLSearchParams(location.search);
 const table = params.get('mesa');
+// Vista previa dentro del panel (Diseño): sin modo edición ni medición, y aplica el diseño que envía el panel.
+const preview = params.get('vista') === '1' && window.parent !== window;
 
 /* ---------- Idioma y moneda ---------- */
 // Idioma: el elegido en la carta (?lang= o guardado) o, si no, el del móvil del visitante.
@@ -80,6 +82,7 @@ function withTable(url) {
   const u = new URL(url, location.href);
   if (table) u.searchParams.set('mesa', table);
   if (lang && lang !== 'es') u.searchParams.set('lang', lang);
+  if (preview) u.searchParams.set('vista', '1');
   return u.pathname.split('/').pop() + u.search;
 }
 
@@ -126,7 +129,7 @@ async function loadMenu() {
 let owner = false;
 
 async function checkOwner() {
-  if (!apiAvailable) return false;
+  if (!apiAvailable || preview) return false;
   try {
     const s = await fetch('/api/admin/session', { cache: 'no-store', credentials: 'same-origin' }).then((r) => r.json());
     return s.loggedIn === true;
@@ -144,6 +147,7 @@ function ownerBar() {
     el('span', { text: 'Modo edición · solo tú ves estos botones' }),
     el('div', { class: 'owner-actions' },
       el('a', { class: 'btn btn-sm', href: `/panel/#nuevo&volver=${encodeURIComponent(here())}`, text: '+ Añadir plato' }),
+      el('a', { class: 'btn btn-sm ghost-light', href: '/panel/#diseno', text: 'Diseño' }),
       el('a', { class: 'btn btn-sm ghost-light', href: '/panel/', text: 'Panel' }),
     ),
   );
@@ -160,7 +164,7 @@ async function hideDish(dish, item) {
 // Medición anónima: solo el tipo de acción, el plato y la mesa. Sin cookies ni datos personales.
 // Las visitas del propietario no se cuentan.
 function track(type, dishId) {
-  if (!apiAvailable || owner) return;
+  if (!apiAvailable || owner || preview) return;
   try {
     fetch('api/events', {
       method: 'POST',
@@ -190,6 +194,79 @@ function demoBanner(menu) {
   return el('div', { class: 'demo-banner', role: 'note', text: t('demo') });
 }
 
+/* ---------- Diseño y movimiento ---------- */
+
+// Orden de aparición: cada elemento animado entra un poco después del anterior (máx. 12 escalones).
+function anim(node, i = 0) {
+  if (!node) return node;
+  node.classList.add('anim');
+  node.style.setProperty('--i', String(Math.min(i, 12)));
+  return node;
+}
+
+const reducedMotion = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+const cssVar = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+
+function syncThemeColor() {
+  const bg = cssVar('--bg');
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta && bg) meta.setAttribute('content', bg);
+}
+
+function replayAnimations() {
+  for (const node of document.querySelectorAll('.anim')) {
+    node.style.animation = 'none';
+    void node.offsetWidth; // fuerza a reiniciar la animación
+    node.style.animation = '';
+  }
+  const viewer = document.querySelector('model-viewer');
+  if (viewer) spinModel(viewer);
+}
+
+// El modelo 3D gira un poco al aparecer (según el movimiento elegido) y se para al tocarlo.
+function spinModel(viewer) {
+  const ms = Number(cssVar('--m-spin')) || 0;
+  clearTimeout(viewer._spinTimer);
+  if (!ms || reducedMotion()) { viewer.removeAttribute('auto-rotate'); return; }
+  viewer.setAttribute('rotation-per-second', '40deg');
+  viewer.setAttribute('auto-rotate-delay', '0');
+  viewer.setAttribute('auto-rotate', '');
+  viewer._spinTimer = setTimeout(() => viewer.removeAttribute('auto-rotate'), ms);
+}
+
+// Vista previa: el panel envía el diseño sin guardar y la carta lo aplica al momento.
+if (preview) {
+  window.addEventListener('message', async (e) => {
+    if (e.origin !== location.origin || e.data?.type !== 'giq-theme') return;
+    const { themeCss } = await import('./theme.mjs');
+    let style = document.getElementById('giq-preview');
+    if (!style) style = document.head.appendChild(el('style', { id: 'giq-preview' }));
+    style.textContent = themeCss(e.data.theme);
+    syncThemeColor();
+    if (e.data.replay) replayAnimations();
+  });
+}
+
+function skeleton(root) {
+  const dish = document.body.dataset.page === 'dish';
+  root.replaceChildren(...(dish
+    ? [el('div', { class: 'skel skel-line', style: 'margin-top:20px' }), el('div', { class: 'skel skel-viewer' }), el('div', { class: 'skel skel-title' })]
+    : [el('div', { class: 'skel skel-title' }), el('div', { class: 'skel skel-line' }), ...[0, 1, 2].map(() => el('div', { class: 'skel skel-card' }))]));
+}
+
+function thumbNode(dish) {
+  const thumb = el('div', { class: 'thumb', role: 'img', 'aria-label': dish.name });
+  if (!dish.poster) return thumb;
+  const img = el('img', { src: dish.poster, alt: '', loading: 'lazy', decoding: 'async' });
+  thumb.classList.add('loading');
+  const done = () => { thumb.classList.remove('loading'); img.classList.add('loaded'); };
+  img.addEventListener('load', done);
+  img.addEventListener('error', () => { thumb.classList.remove('loading'); img.remove(); });
+  if (img.complete && img.naturalWidth) done();
+  thumb.append(img);
+  return thumb;
+}
+
 /* ---------- Página: carta ---------- */
 
 function renderMenu(menu, root) {
@@ -200,13 +277,15 @@ function renderMenu(menu, root) {
   if (banner) document.body.prepend(banner);
   if (owner) document.body.prepend(ownerBar());
 
-  root.append(el('header', { class: 'hero' },
+  root.replaceChildren();
+  root.append(anim(el('header', { class: 'hero' },
+    menu.restaurant.logo ? el('img', { class: 'logo', src: menu.restaurant.logo, alt: '' }) : null,
     el('div', { class: 'hero-top' }, el('h1', { text: menu.restaurant.name }), languageSwitcher(menu)),
     el('p', { text: menu.restaurant.tagline }),
     table ? el('span', { class: 'table-tag', text: t('table', { n: table }) }) : null,
-  ));
+  ), 0));
 
-  const chips = el('nav', { class: 'chips', 'aria-label': t('categories') });
+  const chips = anim(el('nav', { class: 'chips', 'aria-label': t('categories') }), 1);
   const sections = el('div');
   let active = 'all';
 
@@ -222,10 +301,9 @@ function renderMenu(menu, root) {
   });
   chips.append(...buttons);
 
-  function card(dish) {
-    const thumb = el('div', { class: 'thumb', role: 'img', 'aria-label': dish.name });
-    if (dish.poster) thumb.style.backgroundImage = `url("${encodeURI(dish.poster)}")`;
-    const item = el('li', {},
+  function card(dish, i) {
+    const thumb = thumbNode(dish);
+    const item = anim(el('li', {},
       el('a', { class: 'card', href: withTable(`plato.html?id=${encodeURIComponent(dish.id)}`) },
         el('div', {},
           el('h3', { text: dish.name }),
@@ -248,19 +326,20 @@ function renderMenu(menu, root) {
             try { await hideDish(dish, item); } catch { btn.disabled = false; btn.textContent = 'Reintentar'; }
           },
         })) : null,
-    );
+    ), i);
     return item;
   }
 
   function draw() {
     sections.replaceChildren();
     const visible = menu.categories.filter((c) => active === 'all' || c.id === active);
+    let order = 2; // después de la cabecera y las categorías
     for (const cat of visible) {
       const dishes = menu.dishes.filter((d) => d.category === cat.id);
       if (!dishes.length) continue;
       sections.append(
-        el('h2', { class: 'section-title', text: cat.name }),
-        el('ul', { class: 'list' }, dishes.map(card)),
+        anim(el('h2', { class: 'section-title', text: cat.name }), order++),
+        el('ul', { class: 'list' }, dishes.map((d) => card(d, order++))),
       );
     }
     if (!sections.children.length) sections.append(el('p', { class: 'empty', text: t('empty') }));
@@ -278,6 +357,7 @@ function renderDish(menu, root) {
   const dish = menu.dishes.find((d) => d.id === params.get('id'));
 
   if (owner) document.body.prepend(ownerBar());
+  root.replaceChildren();
   root.append(el('div', { class: 'topbar' },
     el('a', { class: 'back', href: withTable('index.html'), text: t('back') }),
     owner && params.get('id') ? el('a', { class: 'btn btn-sm', href: editUrl(params.get('id')), text: 'Editar este plato' }) : null,
@@ -321,7 +401,11 @@ function renderDish(menu, root) {
     const arButton = el('button', { class: 'btn ar-btn', slot: 'ar-button', type: 'button', text: t('viewOnTable') });
     viewer.append(arButton);
 
+    viewer.addEventListener('camera-change', (e) => {
+      if (e.detail?.source === 'user-interaction') { clearTimeout(viewer._spinTimer); viewer.removeAttribute('auto-rotate'); }
+    });
     viewer.addEventListener('load', () => {
+      spinModel(viewer); // gira cuando ya se ve, no mientras carga
       if (!viewer.canActivateAR) {
         note.textContent = t('noAR');
         note.hidden = false;
@@ -357,35 +441,38 @@ function renderDish(menu, root) {
       el('dd', { text: dish.sizeLabel || '—' })),
   );
 
-  root.append(
-    box,
+  // append() nativo escribe «null»: se filtran los bloques vacíos.
+  root.append(...[
+    anim(box, 0),
     note,
-    el('div', { class: 'dish-head' },
+    anim(el('div', { class: 'dish-head' },
       el('h1', { text: dish.name }),
       priceNode(price, dish.priceCents),
-    ),
-    el('p', { class: 'dish-desc', text: dish.description }),
+    ), 1),
+    anim(el('p', { class: 'dish-desc', text: dish.description }), 2),
     dish.autoTranslated ? el('p', { class: 'small', text: t('autoTranslated') }) : null,
-    facts,
-    el('section', { class: 'block' },
+    anim(facts, 3),
+    anim(el('section', { class: 'block' },
       el('h2', { text: t('allergens') }),
       dish.allergens?.length
         ? el('ul', { class: 'tags allergens' }, dish.allergens.map((a) => el('li', { text: names[a] || a })))
         : el('p', { class: 'small', text: t('noAllergens') }),
       el('p', { class: 'small', text: t('allergenNote') }),
-    ),
+    ), 4),
     dish.ingredients?.length
-      ? el('section', { class: 'block' },
+      ? anim(el('section', { class: 'block' },
           el('h2', { text: t('ingredients') }),
           el('ul', { class: 'tags' }, dish.ingredients.map((i) => el('li', { text: i }))),
-        )
+        ), 5)
       : null,
-  );
+  ].filter(Boolean));
 }
 
 /* ---------- Arranque ---------- */
 
 const root = document.getElementById('app');
+syncThemeColor();
+skeleton(root);
 loadMenu()
   .then(async (menu) => {
     owner = await checkOwner();

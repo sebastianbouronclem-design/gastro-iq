@@ -87,6 +87,18 @@ npm test        # pruebas de la API
 
 En el plan gratuito de Render el servicio se duerme tras unos 15 minutos sin visitas: la primera visita después tarda alrededor de un minuto en responder.
 
+## Diseño de la carta
+
+En *Panel → Diseño* el restaurante elige cómo se ve su carta, con vista previa en vivo (carta y ficha de un plato) antes de guardar:
+
+- **Estilos listos:** Clásico, Moderno, Bistró, Tapas, Elegante oscuro y Fresco. Cada uno combina letra, colores, esquinas y movimiento.
+- **Letra:** 12 opciones para títulos y 9 para textos (las decorativas, como Bebas Neue o Playfair Display, solo para títulos). Están alojadas en `apps/carta-lab/fonts` con licencia SIL OFL 1.1 (`fonts/licencias`); no se cargan desde Google, así no se envía la IP del cliente a terceros. Solo se descargan las dos elegidas.
+- **Colores:** fondo, tarjetas, texto y color principal. El panel calcula el contraste: si un texto quedaría ilegible (menos de 4,5:1, WCAG AA) no deja guardar y ofrece ajustarlo solo. Los tonos secundarios, bordes, alérgenos y el texto de los botones se derivan con contraste suficiente.
+- **Esquinas** (rectas, suaves, redondas) y **movimiento al cargar** (ninguno, suave, vivo): esqueleto mientras carga, platos que aparecen escalonados, fotos que se revelan y el modelo 3D que gira unos segundos al cargar. Si el móvil tiene «reducir movimiento», no se anima nada.
+- **Logo** (PNG transparente, JPG o WebP; se guarda en WebP de 600 px como máximo).
+
+Técnicamente: `apps/carta-lab/theme.mjs` (sin dependencias) lo comparten carta, panel y servidor. El servidor sirve `/theme.css` con el diseño guardado (sin parpadeo al cargar). El `theme.css` estático de GitHub Pages es el estilo Clásico y se regenera con `cd tools && npm run theme`.
+
 ## Idiomas y moneda
 
 - **Idiomas:** español, inglés, francés, alemán, italiano y portugués. El restaurante activa los que quiera en *Panel → Ajustes y QR → Idiomas y moneda* (por defecto español e inglés).

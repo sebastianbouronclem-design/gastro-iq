@@ -1,0 +1,32 @@
+/* Gastro IQ · diseño de la carta (clasico). Generado: no editar a mano. */
+
+:root {
+  --bg: #ffffff;
+  --surface: #f6f5f2;
+  --ink: #1f1a17;
+  --muted: #6a6764;
+  --line: #e2e1e1;
+  --accent: #c8102e;
+  --accent-ink: #ffffff;
+  --focus: #c8102e;
+  --allergen-bg: #f2dcdc;
+  --allergen-line: #e9a3a8;
+  --thumb-bg: #e7e6e3;
+  --shimmer: #fbfbfa;
+  --viewer-a: #fdfdfc;
+  --viewer-b: #ebeae7;
+  --radius: 16px;
+  --radius-sm: 12px;
+  --display: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --display-weight: 800;
+  --display-spacing: -0.01em;
+  --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --m-dur: .42s;
+  --m-dist: 10px;
+  --m-scale: 1;
+  --m-step: 45ms;
+  --m-shimmer: 1.4s;
+  --m-press: 0.985;
+  --m-spin: 3000;
+  color-scheme: light;
+}

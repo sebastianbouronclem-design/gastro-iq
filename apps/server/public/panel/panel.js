@@ -122,7 +122,7 @@ document.getElementById('logout').addEventListener('click', async () => {
 /* ---------------- Estructura ---------------- */
 
 const TABS = [
-  ['platos', 'Platos'], ['estadisticas', 'Estadísticas'], ['cuestionarios', 'Cuestionarios'], ['ajustes', 'Ajustes y QR'],
+  ['platos', 'Platos'], ['diseno', 'Diseño'], ['estadisticas', 'Estadísticas'], ['cuestionarios', 'Cuestionarios'], ['ajustes', 'Ajustes y QR'],
 ];
 
 function shell(content) {
@@ -141,6 +141,7 @@ async function route() {
   shell(loading);
   try {
     if (state.tab === 'platos') loading.replaceWith(await renderDishes());
+    else if (state.tab === 'diseno') loading.replaceWith(await renderDesign());
     else if (state.tab === 'estadisticas') loading.replaceWith(await renderStats());
     else if (state.tab === 'cuestionarios') loading.replaceWith(await renderFeedback());
     else loading.replaceWith(await renderSettings());
@@ -792,6 +793,209 @@ const scanBadge = (d) => {
   return el('span', { class: `badge ${l[1]}`, title: d.scanError || '', text: d.scanStatus === 'fallido' ? l[0] : `${l[0]} (${who})` });
 };
 
+/* ---------------- Diseño de la carta ---------------- */
+
+let themeLib = null;
+const loadThemeLib = () => (themeLib ??= import('/theme.mjs'));
+
+// Letras disponibles cargadas una vez en el panel, para ver cada una en su propio tipo.
+async function ensurePanelFonts() {
+  if (document.getElementById('giq-fonts')) return;
+  const { fontFaces, FONTS } = await loadThemeLib();
+  document.head.append(el('style', { id: 'giq-fonts', text: fontFaces(Object.keys(FONTS), '/fonts/') }));
+}
+
+async function renderDesign() {
+  const lib = await loadThemeLib();
+  await ensurePanelFonts();
+  const [info, dishes] = await Promise.all([api('/api/admin/design'), api('/api/admin/dishes').catch(() => ({ dishes: [] }))]);
+  const { FONTS, PRESETS, RADII, MOTIONS, normalizeTheme, presetTheme, checkTheme, contrast, mix, luminance } = lib;
+  const family = (id) => (id === 'system' ? FONTS.system.fallback : `"GIQ ${FONTS[id].name}", ${FONTS[id].fallback}`);
+
+  let saved = info.theme;
+  let theme = { ...saved };
+  const msg = el('div');
+  const status = el('span', { class: 'hint', text: '' });
+
+  /* Vista previa: la carta real en un marco, con el diseño aún sin guardar. */
+  const firstDish = dishes.dishes?.find((d) => d.published && d.model) || dishes.dishes?.find((d) => d.published);
+  const frame = el('iframe', { class: 'preview-frame', title: 'Vista previa de la carta', src: '/?vista=1' });
+  const send = (replay = false) => frame.contentWindow?.postMessage({ type: 'giq-theme', theme, replay }, location.origin);
+  frame.addEventListener('load', () => send(false));
+  const pageBtns = [['/?vista=1', 'Carta'], [firstDish ? `/plato.html?id=${encodeURIComponent(firstDish.id)}&vista=1` : null, 'Ficha de un plato']]
+    .filter(([src]) => src)
+    .map(([src, label], i) => el('button', {
+      type: 'button', class: 'seg-btn', 'aria-pressed': String(i === 0), text: label,
+      onclick: (e) => { pageBtns.forEach((b) => b.setAttribute('aria-pressed', String(b === e.currentTarget))); frame.src = src; },
+    }));
+  const replayBtn = el('button', { type: 'button', class: 'btn ghost small', text: '▶ Ver animación', onclick: () => send(true) });
+  const previewBox = el('div', { class: 'preview' },
+    el('div', { class: 'row between' }, el('div', { class: 'seg' }, pageBtns), replayBtn),
+    el('div', { class: 'phone' }, frame),
+    el('p', { class: 'hint', text: 'Así la verán tus clientes. Puedes tocar los platos dentro de la vista previa.' }));
+
+  /* Controles */
+  const presetBtns = Object.entries(PRESETS).map(([id, p]) => el('button', {
+    type: 'button', class: 'preset', 'data-id': id,
+    style: `background:${p.bg};color:${p.text};border-color:${mix(p.bg, p.text, 0.2)}`,
+    onclick: () => { theme = presetTheme(id); sync(true); },
+  },
+  el('span', { class: 'preset-name', text: p.name, style: `font-family:${family(p.headingFont)};font-weight:${FONTS[p.headingFont].weight}` }),
+  el('span', { class: 'swatches' }, [p.surface, p.accent, p.text].map((c) => el('i', { style: `background:${c}` })))));
+
+  const fontSelect = (key, onlyBody) => {
+    const s = el('select', {}, Object.entries(FONTS).filter(([, f]) => !onlyBody || f.body)
+      .map(([id, f]) => el('option', { value: id, text: f.name })));
+    s.addEventListener('change', () => { theme[key] = s.value; sync(); });
+    return s;
+  };
+  const headSel = fontSelect('headingFont', false);
+  const bodySel = fontSelect('bodyFont', true);
+  const sampleHead = el('div', { class: 'sample-head', text: 'Hamburguesa clásica' });
+  const sampleBody = el('div', { class: 'sample-body', text: 'Ternera, cheddar y cebolla caramelizada · 13,50 €' });
+
+  const COLORS = [['bg', 'Fondo'], ['surface', 'Tarjetas'], ['text', 'Texto'], ['accent', 'Color principal (botones)']];
+  const colorInputs = Object.fromEntries(COLORS.map(([key]) => {
+    const picker = el('input', { type: 'color', 'aria-label': key });
+    const hex = el('input', { type: 'text', maxlength: 7, spellcheck: 'false', class: 'hex', 'aria-label': `${key} (código)` });
+    picker.addEventListener('input', () => { theme[key] = picker.value; sync(); });
+    hex.addEventListener('change', () => {
+      const v = hex.value.trim().replace(/^([0-9a-f]{6})$/i, '#$1');
+      if (/^#[0-9a-f]{6}$/i.test(v)) { theme[key] = v.toLowerCase(); sync(); } else hex.value = theme[key];
+    });
+    return [key, { picker, hex }];
+  }));
+  const checksBox = el('div', { class: 'stack' });
+  // Arreglo automático: acerca el texto al negro o al blanco hasta que se lea bien sobre fondo y tarjetas.
+  const fixBtn = el('button', { type: 'button', class: 'btn ghost small', text: 'Ajustar el texto para que se lea bien', onclick: () => {
+    // Busca un contraste cómodo (7:1); si los colores no lo permiten, el mínimo (4,5:1).
+    const target = luminance(theme.bg) < 0.2 ? '#ffffff' : '#000000';
+    const ok = (c, min) => contrast(c, theme.bg) >= min && contrast(c, theme.surface) >= min;
+    const steps = Array.from({ length: 21 }, (_, i) => mix(theme.text, target, i / 20));
+    theme.text = steps.find((c) => ok(c, 7)) || steps.find((c) => ok(c, 4.5)) || target;
+    sync();
+  } });
+
+  const segGroup = (options, key, onPick) => {
+    const btns = Object.entries(options).map(([id, o]) => el('button', {
+      type: 'button', class: 'seg-btn', 'data-id': id, text: o.name,
+      onclick: () => { theme[key] = id; sync(false); onPick?.(); },
+    }));
+    return [el('div', { class: 'seg', role: 'group' }, btns), btns];
+  };
+  const [radiusSeg, radiusBtns] = segGroup(RADII, 'radius');
+  const [motionSeg, motionBtns] = segGroup(MOTIONS, 'motion', () => setTimeout(() => send(true), 50));
+
+  /* Logo */
+  let logoUrl = info.logo;
+  const logoImg = el('img', { class: 'logo-prev', alt: 'Logo actual' });
+  const logoFile = el('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp' });
+  const logoDel = el('button', { type: 'button', class: 'btn ghost small', text: 'Quitar logo' });
+  const logoMsg = el('div');
+  const showLogo = () => { logoImg.hidden = !logoUrl; if (logoUrl) logoImg.src = `${logoUrl}?v=${Date.now()}`; logoDel.hidden = !logoUrl; };
+  logoFile.addEventListener('change', async () => {
+    const file = logoFile.files?.[0];
+    if (!file) return;
+    logoMsg.replaceChildren(notice('info', 'Subiendo logo…'));
+    const fd = new FormData();
+    fd.append('photo', file);
+    try {
+      logoUrl = (await api('/api/admin/design/logo', { method: 'POST', body: fd })).logo;
+      showLogo(); logoMsg.replaceChildren(notice('ok', 'Logo guardado.'));
+      frame.contentWindow?.location.reload();
+    } catch (err) { logoMsg.replaceChildren(notice('error', err.message)); }
+    logoFile.value = '';
+  });
+  logoDel.addEventListener('click', async () => {
+    try {
+      logoUrl = (await api('/api/admin/design/logo', { method: 'DELETE' })).logo;
+      showLogo(); logoMsg.replaceChildren(notice('ok', 'Logo quitado.'));
+      frame.contentWindow?.location.reload();
+    } catch (err) { logoMsg.replaceChildren(notice('error', err.message)); }
+  });
+  showLogo();
+
+  /* Guardar */
+  const saveBtn = el('button', { class: 'btn accent', type: 'button', text: 'Guardar' });
+  const resetBtn = el('button', { class: 'btn ghost', type: 'button', text: 'Descartar', onclick: () => { theme = { ...saved }; sync(true); msg.replaceChildren(); } });
+  saveBtn.addEventListener('click', async () => {
+    saveBtn.disabled = true;
+    msg.replaceChildren();
+    try {
+      const r = await api('/api/admin/design', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(theme) });
+      saved = r.theme; theme = { ...saved };
+      sync(false);
+      msg.replaceChildren(notice('ok', 'Diseño guardado. Tus clientes lo verán la próxima vez que abran la carta.'));
+    } catch (err) { msg.replaceChildren(notice('error', err.message)); }
+    saveBtn.disabled = false;
+    sync(false);
+  });
+
+  // Refleja el estado en todos los controles y en la vista previa.
+  function sync(replay = false) {
+    theme = normalizeTheme(theme);
+    presetBtns.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.id === theme.preset)));
+    headSel.value = theme.headingFont;
+    bodySel.value = theme.bodyFont;
+    sampleHead.style.fontFamily = family(theme.headingFont);
+    sampleHead.style.fontWeight = FONTS[theme.headingFont].weight;
+    sampleBody.style.fontFamily = family(theme.bodyFont);
+    for (const [key, { picker, hex }] of Object.entries(colorInputs)) {
+      picker.value = theme[key];
+      if (document.activeElement !== hex) hex.value = theme[key];
+    }
+    radiusBtns.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.id === theme.radius)));
+    motionBtns.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.id === theme.motion)));
+    const { errors, warnings } = checkTheme(theme);
+    checksBox.replaceChildren(
+      ...errors.map((e) => notice('error', e.text)),
+      ...warnings.map((w) => el('div', { class: 'notice warn', role: 'status', text: w.text })),
+      ...(errors.length ? [el('div', {}, fixBtn)] : []),
+    );
+    const dirty = JSON.stringify(normalizeTheme(saved)) !== JSON.stringify(theme);
+    saveBtn.disabled = !dirty || errors.length > 0;
+    resetBtn.hidden = !dirty;
+    status.textContent = errors.length ? 'Corrige los colores para poder guardar.' : dirty ? 'Cambios sin guardar' : 'Guardado';
+    send(replay);
+  }
+
+  const controls = el('div', { class: 'stack' },
+    el('div', { class: 'card grid' },
+      el('h2', { text: 'Estilos listos' }),
+      el('p', { class: 'hint', text: 'Elige uno como punto de partida. Después puedes cambiar la letra y los colores.' }),
+      el('div', { class: 'presets' }, presetBtns)),
+    el('div', { class: 'card grid' },
+      el('h2', { text: 'Letra' }),
+      el('div', { class: 'cols' }, field('Títulos', headSel), field('Textos', bodySel)),
+      el('div', { class: 'sample' }, sampleHead, sampleBody),
+      el('p', { class: 'hint', text: 'Las letras más decorativas solo se ofrecen para títulos. Precios y alérgenos mantienen siempre un tamaño mínimo legible.' })),
+    el('div', { class: 'card grid' },
+      el('h2', { text: 'Colores' }),
+      el('div', { class: 'colors' }, COLORS.map(([key, label]) => el('label', { class: 'color-row' },
+        colorInputs[key].picker, el('span', { text: label }), colorInputs[key].hex))),
+      checksBox),
+    el('div', { class: 'card grid' },
+      el('h2', { text: 'Esquinas' }), radiusSeg,
+      el('h2', { text: 'Movimiento al cargar' }), motionSeg,
+      el('p', { class: 'hint', text: 'Los platos aparecen uno tras otro, las fotos se revelan al cargar y el modelo 3D gira unos segundos. Si el cliente tiene activado «reducir movimiento» en su móvil, no se anima nada.' })),
+    el('div', { class: 'card grid' },
+      el('h2', { text: 'Logo' }),
+      logoImg,
+      field('Subir logo (PNG con fondo transparente, JPG o WebP)', logoFile),
+      el('div', { class: 'row' }, logoDel),
+      logoMsg),
+  );
+
+  const peekBtn = el('button', { type: 'button', class: 'btn ghost peek', text: 'Vista previa', onclick: () => previewBox.scrollIntoView({ behavior: 'smooth', block: 'start' }) });
+  const bar = el('div', { class: 'savebar' }, status, el('div', { class: 'row' }, peekBtn, resetBtn, saveBtn));
+  sync(false);
+  return el('section', {},
+    el('h1', { text: 'Diseño de la carta' }),
+    el('div', { class: 'design' }, previewBox, controls),
+    msg,
+    bar);
+}
+
 async function renderLanguageSettings() {
   const cfg = await api('/api/admin/languages');
   const data = await api('/api/admin/dishes');
@@ -934,6 +1138,7 @@ function readHash() {
     edit: h.get('editar'),
     scan: h.get('escanear'),
     add: h.has('nuevo'),
+    design: h.has('diseno'),
     back: back && back.startsWith('/') && !back.startsWith('//') ? back : null,
   };
 }
@@ -967,6 +1172,7 @@ async function start() {
       if (hash.add || dish) { openForm(dish || undefined); return; }
     } catch { /* si falla, se muestra la lista */ }
   }
+  if (hash.design) { history.replaceState(null, '', location.pathname); state.tab = 'diseno'; }
   route();
 }
 

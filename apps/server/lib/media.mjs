@@ -27,7 +27,7 @@ async function store(kind, mime, bytes) {
 }
 
 /** Foto: se gira según EXIF, se limita a 1200 px, se pasa a WebP y se eliminan los metadatos (GPS incluido). */
-export async function savePhoto(buffer) {
+export async function savePhoto(buffer, { maxSide = 1200 } = {}) {
   if (!buffer?.length) throw new UploadError('La foto está vacía');
   if (buffer.length > LIMITS.photoBytes) throw new UploadError('La foto supera 15 MB', 413);
   let meta;
@@ -43,7 +43,7 @@ export async function savePhoto(buffer) {
   try {
     webp = await sharp(buffer, { limitInputPixels: 50_000_000 })
       .rotate()
-      .resize({ width: 1200, height: 1200, fit: 'inside', withoutEnlargement: true })
+      .resize({ width: maxSide, height: maxSide, fit: 'inside', withoutEnlargement: true })
       .webp({ quality: 80 })
       .toBuffer();
   } catch {
@@ -101,7 +101,8 @@ export async function deleteOrphanMedia(ids) {
   if (!list.length) return;
   await q(
     `DELETE FROM media m WHERE m.id = ANY($1::uuid[])
-       AND NOT EXISTS (SELECT 1 FROM dishes d WHERE d.photo_id = m.id OR d.model_id = m.id)`,
+       AND NOT EXISTS (SELECT 1 FROM dishes d WHERE d.photo_id = m.id OR d.model_id = m.id)
+       AND NOT EXISTS (SELECT 1 FROM settings s WHERE s.key = 'logo_id' AND s.value = m.id::text)`,
     [list],
   );
 }

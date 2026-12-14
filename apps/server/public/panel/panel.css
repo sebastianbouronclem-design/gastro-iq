@@ -132,3 +132,42 @@ label.btn { cursor: pointer; }
 
 .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 14px; }
 p.badge { display: inline-block; justify-self: start; margin: 0; font-size: 13px; padding: 4px 10px; }
+
+/* Diseño de la carta */
+.notice.warn { background: #fff4d6; color: #6b4b00; }
+.row.between { justify-content: space-between; }
+.design { display: grid; gap: 14px; }
+.preview { display: grid; gap: 10px; align-content: start; }
+.phone { border: 8px solid #141414; border-radius: 28px; overflow: hidden; background: #141414; max-width: 400px; width: 100%; margin: 0 auto; }
+.preview-frame { display: block; width: 100%; height: 520px; border: 0; background: #fff; }
+@media (min-width: 900px) {
+  .design { grid-template-columns: minmax(0, 1fr) 400px; align-items: start; }
+  .preview { order: 2; position: sticky; top: 64px; }
+  .preview-frame { height: min(720px, calc(100vh - 170px)); }
+}
+.presets { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 10px; }
+.preset { display: grid; gap: 8px; text-align: left; padding: 12px; border: 2px solid; border-radius: 12px; cursor: pointer; font: inherit; min-height: 76px; }
+.preset[aria-pressed="true"] { outline: 3px solid var(--accent); outline-offset: 2px; }
+.preset-name { font-size: 19px; line-height: 1.1; }
+.swatches { display: flex; gap: 6px; }
+.swatches i { width: 18px; height: 18px; border-radius: 50%; border: 1px solid rgba(0,0,0,.15); }
+.sample { border: 1px dashed var(--line); border-radius: 12px; padding: 12px; }
+.sample-head { font-size: 24px; line-height: 1.15; }
+.sample-body { margin-top: 4px; color: var(--muted); }
+.colors { display: grid; gap: 8px; }
+.color-row { display: grid; grid-template-columns: 48px 1fr 96px; gap: 10px; align-items: center; font-size: 15px; }
+.color-row input[type="color"] { width: 48px; height: 40px; padding: 2px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); cursor: pointer; }
+.color-row .hex { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 14px; }
+.seg { display: flex; flex-wrap: wrap; gap: 6px; }
+.seg-btn { border: 1px solid var(--line); background: var(--surface); border-radius: 999px; padding: 8px 14px; font: inherit; font-size: 15px; cursor: pointer; min-height: 40px; }
+.seg-btn[aria-pressed="true"] { background: var(--ink); color: #fff; border-color: var(--ink); }
+.logo-prev { max-height: 72px; max-width: 220px; width: auto; height: auto; background: repeating-conic-gradient(#eee 0 25%, #fff 0 50%) 0 0 / 16px 16px; border-radius: 8px; padding: 6px; }
+.savebar { position: sticky; bottom: 0; z-index: 5; display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+  margin-top: 14px; padding: 12px 14px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: 0 -6px 18px rgba(0,0,0,.06); }
+.savebar .row { flex-wrap: nowrap; }
+.savebar .hint { flex: 1 1 100%; }
+@media (min-width: 600px) { .savebar .hint { flex: 1 1 auto; } }
+@media (min-width: 900px) { .peek { display: none; } }
+@media (max-width: 420px) { .savebar .btn { padding: 0 12px; font-size: 15px; } }
+.preview { scroll-margin-top: 60px; }
+.savebar .btn { white-space: nowrap; }

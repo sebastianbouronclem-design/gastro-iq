@@ -5,7 +5,8 @@
   "scripts": {
     "model": "node prepare-model.mjs",
     "posters": "node make-posters.mjs",
-    "qr": "node qr.mjs"
+    "qr": "node qr.mjs",
+    "theme": "node make-theme-css.mjs"
   },
   "license": "ISC",
   "dependencies": {

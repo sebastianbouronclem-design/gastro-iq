@@ -263,7 +263,10 @@ export async function publicMenu(requestedLang) {
     lang,
     languages: langs.map((code) => ({ code, name: d.languages[code].langName })),
     showFx: (await getSetting('show_fx')) !== 'false',
-    restaurant: { name: settings.name, tagline: tagline.text, currency: settings.currency, locale: settings.locale, demo: settings.demo },
+    restaurant: {
+      name: settings.name, tagline: tagline.text, currency: settings.currency, locale: settings.locale, demo: settings.demo,
+      logo: mediaUrl(await getSetting('logo_id'), 'webp'),
+    },
     categories: categories.map((c) => ({ id: c.id, name: (lang !== BASE_LANG && c.i18n?.[lang]?.name) || c.name })),
     dishes: dishes.map((row) => {
       const base = dishOut(row);
