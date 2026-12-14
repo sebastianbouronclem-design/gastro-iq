@@ -9,7 +9,7 @@ import QRCode from 'qrcode';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { initDb, q } from './lib/db.mjs';
-import { createAuth, rateLimit, sameOrigin, AuthError } from './lib/auth.mjs';
+import { createAuth, rateLimit, sameOrigin, AuthError, userOut } from './lib/auth.mjs';
 import { UploadError, LIMITS, getMedia } from './lib/media.mjs';
 import {
   publicMenu, adminDishes, createDish, updateDish, deleteDish, setPublished, getSettings, saveSettings, seedIfEmpty,
@@ -137,25 +137,52 @@ export async function createApp(env = process.env) {
   app.use('/api/worker', workerRouter);
 
   // ---------- Panel ----------
-  const loginLimit = rateLimit({ windowMs: 15 * 60_000, max: 10, message: 'Demasiados intentos. Espera 15 minutos.' });
+  const loginLimit = rateLimit({ windowMs: 15 * 60_000, max: 10, failuresOnly: true, message: 'Demasiados intentos fallidos. Espera 15 minutos.' });
+  const setupLimit = rateLimit({ windowMs: 15 * 60_000, max: 10, failuresOnly: true, message: 'Demasiados intentos fallidos. Espera 15 minutos.' });
+  const inviteLimit = rateLimit({ windowMs: 15 * 60_000, max: 20, failuresOnly: true, message: 'Demasiados intentos fallidos. Espera 15 minutos.' });
+  const publicBase = (req) => (env.PUBLIC_URL || `${req.protocol}://${req.get('host')}`).replace(/\/$/, '');
+  const meOut = (u) => ({ email: u.email, name: u.name, isOwner: u.is_owner });
+  const guard = (req, res) => {
+    if (!auth.enabled) { res.status(503).json({ error: 'El panel no está configurado.' }); return false; }
+    if (!sameOrigin(req)) { res.status(403).json({ error: 'Petición rechazada.' }); return false; }
+    return true;
+  };
+
   app.post('/api/admin/login', loginLimit, json, wrap(async (req, res) => {
-    if (!auth.enabled) return res.status(503).json({ error: 'El panel no está configurado.' });
-    if (!sameOrigin(req)) return res.status(403).json({ error: 'Petición rechazada.' });
-    if (!await auth.checkPassword(req.body?.password)) return res.status(401).json({ error: 'Contraseña incorrecta' });
-    auth.issue(res, req.secure);
-    res.json({ ok: true });
+    if (!guard(req, res)) return;
+    const user = await auth.login(req.body?.email, req.body?.password);
+    if (!user) return res.status(401).json({ error: 'Correo o contraseña incorrectos' });
+    auth.issue(res, user, req.secure);
+    res.json({ ok: true, user: meOut(user) });
   }));
-  app.post('/api/admin/setup', rateLimit({ windowMs: 15 * 60_000, max: 10, message: 'Demasiados intentos. Espera 15 minutos.' }), json, wrap(async (req, res) => {
-    if (!auth.enabled) return res.status(503).json({ error: 'El panel no está configurado.' });
-    if (!sameOrigin(req)) return res.status(403).json({ error: 'Petición rechazada.' });
-    await auth.setup(req.body?.code, req.body?.password);
-    auth.issue(res, req.secure);
-    res.json({ ok: true });
+  // Enlace de activación (primer propietario o recuperación de su cuenta).
+  app.post('/api/admin/setup', setupLimit, json, wrap(async (req, res) => {
+    if (!guard(req, res)) return;
+    const user = await auth.setup(req.body?.code, req.body?.email, req.body?.password, req.body?.name);
+    auth.issue(res, user, req.secure);
+    res.json({ ok: true, user: meOut(user) });
+  }));
+  // Invitación de un miembro del equipo: ver para quién es y crear la contraseña.
+  app.get('/api/admin/invite', inviteLimit, wrap(async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    const user = await auth.findInvite(req.query.code);
+    if (!user) return res.status(404).json({ error: 'La invitación no es válida o ha caducado. Pide un enlace nuevo.' });
+    res.json({ email: user.email, name: user.name });
+  }));
+  app.post('/api/admin/invite', inviteLimit, json, wrap(async (req, res) => {
+    if (!guard(req, res)) return;
+    const user = await auth.acceptInvite(req.body?.code, req.body?.password);
+    auth.issue(res, user, req.secure);
+    res.json({ ok: true, user: meOut(user) });
   }));
   app.post('/api/admin/logout', (req, res) => { auth.clear(res); res.json({ ok: true }); });
   app.get('/api/admin/session', wrap(async (req, res) => {
     res.set('Cache-Control', 'no-store');
-    res.json({ enabled: auth.enabled, loggedIn: auth.valid(req), needsSetup: auth.enabled && !await auth.configured() });
+    const user = await auth.sessionUser(req);
+    res.json({
+      enabled: auth.enabled, loggedIn: Boolean(user), needsSetup: auth.enabled && !await auth.configured(),
+      user: user ? meOut(user) : null,
+    });
   }));
 
   const admin = express.Router();
@@ -164,7 +191,24 @@ export async function createApp(env = process.env) {
   admin.post('/dishes', withUpload, wrap(async (req, res) => res.status(201).json(await createDish(req.body, req.files))));
   admin.put('/dishes/:id', withUpload, wrap(async (req, res) => res.json(await updateDish(req.params.id, req.body, req.files))));
   admin.patch('/dishes/:id/published', json, wrap(async (req, res) => res.json(await setPublished(req.params.id, req.body?.published === true))));
-  admin.post('/password', rateLimit({ windowMs: 15 * 60_000, max: 10, message: 'Demasiados intentos. Espera 15 minutos.' }), json, wrap(async (req, res) => { await auth.changePassword(req.body?.current, req.body?.next); res.json({ ok: true }); }));
+  admin.post('/password', rateLimit({ windowMs: 15 * 60_000, max: 10, failuresOnly: true, message: 'Demasiados intentos fallidos. Espera 15 minutos.' }), json, wrap(async (req, res) => {
+    const user = await auth.changePassword(req.user, req.body?.current, req.body?.next);
+    auth.issue(res, user, req.secure); // las demás sesiones de este usuario se cierran
+    res.json({ ok: true });
+  }));
+  // Equipo: solo propietarios. Las invitaciones son enlaces que el propietario comparte (no se envían correos).
+  const inviteLink = (req, code) => `${publicBase(req)}/panel/#invitacion=${code}`;
+  admin.get('/users', auth.requireOwner, wrap(async (req, res) => res.json({ users: await auth.listUsers(req.user) })));
+  admin.post('/users', auth.requireOwner, json, wrap(async (req, res) => {
+    const { user, code } = await auth.inviteUser(req.body || {});
+    res.status(201).json({ user: userOut(user, req.user), link: inviteLink(req, code) });
+  }));
+  admin.post('/users/:id/invite', auth.requireOwner, wrap(async (req, res) => {
+    const { user, code } = await auth.resetUser(req.user, req.params.id);
+    res.json({ user: userOut(user, req.user), link: inviteLink(req, code) });
+  }));
+  admin.patch('/users/:id', auth.requireOwner, json, wrap(async (req, res) => res.json({ user: userOut(await auth.updateUser(req.user, req.params.id, req.body || {}), req.user) })));
+  admin.delete('/users/:id', auth.requireOwner, wrap(async (req, res) => { await auth.removeUser(req.user, req.params.id); res.status(204).end(); }));
   admin.delete('/dishes/:id', wrap(async (req, res) => { await deleteDish(req.params.id); res.status(204).end(); }));
   admin.get('/kiri', wrap(async (req, res) => res.json(await kiriInfo({ withBalance: true }))));
   admin.put('/kiri', json, wrap(async (req, res) => res.json(await saveKiriSettings(req.body))));

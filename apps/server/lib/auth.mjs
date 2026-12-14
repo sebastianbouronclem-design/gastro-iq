@@ -1,18 +1,26 @@
-// Acceso del propietario. La contraseña la crea él mismo desde el panel con un enlace de activación
-// de un solo uso (o, alternativamente, se fija con ADMIN_PASSWORD en el servidor).
-// Sesión en cookie firmada con HMAC, larga (90 días) para no tener que entrar cada vez desde el móvil.
+// Acceso al panel: cada persona del restaurante entra con su correo y su contraseña.
+// - El primer propietario se crea con un enlace de activación de un solo uso (scripts/setup-code.mjs),
+//   o, si venía de la versión con contraseña única, al entrar por primera vez con su correo y esa contraseña.
+// - Los propietarios invitan al resto con un enlace de un solo uso (7 días) que comparten por WhatsApp o en mano:
+//   no se envían correos (presupuesto 0 €). Quien lo abre crea su propia contraseña.
+// - Sesión en cookie firmada con HMAC, larga (90 días). Lleva la versión de sesión del usuario: al cambiar la
+//   contraseña, al restablecerla o al quitar el acceso, las sesiones abiertas dejan de valer en todos los dispositivos.
 import { createHmac, createHash, timingSafeEqual, scrypt as scryptCb, randomBytes } from 'node:crypto';
 import { promisify } from 'node:util';
-import { getSetting, setSetting, deleteSetting } from './db.mjs';
+import { q, one, getSetting, setSetting, deleteSetting } from './db.mjs';
 
 const scrypt = promisify(scryptCb);
 const COOKIE = 'giq_session';
 const MAX_AGE_S = 90 * 24 * 3600;
+const INVITE_DAYS = 7;
 export const MIN_PASSWORD = 8;
 
 const b64url = (buf) => Buffer.from(buf).toString('base64url');
-const digest = (s) => createHash('sha256').update(String(s)).digest();
 const sha256hex = (s) => createHash('sha256').update(String(s)).digest('hex');
+const sameHex = (a, b) => {
+  const x = Buffer.from(String(a)); const y = Buffer.from(String(b));
+  return x.length === y.length && timingSafeEqual(x, y);
+};
 
 export async function hashPassword(password) {
   const salt = randomBytes(16);
@@ -20,80 +28,216 @@ export async function hashPassword(password) {
   return `scrypt$${salt.toString('hex')}$${key.toString('hex')}`;
 }
 
+const DUMMY_HASH = `scrypt$${'0'.repeat(32)}$${'0'.repeat(64)}`;
 async function verifyHash(password, stored) {
-  const [alg, saltHex, keyHex] = String(stored).split('$');
+  const [alg, saltHex, keyHex] = String(stored || DUMMY_HASH).split('$');
   if (alg !== 'scrypt' || !saltHex || !keyHex) return false;
   const key = await scrypt(password, Buffer.from(saltHex, 'hex'), 32);
   const expected = Buffer.from(keyHex, 'hex');
-  return expected.length === key.length && timingSafeEqual(expected, key);
-}
-
-/** Genera un código de activación de un solo uso y anula la contraseña guardada (sirve también para recuperarla). */
-export async function createSetupCode() {
-  const code = randomBytes(12).toString('base64url');
-  await setSetting('setup_code_hash', sha256hex(code));
-  await deleteSetting('admin_hash');
-  return code;
+  return Boolean(stored) && expected.length === key.length && timingSafeEqual(expected, key);
 }
 
 export class AuthError extends Error {
   constructor(message, status = 400) { super(message); this.status = status; }
 }
 
+export function normalizeEmail(value) {
+  const email = typeof value === 'string' ? value.trim().toLowerCase() : '';
+  if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new AuthError('Escribe un correo válido.');
+  return email;
+}
+
+function checkNewPassword(password) {
+  if (typeof password !== 'string' || password.length < MIN_PASSWORD) {
+    throw new AuthError(`La contraseña debe tener al menos ${MIN_PASSWORD} caracteres.`);
+  }
+  if (password.length > 200) throw new AuthError('La contraseña es demasiado larga.');
+}
+
+const cleanName = (v) => (typeof v === 'string' ? v.trim().slice(0, 60) : '');
+
+export const userOut = (u, me) => ({
+  id: Number(u.id),
+  email: u.email,
+  name: u.name,
+  isOwner: u.is_owner,
+  status: u.hash ? 'activo' : 'invitado',
+  inviteExpires: u.hash ? null : u.invite_expires,
+  lastLoginAt: u.last_login_at,
+  you: me ? Number(me.id) === Number(u.id) : undefined,
+});
+
+/** Enlace de activación de un solo uso para crear (o recuperar) la cuenta de un propietario. */
+export async function createSetupCode() {
+  const code = randomBytes(12).toString('base64url');
+  await setSetting('setup_code_hash', sha256hex(code));
+  return code;
+}
+
 export function createAuth({ envPassword, secret }) {
   const enabled = Boolean(secret);
   const sign = (payload) => b64url(createHmac('sha256', secret).update(payload).digest());
+  const userCount = async () => Number((await one('SELECT count(*)::int AS n FROM users WHERE hash IS NOT NULL')).n);
 
+  /** ¿Hay alguna forma de entrar? (si no, el panel pide el enlace de activación). */
   async function configured() {
-    return Boolean(envPassword) || Boolean(await getSetting('admin_hash'));
+    return (await userCount()) > 0 || Boolean(envPassword) || Boolean(await getSetting('admin_hash'));
   }
 
-  function issue(res, secure) {
-    const payload = b64url(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + MAX_AGE_S }));
+  function issue(res, user, secure) {
+    const payload = b64url(JSON.stringify({ u: Number(user.id), v: user.session_version, exp: Math.floor(Date.now() / 1000) + MAX_AGE_S }));
     res.cookie(COOKIE, `${payload}.${sign(payload)}`, { httpOnly: true, sameSite: 'lax', secure, maxAge: MAX_AGE_S * 1000, path: '/' });
   }
 
-  function valid(req) {
-    if (!enabled) return false;
+  /** Usuario de la sesión, o null. Comprueba firma, caducidad, que el usuario existe y la versión de sesión. */
+  async function sessionUser(req) {
+    if (!enabled) return null;
     const raw = parseCookies(req.headers.cookie)[COOKIE];
-    if (!raw) return false;
+    if (!raw) return null;
     const [payload, sig] = raw.split('.');
-    if (!payload || !sig) return false;
-    const expected = Buffer.from(sign(payload));
-    const got = Buffer.from(sig);
-    if (expected.length !== got.length || !timingSafeEqual(expected, got)) return false;
-    try {
-      const { exp } = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
-      return exp > Date.now() / 1000;
-    } catch {
-      return false;
+    if (!payload || !sig || !sameHex(sign(payload), sig)) return null;
+    let data;
+    try { data = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')); } catch { return null; }
+    if (!(data.exp > Date.now() / 1000) || !Number.isInteger(data.u)) return null;
+    const user = await one('SELECT * FROM users WHERE id = $1', [data.u]);
+    if (!user || !user.hash || user.session_version !== data.v) return null;
+    return user;
+  }
+
+  async function touch(user) {
+    await q('UPDATE users SET last_login_at = now() WHERE id = $1', [user.id]);
+  }
+
+  /** Entrar con correo y contraseña. Devuelve el usuario o null. */
+  async function login(emailRaw, password) {
+    if (!enabled || typeof password !== 'string' || !password) return null;
+    let email;
+    try { email = normalizeEmail(emailRaw); } catch { return null; }
+    const user = await one('SELECT * FROM users WHERE email = $1', [email]);
+    if (user?.hash) {
+      if (!await verifyHash(password, user.hash)) return null;
+      await touch(user);
+      return user;
     }
+    // Paso desde la versión con contraseña única: el primero que entra con ella pasa a ser el propietario.
+    if ((await userCount()) === 0) {
+      const legacy = await getSetting('admin_hash');
+      const ok = legacy ? await verifyHash(password, legacy)
+        : envPassword ? sameHex(sha256hex(password), sha256hex(envPassword)) : false;
+      if (!ok) return null;
+      const created = await one(
+        `INSERT INTO users (email, hash, is_owner, last_login_at) VALUES ($1, $2, true, now())
+         ON CONFLICT (email) DO UPDATE SET hash = EXCLUDED.hash, is_owner = true, invite_hash = NULL, invite_expires = NULL, last_login_at = now()
+         RETURNING *`,
+        [email, legacy || await hashPassword(password)],
+      );
+      await deleteSetting('admin_hash');
+      return created;
+    }
+    await verifyHash(password, null); // mismo tiempo de respuesta exista o no el correo
+    return null;
   }
 
-  async function checkPassword(candidate) {
-    if (!enabled || typeof candidate !== 'string' || !candidate) return false;
-    if (envPassword) return timingSafeEqual(digest(candidate), digest(envPassword));
-    const stored = await getSetting('admin_hash');
-    return stored ? verifyHash(candidate, stored) : false;
-  }
-
-  /** Primera vez: con el código de activación, el propietario crea su contraseña. */
-  async function setup(code, password) {
-    if (await configured()) throw new AuthError('La contraseña ya está creada. Entra con ella.', 409);
+  /** Enlace de activación (primera vez o recuperación): crea o restablece la cuenta de un propietario. */
+  async function setup(code, emailRaw, password, name) {
     const stored = await getSetting('setup_code_hash');
-    if (!stored || typeof code !== 'string' || !code) throw new AuthError('El enlace de activación no es válido o ya se usó.', 403);
-    const a = Buffer.from(sha256hex(code)); const b = Buffer.from(stored);
-    if (a.length !== b.length || !timingSafeEqual(a, b)) throw new AuthError('El enlace de activación no es válido o ya se usó.', 403);
-    if (typeof password !== 'string' || password.length < MIN_PASSWORD) throw new AuthError(`La contraseña debe tener al menos ${MIN_PASSWORD} caracteres.`);
-    await setSetting('admin_hash', await hashPassword(password));
+    if (!stored || typeof code !== 'string' || !code || !sameHex(sha256hex(code), stored)) {
+      throw new AuthError('El enlace de activación no es válido o ya se usó.', 403);
+    }
+    const email = normalizeEmail(emailRaw);
+    checkNewPassword(password);
+    const user = await one(
+      `INSERT INTO users (email, name, hash, is_owner, last_login_at) VALUES ($1, $2, $3, true, now())
+       ON CONFLICT (email) DO UPDATE SET hash = EXCLUDED.hash, is_owner = true, invite_hash = NULL, invite_expires = NULL,
+         session_version = users.session_version + 1, last_login_at = now(),
+         name = CASE WHEN EXCLUDED.name <> '' THEN EXCLUDED.name ELSE users.name END
+       RETURNING *`,
+      [email, cleanName(name), await hashPassword(password)],
+    );
     await deleteSetting('setup_code_hash');
+    await deleteSetting('admin_hash');
+    return user;
   }
 
-  async function changePassword(current, next) {
-    if (envPassword) throw new AuthError('La contraseña está fijada en el servidor (ADMIN_PASSWORD) y se cambia allí.', 409);
-    if (!await checkPassword(current)) throw new AuthError('La contraseña actual no es correcta.', 403);
-    if (typeof next !== 'string' || next.length < MIN_PASSWORD) throw new AuthError(`La nueva contraseña debe tener al menos ${MIN_PASSWORD} caracteres.`);
-    await setSetting('admin_hash', await hashPassword(next));
+  async function changePassword(user, current, next) {
+    if (!await verifyHash(current ?? '', user.hash)) throw new AuthError('La contraseña actual no es correcta.', 403);
+    checkNewPassword(next);
+    return one('UPDATE users SET hash = $2, session_version = session_version + 1 WHERE id = $1 RETURNING *', [user.id, await hashPassword(next)]);
+  }
+
+  /* ---------- Equipo ---------- */
+
+  async function newInvite(id) {
+    const code = randomBytes(18).toString('base64url');
+    const user = await one(
+      `UPDATE users SET hash = NULL, invite_hash = $2, invite_expires = now() + interval '${INVITE_DAYS} days',
+         session_version = session_version + 1 WHERE id = $1 RETURNING *`,
+      [id, sha256hex(code)],
+    );
+    return { user, code };
+  }
+
+  async function listUsers(me) {
+    const rows = await q('SELECT * FROM users ORDER BY is_owner DESC, created_at');
+    return rows.map((u) => userOut(u, me));
+  }
+
+  async function inviteUser({ email: emailRaw, name, isOwner }) {
+    const email = normalizeEmail(emailRaw);
+    if (await one('SELECT id FROM users WHERE email = $1', [email])) throw new AuthError('Ese correo ya tiene acceso.', 409);
+    const created = await one('INSERT INTO users (email, name, is_owner) VALUES ($1, $2, $3) RETURNING id', [email, cleanName(name), isOwner === true]);
+    return newInvite(created.id);
+  }
+
+  async function getUser(id) {
+    const user = await one('SELECT * FROM users WHERE id = $1', [Number(id) || 0]);
+    if (!user) throw new AuthError('Usuario no encontrado.', 404);
+    return user;
+  }
+
+  const ownersLeft = async (exceptId) => Number((await one('SELECT count(*)::int AS n FROM users WHERE is_owner AND hash IS NOT NULL AND id <> $1', [exceptId])).n);
+
+  /** Nuevo enlace para alguien que olvidó su contraseña o no llegó a activarla: anula la anterior y cierra sus sesiones. */
+  async function resetUser(me, id) {
+    const user = await getUser(id);
+    if (Number(user.id) === Number(me.id)) throw new AuthError('Para cambiar tu propia contraseña usa «Cambiar contraseña».', 409);
+    return newInvite(user.id);
+  }
+
+  async function updateUser(me, id, body) {
+    const user = await getUser(id);
+    const isOwner = typeof body.isOwner === 'boolean' ? body.isOwner : user.is_owner;
+    if (user.is_owner && !isOwner) {
+      if (Number(user.id) === Number(me.id)) throw new AuthError('No puedes quitarte a ti mismo el permiso de gestionar el equipo.', 409);
+      if (!await ownersLeft(user.id)) throw new AuthError('Debe quedar al menos un propietario.', 409);
+    }
+    const name = body.name === undefined ? user.name : cleanName(body.name);
+    return one('UPDATE users SET is_owner = $2, name = $3 WHERE id = $1 RETURNING *', [user.id, isOwner, name]);
+  }
+
+  async function removeUser(me, id) {
+    const user = await getUser(id);
+    if (Number(user.id) === Number(me.id)) throw new AuthError('No puedes quitarte el acceso a ti mismo.', 409);
+    if (user.is_owner && !await ownersLeft(user.id)) throw new AuthError('Debe quedar al menos un propietario.', 409);
+    await q('DELETE FROM users WHERE id = $1', [user.id]);
+  }
+
+  async function findInvite(code) {
+    if (typeof code !== 'string' || code.length < 10 || code.length > 100) return null;
+    const user = await one('SELECT * FROM users WHERE invite_hash = $1', [sha256hex(code)]);
+    if (!user || user.hash || !(new Date(user.invite_expires) > new Date())) return null;
+    return user;
+  }
+
+  async function acceptInvite(code, password) {
+    const user = await findInvite(code);
+    if (!user) throw new AuthError('La invitación no es válida o ha caducado. Pide un enlace nuevo.', 403);
+    checkNewPassword(password);
+    return one(
+      `UPDATE users SET hash = $2, invite_hash = NULL, invite_expires = NULL, session_version = session_version + 1, last_login_at = now()
+       WHERE id = $1 RETURNING *`,
+      [user.id, await hashPassword(password)],
+    );
   }
 
   function clear(res) {
@@ -101,16 +245,28 @@ export function createAuth({ envPassword, secret }) {
   }
 
   /** Exige sesión. En peticiones que cambian datos, exige además que vengan del propio sitio (CSRF). */
-  function requireAdmin(req, res, next) {
-    if (!enabled) return res.status(503).json({ error: 'El panel no está configurado (falta SESSION_SECRET).' });
-    if (!valid(req)) return res.status(401).json({ error: 'Inicia sesión para continuar.' });
-    if (!['GET', 'HEAD'].includes(req.method) && !sameOrigin(req)) {
-      return res.status(403).json({ error: 'Petición rechazada (origen no válido).' });
-    }
+  async function requireAdmin(req, res, next) {
+    try {
+      if (!enabled) return res.status(503).json({ error: 'El panel no está configurado (falta SESSION_SECRET).' });
+      const user = await sessionUser(req);
+      if (!user) return res.status(401).json({ error: 'Inicia sesión para continuar.' });
+      if (!['GET', 'HEAD'].includes(req.method) && !sameOrigin(req)) {
+        return res.status(403).json({ error: 'Petición rechazada (origen no válido).' });
+      }
+      req.user = user;
+      next();
+    } catch (err) { next(err); }
+  }
+
+  function requireOwner(req, res, next) {
+    if (!req.user?.is_owner) return res.status(403).json({ error: 'Solo los propietarios pueden gestionar el equipo.' });
     next();
   }
 
-  return { enabled, configured, issue, valid, checkPassword, setup, changePassword, clear, requireAdmin };
+  return {
+    enabled, configured, issue, sessionUser, login, setup, changePassword, clear, requireAdmin, requireOwner,
+    listUsers, inviteUser, resetUser, updateUser, removeUser, findInvite, acceptInvite,
+  };
 }
 
 export function sameOrigin(req) {
@@ -127,13 +283,17 @@ function parseCookies(header = '') {
   const out = {};
   for (const part of header.split(';')) {
     const i = part.indexOf('=');
-    if (i > 0) out[part.slice(0, i).trim()] = decodeURIComponent(part.slice(i + 1).trim());
+    if (i > 0) {
+      try { out[part.slice(0, i).trim()] = decodeURIComponent(part.slice(i + 1).trim()); } catch { /* cookie mal formada */ }
+    }
   }
   return out;
 }
 
 /** Límite de peticiones en memoria por IP (suficiente para una sola instancia). */
-export function rateLimit({ windowMs, max, message = 'Demasiadas peticiones. Espera un poco.' }) {
+// failuresOnly: solo cuentan las respuestas con error (p. ej. contraseña incorrecta), para que un equipo
+// que comparte la Wi-Fi del restaurante pueda entrar sin bloquearse y los intentos a ciegas sí se frenen.
+export function rateLimit({ windowMs, max, message = 'Demasiadas peticiones. Espera un poco.', failuresOnly = false }) {
   const hits = new Map();
   setInterval(() => {
     const now = Date.now();
@@ -144,11 +304,12 @@ export function rateLimit({ windowMs, max, message = 'Demasiadas peticiones. Esp
     const now = Date.now();
     let entry = hits.get(key);
     if (!entry || entry.reset < now) { entry = { count: 0, reset: now + windowMs }; hits.set(key, entry); }
-    entry.count += 1;
-    if (entry.count > max) {
+    if (entry.count >= max) {
       res.set('Retry-After', String(Math.ceil((entry.reset - now) / 1000)));
       return res.status(429).json({ error: message });
     }
+    if (failuresOnly) res.on('finish', () => { if (res.statusCode >= 400) entry.count += 1; });
+    else entry.count += 1;
     next();
   };
 }

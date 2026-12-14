@@ -87,27 +87,74 @@ async function postJson(path, data) {
   return body;
 }
 
+const lastEmail = () => { try { return localStorage.getItem('giq_email') || ''; } catch { return ''; } };
+const rememberEmail = (e) => { try { localStorage.setItem('giq_email', e); } catch { /* sin almacenamiento */ } };
+
 function renderLogin(message) {
+  const email = el('input', { type: 'email', autocomplete: 'username', inputmode: 'email', required: true, value: lastEmail() });
   const input = el('input', { type: 'password', autocomplete: 'current-password', required: true });
   passwordForm({
-    title: 'Entrar', intro: 'Para añadir, editar o quitar platos de tu carta.', button: 'Entrar', message,
-    fields: [['Contraseña', input]],
-    onSubmit: async () => { await postJson('/api/admin/login', { password: input.value }); input.value = ''; start(); },
+    title: 'Entrar', intro: 'Con tu correo y tu contraseña. La sesión queda abierta 90 días en este dispositivo.', button: 'Entrar', message,
+    fields: [['Correo', email], ['Contraseña', input]],
+    onSubmit: async () => {
+      await postJson('/api/admin/login', { email: email.value, password: input.value });
+      rememberEmail(email.value.trim().toLowerCase());
+      input.value = '';
+      start();
+    },
   });
+  if (email.value) input.focus();
 }
 
-function renderSetup(code) {
+// Invitación de un propietario: la persona ve su correo y crea su contraseña.
+async function renderInvite(code) {
+  let info;
+  try {
+    const res = await fetch(`/api/admin/invite?code=${encodeURIComponent(code)}`, { cache: 'no-store' });
+    info = await res.json();
+    if (!res.ok) throw new Error(info.error || 'Invitación no válida');
+  } catch (err) {
+    topActions.hidden = true;
+    view.replaceChildren(el('div', { class: 'card stack login' }, el('h1', { text: 'Invitación no válida' }),
+      el('p', { class: 'muted', text: err.message }),
+      el('button', { class: 'btn ghost', type: 'button', text: 'Ir a entrar', onclick: () => { history.replaceState(null, '', location.pathname); renderLogin(); } })));
+    return;
+  }
   const pw = el('input', { type: 'password', autocomplete: 'new-password', minlength: '8', required: true });
   const pw2 = el('input', { type: 'password', autocomplete: 'new-password', minlength: '8', required: true });
+  const user = el('input', { type: 'email', autocomplete: 'username', value: info.email, readonly: true });
   passwordForm({
-    title: 'Crea tu contraseña',
-    intro: 'Solo la primera vez. Con ella podrás editar tu carta desde este móvil u otro; quien escanee el QR solo podrá verla.',
+    title: info.name ? `Hola, ${info.name}` : 'Te han invitado',
+    intro: 'Crea tu contraseña para editar la carta del restaurante. Entrarás siempre con este correo.',
     button: 'Crear contraseña y entrar',
-    fields: [['Nueva contraseña (mínimo 8 caracteres)', pw], ['Repítela', pw2]],
+    fields: [['Correo', user], ['Nueva contraseña (mínimo 8 caracteres)', pw], ['Repítela', pw2]],
     onSubmit: async () => {
       if (pw.value.length < 8) throw new Error('La contraseña debe tener al menos 8 caracteres.');
       if (pw.value !== pw2.value) throw new Error('Las dos contraseñas no coinciden.');
-      await postJson('/api/admin/setup', { code, password: pw.value });
+      await postJson('/api/admin/invite', { code, password: pw.value });
+      rememberEmail(info.email);
+      history.replaceState(null, '', location.pathname);
+      start();
+    },
+  });
+  pw.focus();
+}
+
+function renderSetup(code) {
+  const email = el('input', { type: 'email', autocomplete: 'username', inputmode: 'email', required: true, value: lastEmail() });
+  const name = el('input', { type: 'text', autocomplete: 'name', maxlength: 60 });
+  const pw = el('input', { type: 'password', autocomplete: 'new-password', minlength: '8', required: true });
+  const pw2 = el('input', { type: 'password', autocomplete: 'new-password', minlength: '8', required: true });
+  passwordForm({
+    title: 'Crea tu cuenta de propietario',
+    intro: 'Con tu correo y una contraseña podrás editar la carta desde cualquier móvil e invitar a tu equipo. Quien escanee el QR solo podrá verla.',
+    button: 'Crear cuenta y entrar',
+    fields: [['Correo', email], ['Tu nombre (opcional)', name], ['Contraseña (mínimo 8 caracteres)', pw], ['Repítela', pw2]],
+    onSubmit: async () => {
+      if (pw.value.length < 8) throw new Error('La contraseña debe tener al menos 8 caracteres.');
+      if (pw.value !== pw2.value) throw new Error('Las dos contraseñas no coinciden.');
+      await postJson('/api/admin/setup', { code, email: email.value, name: name.value, password: pw.value });
+      rememberEmail(email.value.trim().toLowerCase());
       history.replaceState(null, '', location.pathname);
       start();
     },
@@ -561,16 +608,18 @@ async function renderSettings() {
     try {
       await api('/api/admin/password', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ current: cur.value, next: nxt.value }) });
       cur.value = ''; nxt.value = '';
-      pwMsg.append(notice('ok', 'Contraseña cambiada.'));
+      pwMsg.append(notice('ok', 'Contraseña cambiada. Se ha cerrado tu sesión en los demás dispositivos.'));
     } catch (err) { pwMsg.append(notice('error', err.message)); }
   });
 
+  const teamCard = await renderTeam();
   const langCard = await renderLanguageSettings();
   const kiriForm = await renderKiriSettings();
   const workerCard = await renderWorkerSettings();
   return el('section', { class: 'stack' },
     el('h1', { text: 'Ajustes y QR' }),
     form,
+    teamCard,
     langCard,
     workerCard,
     kiriForm,
@@ -792,6 +841,92 @@ const scanBadge = (d) => {
   const who = d.scanEngine === 'local' ? 'tu ordenador' : 'KIRI';
   return el('span', { class: `badge ${l[1]}`, title: d.scanError || '', text: d.scanStatus === 'fallido' ? l[0] : `${l[0]} (${who})` });
 };
+
+/* ---------------- Equipo (solo propietarios) ---------------- */
+
+// Enlace de invitación: se comparte por WhatsApp, por correo o en mano. No se envía nada automáticamente.
+function inviteBox(user, link) {
+  const input = el('input', { type: 'text', readonly: true, value: link, class: 'hex', 'aria-label': 'Enlace de invitación' });
+  const copied = el('span', { class: 'hint' });
+  const text = `Hola${user.name ? ` ${user.name}` : ''}, te doy acceso para editar la carta del restaurante. Abre este enlace y crea tu contraseña (caduca en 7 días): ${link}`;
+  return el('div', { class: 'notice ok stack invite-box' },
+    el('strong', { text: `Enlace para ${user.email}` }),
+    el('span', { text: 'Compártelo solo con esa persona. Sirve una vez y caduca en 7 días. Entrará siempre con su correo y la contraseña que cree.' }),
+    input,
+    el('div', { class: 'row' },
+      el('button', { class: 'btn small', type: 'button', text: 'Copiar enlace', onclick: async () => {
+        try { await navigator.clipboard.writeText(link); copied.textContent = 'Copiado'; } catch { input.select(); copied.textContent = 'Selecciónalo y cópialo'; }
+      } }),
+      el('a', { class: 'btn ghost small', href: `https://wa.me/?text=${encodeURIComponent(text)}`, target: '_blank', rel: 'noopener', text: 'Enviar por WhatsApp' }),
+      el('a', { class: 'btn ghost small', href: `mailto:${user.email}?subject=${encodeURIComponent('Acceso a la carta')}&body=${encodeURIComponent(text)}`, text: 'Enviar por correo' }),
+      copied));
+}
+
+async function renderTeam() {
+  if (!state.me?.isOwner) return null;
+  const box = el('div', { class: 'card grid' });
+  const draw = async (flash) => {
+    const { users } = await api('/api/admin/users');
+    const email = el('input', { type: 'email', inputmode: 'email', required: true, maxlength: 254, placeholder: 'correo@ejemplo.com' });
+    const name = el('input', { type: 'text', maxlength: 60, placeholder: 'Nombre (opcional)' });
+    const owner = el('input', { type: 'checkbox' });
+    const msg = el('div');
+    const form = el('form', { class: 'grid' },
+      el('div', { class: 'cols' }, field('Correo', email), field('Nombre', name)),
+      el('label', { class: 'check' }, owner, 'Puede gestionar el equipo (invitar y quitar personas)'),
+      msg,
+      el('div', { class: 'row end' }, el('button', { class: 'btn', type: 'submit', text: 'Crear enlace de invitación' })));
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      msg.replaceChildren();
+      try {
+        const r = await api('/api/admin/users', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: email.value, name: name.value, isOwner: owner.checked }) });
+        await draw(inviteBox(r.user, r.link));
+      } catch (err) { msg.append(notice('error', err.message)); }
+    });
+
+    const rows = users.map((u) => {
+      const status = u.status === 'activo'
+        ? (u.lastLoginAt ? `Último acceso: ${new Date(u.lastLoginAt).toLocaleDateString('es-ES')}` : 'Activo')
+        : `Invitación pendiente${u.inviteExpires ? ` · caduca el ${new Date(u.inviteExpires).toLocaleDateString('es-ES')}` : ''}`;
+      const rowMsg = el('div');
+      const actions = u.you ? [el('span', { class: 'badge', text: 'Tú' })] : [
+        el('button', { class: 'btn ghost small', type: 'button', text: u.status === 'activo' ? 'Restablecer contraseña' : 'Nuevo enlace', onclick: async () => {
+          const ok = u.status !== 'activo' || await confirmDialog('¿Restablecer la contraseña?', `${u.email} dejará de poder entrar con su contraseña actual y se cerrarán sus sesiones. Le darás un enlace nuevo para crear otra.`, 'Restablecer');
+          if (!ok) return;
+          try { const r = await api(`/api/admin/users/${u.id}/invite`, { method: 'POST' }); await draw(inviteBox(r.user, r.link)); } catch (err) { rowMsg.replaceChildren(notice('error', err.message)); }
+        } }),
+        el('button', { class: 'btn ghost small', type: 'button', text: u.isOwner ? 'Quitar gestión del equipo' : 'Dar gestión del equipo', onclick: async () => {
+          try { await api(`/api/admin/users/${u.id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ isOwner: !u.isOwner }) }); await draw(); } catch (err) { rowMsg.replaceChildren(notice('error', err.message)); }
+        } }),
+        el('button', { class: 'btn danger small', type: 'button', text: 'Quitar acceso', onclick: async () => {
+          if (!await confirmDialog('¿Quitar el acceso?', `${u.email} no podrá volver a entrar al panel y se cerrarán sus sesiones al momento.`, 'Quitar acceso')) return;
+          try { await api(`/api/admin/users/${u.id}`, { method: 'DELETE' }); await draw(); } catch (err) { rowMsg.replaceChildren(notice('error', err.message)); }
+        } }),
+      ];
+      return el('div', { class: 'member' },
+        el('div', {},
+          el('strong', { text: u.name || u.email }),
+          u.name ? el('div', { class: 'hint', text: u.email }) : null,
+          el('div', { class: 'badges' },
+            el('span', { class: `badge${u.isOwner ? ' on' : ''}`, text: u.isOwner ? 'Propietario' : 'Equipo' }),
+            el('span', { class: 'hint', text: status }))),
+        el('div', { class: 'row' }, actions),
+        rowMsg);
+    });
+
+    box.replaceChildren(...[
+      el('h2', { text: 'Equipo' }),
+      el('p', { class: 'hint', text: 'Cada persona entra con su correo y su propia contraseña, y su sesión queda abierta 90 días en su móvil. Todos pueden editar la carta; solo los propietarios invitan o quitan personas. La clave del ordenador (escaneo 3D) es una sola para todo el restaurante.' }),
+      flash || null,
+      el('div', { class: 'stack' }, rows),
+      el('h3', { text: 'Invitar a alguien' }),
+      form,
+    ].filter(Boolean));
+  };
+  await draw();
+  return box;
+}
 
 /* ---------------- Diseño de la carta ---------------- */
 
@@ -1135,6 +1270,7 @@ function readHash() {
   const back = h.get('volver');
   return {
     code: h.get('codigo'),
+    invite: h.get('invitacion'),
     edit: h.get('editar'),
     scan: h.get('escanear'),
     add: h.has('nuevo'),
@@ -1148,13 +1284,17 @@ async function start() {
   if (!s) { view.replaceChildren(notice('error', 'No se puede conectar con el servidor. Si acaba de arrancar, espera un minuto y recarga.')); return; }
   if (!s.enabled) { view.replaceChildren(notice('error', 'El panel no está configurado en el servidor.')); return; }
   const hash = readHash();
+  if (hash.invite) { await renderInvite(hash.invite); return; }
+  if (hash.code) { renderSetup(hash.code); return; }
   if (s.needsSetup) {
-    if (hash.code) renderSetup(hash.code);
-    else view.replaceChildren(el('div', { class: 'card stack login' }, el('h1', { text: 'Activa tu panel' }),
-      el('p', { class: 'muted', text: 'Abre el enlace de activación que te han enviado para crear tu contraseña.' })));
+    view.replaceChildren(el('div', { class: 'card stack login' }, el('h1', { text: 'Activa tu panel' }),
+      el('p', { class: 'muted', text: 'Abre el enlace de activación que te han enviado para crear tu cuenta.' })));
     return;
   }
   if (!s.loggedIn) { renderLogin(); return; }
+  state.me = s.user;
+  const who = document.getElementById('who');
+  if (who) who.textContent = s.user?.name || s.user?.email || '';
   state.returnTo = hash.back;
   if (hash.scan) {
     history.replaceState(null, '', location.pathname);

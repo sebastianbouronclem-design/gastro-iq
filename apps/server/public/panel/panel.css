@@ -171,3 +171,12 @@ p.badge { display: inline-block; justify-self: start; margin: 0; font-size: 13px
 @media (max-width: 420px) { .savebar .btn { padding: 0 12px; font-size: 15px; } }
 .preview { scroll-margin-top: 60px; }
 .savebar .btn { white-space: nowrap; }
+
+/* Equipo */
+.who { color: #b9b4ad; font-size: 14px; max-width: 30vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.member { display: grid; gap: 8px; padding: 12px 0; border-top: 1px solid var(--line); }
+.member:first-child { border-top: 0; }
+.member .badges { align-items: center; }
+.invite-box input { width: 100%; }
+h3 { font-size: 16px; margin: 6px 0 0; }
+.btn.danger.small { background: transparent; color: #a0102a; border-color: #efb3bd; }

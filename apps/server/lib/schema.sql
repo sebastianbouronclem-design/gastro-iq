@@ -95,3 +95,18 @@ CREATE TABLE IF NOT EXISTS scan_frames (
 -- Traducciones del restaurante por idioma: {"en": {"name": "...", "description": "...", "auto": true}, ...}
 ALTER TABLE dishes ADD COLUMN IF NOT EXISTS i18n jsonb NOT NULL DEFAULT '{}';
 ALTER TABLE categories ADD COLUMN IF NOT EXISTS i18n jsonb NOT NULL DEFAULT '{}';
+
+-- Usuarios del panel (un solo restaurante). Cada persona entra con su correo y su contraseña.
+-- session_version: al cambiar la contraseña o quitar el acceso, las sesiones abiertas dejan de valer.
+CREATE TABLE IF NOT EXISTS users (
+  id              bigserial PRIMARY KEY,
+  email           text NOT NULL UNIQUE,
+  name            text NOT NULL DEFAULT '',
+  hash            text,
+  is_owner        boolean NOT NULL DEFAULT false,
+  invite_hash     text,
+  invite_expires  timestamptz,
+  session_version integer NOT NULL DEFAULT 1,
+  created_at      timestamptz NOT NULL DEFAULT now(),
+  last_login_at   timestamptz
+);

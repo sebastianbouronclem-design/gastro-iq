@@ -87,6 +87,15 @@ npm test        # pruebas de la API
 
 En el plan gratuito de Render el servicio se duerme tras unos 15 minutos sin visitas: la primera visita después tarda alrededor de un minuto en responder.
 
+## Acceso al panel y equipo
+
+- Cada persona entra con **su correo y su contraseña**. La sesión dura 90 días en cada dispositivo.
+- **Primer propietario:** enlace de activación de un solo uso (`cd apps/server && DATABASE_URL=… node scripts/setup-code.mjs`). El mismo script sirve para recuperar la cuenta si el propietario olvida la contraseña. Si se venía de la versión con contraseña única, el primero que entra con su correo y esa contraseña pasa a ser el propietario.
+- **Equipo** (*Ajustes y QR → Equipo*, solo propietarios): se crea un enlace de invitación (un solo uso, 7 días) que se comparte por WhatsApp, por correo o en mano; no se envían correos automáticos (presupuesto 0 €). Quien lo abre crea su contraseña. Desde ahí se restablece la contraseña de alguien, se le da o se le quita la gestión del equipo, o se le quita el acceso.
+- Cambiar la contraseña, restablecerla o quitar el acceso **cierra las sesiones abiertas** de esa persona en todos sus dispositivos. Siempre queda al menos un propietario.
+- Los intentos fallidos de inicio de sesión se limitan (10 cada 15 minutos por conexión); los correctos no cuentan, para que un equipo en la misma Wi-Fi no se bloquee.
+- La **clave del ordenador** (motor 3D) es una sola para todo el restaurante: cualquiera que escanee desde el panel manda el trabajo a esa laptop.
+
 ## Diseño de la carta
 
 En *Panel → Diseño* el restaurante elige cómo se ve su carta, con vista previa en vivo (carta y ficha de un plato) antes de guardar:

@@ -12,7 +12,7 @@ before(async () => {
   const app = await createApp({ DATABASE_URL: 'pglite:memory', ADMIN_PASSWORD: 'clave-panel', SESSION_SECRET: 'secreto' });
   server = app.listen(0);
   base = `http://127.0.0.1:${server.address().port}`;
-  const login = await fetch(`${base}/api/admin/login`, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: base }, body: JSON.stringify({ password: 'clave-panel' }) });
+  const login = await fetch(`${base}/api/admin/login`, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: base }, body: JSON.stringify({ email: 'dueno@prueba.es', password: 'clave-panel' }) });
   cookie = login.headers.get('set-cookie').split(';')[0];
 });
 after(async () => { server.close(); await closeDb(); });

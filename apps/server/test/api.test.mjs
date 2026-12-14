@@ -31,11 +31,11 @@ test('la carta pública sale de la base de datos con los 5 platos demo', async (
 
 test('el panel exige sesión y rechaza contraseñas incorrectas', async () => {
   assert.equal((await api('/api/admin/dishes')).status, 401);
-  const bad = await api('/api/admin/login', { method: 'POST', headers: { 'Content-Type': 'application/json', ...origin() }, body: JSON.stringify({ password: 'mala' }) });
+  const bad = await api('/api/admin/login', { method: 'POST', headers: { 'Content-Type': 'application/json', ...origin() }, body: JSON.stringify({ email: 'dueno@prueba.es', password: 'mala' }) });
   assert.equal(bad.status, 401);
-  const noOrigin = await api('/api/admin/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: 'clave-de-prueba' }) });
+  const noOrigin = await api('/api/admin/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: 'dueno@prueba.es', password: 'clave-de-prueba' }) });
   assert.equal(noOrigin.status, 403);
-  const ok = await api('/api/admin/login', { method: 'POST', headers: { 'Content-Type': 'application/json', ...origin() }, body: JSON.stringify({ password: 'clave-de-prueba' }) });
+  const ok = await api('/api/admin/login', { method: 'POST', headers: { 'Content-Type': 'application/json', ...origin() }, body: JSON.stringify({ email: 'dueno@prueba.es', password: 'clave-de-prueba' }) });
   assert.equal(ok.status, 200);
   cookie = ok.headers.get('set-cookie').split(';')[0];
   assert.match(ok.headers.get('set-cookie'), /HttpOnly/i);
