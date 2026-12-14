@@ -668,7 +668,163 @@ function workerLine(w) {
   return w.lastSeen ? `Apagado o sin conexión (visto por última vez ${new Date(w.lastSeen).toLocaleString('es-ES')}). Las grabaciones esperarán en cola.` : 'Clave creada, pero el ordenador aún no se ha conectado.';
 }
 
+/* ---------------- 3D: foto, varias fotos o vídeo (un paso) ---------------- */
+
+const IA_MAX_FRAMES = 12;
+const PLATE_SIZES = [['Pequeño', 18], ['Normal', 26], ['Grande', 30]];
+
+async function imageToJpeg(file) {
+  const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' }).catch(() => null);
+  if (!bmp) throw new Error(`No se pudo leer «${file.name}». Usa fotos JPG, PNG o WebP.`);
+  const blob = await toJpeg(scaledCanvas(bmp, bmp.width, bmp.height));
+  bmp.close?.();
+  return blob;
+}
+
+// Fotogramas repartidos a lo largo del vídeo (la IA elige después el mejor).
+async function videoToFrames(file, n, onFrame) {
+  const v = document.createElement('video');
+  v.muted = true; v.playsInline = true; v.preload = 'auto';
+  v.src = URL.createObjectURL(file);
+  try {
+    await new Promise((ok, ko) => { v.onloadeddata = ok; v.onerror = () => ko(new Error('formato')); });
+    const out = [];
+    for (let i = 0; i < n; i++) {
+      await new Promise((ok) => { v.onseeked = ok; v.currentTime = ((i + 0.5) * v.duration) / n; });
+      out.push(await toJpeg(scaledCanvas(v, v.videoWidth, v.videoHeight)));
+      onFrame?.(out.length);
+    }
+    return out;
+  } catch {
+    throw new Error('Este navegador no puede leer ese vídeo. Prueba con fotos, o graba el vídeo con la cámara del móvil.');
+  } finally {
+    URL.revokeObjectURL(v.src);
+  }
+}
+
+const pickEvenly = (list, n) => (list.length <= n ? list : Array.from({ length: n }, (_, i) => list[Math.floor(((i + 0.5) * list.length) / n)]));
+
 async function renderScan(dish) {
+  const [worker, kiri] = await Promise.all([workerStatus(), kiriStatus()]);
+  const advanced = kiri?.configured || /meshroom/i.test(worker?.machine?.engine || '');
+
+  // Tamaño: sin escribir. El del plato si ya lo tiene; si no, «Normal» (26 cm).
+  let widthCm = dish.dimensions?.widthCm || 26;
+  const sizes = [...PLATE_SIZES];
+  if (!sizes.some(([, cm]) => cm === widthCm)) sizes.unshift([`Actual (${String(widthCm).replace('.', ',')} cm)`, widthCm]);
+  const sizeBtns = sizes.map(([label, cm]) => el('button', {
+    type: 'button', class: 'seg-btn', 'aria-pressed': String(cm === widthCm), text: cm === widthCm || label.startsWith('Actual') ? label : `${label} · ${cm} cm`,
+    onclick: (e) => { widthCm = cm; sizeBtns.forEach((b) => b.setAttribute('aria-pressed', String(b === e.currentTarget))); },
+  }));
+
+  const camInput = el('input', { type: 'file', accept: 'image/*', capture: 'environment', class: 'visually-hidden', id: 'scanCam' });
+  const fileInput = el('input', { type: 'file', accept: 'image/*,video/*', multiple: true, class: 'visually-hidden', id: 'scanFiles' });
+  const camBtn = el('label', { class: 'btn accent big-choice', for: 'scanCam' }, el('span', { class: 'big-ico', text: '📷' }), el('span', { text: 'Hacer foto' }));
+  const fileBtn = el('label', { class: 'btn big-choice', for: 'scanFiles' }, el('span', { class: 'big-ico', text: '🖼️' }), el('span', { text: 'Fotos o vídeo' }));
+  const thumbs = el('div', { class: 'thumbs' });
+  const status = el('p', { class: 'scan-count' });
+  const bar = el('span');
+  const progress = el('div', { class: 'progress', hidden: true }, bar);
+  const msg = el('div');
+  const reuse = dish.poster
+    ? el('button', { class: 'btn ghost small', type: 'button', text: 'Usar la foto que ya tiene', onclick: () => send([]) })
+    : null;
+
+  const busy = (on) => {
+    for (const b of [camBtn, fileBtn]) b.classList.toggle('disabled', on);
+    camInput.disabled = on; fileInput.disabled = on;
+    if (reuse) reuse.disabled = on;
+  };
+
+  async function prepare(files) {
+    msg.replaceChildren();
+    const list = [...files];
+    if (!list.length) return;
+    busy(true);
+    try {
+      const videos = list.filter((f) => f.type.startsWith('video/'));
+      const images = list.filter((f) => !f.type.startsWith('video/'));
+      const frames = [];
+      status.textContent = 'Preparando…';
+      for (const f of pickEvenly(images, IA_MAX_FRAMES)) frames.push(await imageToJpeg(f));
+      for (const v of videos) {
+        const room = IA_MAX_FRAMES - frames.length;
+        if (room <= 0) break;
+        const n = Math.max(1, Math.floor(room / (videos.length - videos.indexOf(v))));
+        frames.push(...await videoToFrames(v, n, (k) => { status.textContent = `Sacando fotos del vídeo… ${k}/${n}`; }));
+      }
+      thumbs.replaceChildren(...frames.map((b) => el('img', { src: URL.createObjectURL(b), alt: '' })));
+      await send(frames);
+    } catch (err) {
+      msg.replaceChildren(notice('error', err.message));
+      status.textContent = '';
+      busy(false);
+    } finally {
+      camInput.value = ''; fileInput.value = '';
+    }
+  }
+
+  function send(frames) {
+    return new Promise((resolve) => {
+      busy(true);
+      const data = new FormData();
+      frames.forEach((b, i) => data.append('fotos', b, `foto-${i + 1}.jpg`));
+      data.set('widthCm', String(widthCm));
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', `/api/admin/dishes/${encodeURIComponent(dish.id)}/scan-foto`);
+      progress.hidden = false; bar.style.width = '0%';
+      xhr.upload.onprogress = (ev) => {
+        if (!ev.lengthComputable) return;
+        const pct = Math.round((ev.loaded / ev.total) * 100);
+        bar.style.width = `${pct}%`;
+        status.textContent = pct < 100 ? `Subiendo… ${pct} %` : 'Enviando a tu ordenador…';
+      };
+      xhr.onerror = () => { msg.replaceChildren(notice('error', 'Sin conexión. Inténtalo de nuevo.')); busy(false); progress.hidden = true; resolve(); };
+      xhr.onload = async () => {
+        let body = {};
+        try { body = JSON.parse(xhr.responseText || '{}'); } catch { /* vacío */ }
+        if (xhr.status === 401) { renderLogin('La sesión ha caducado.'); return resolve(); }
+        if (xhr.status >= 400) {
+          msg.replaceChildren(notice('error', body.error || `Error ${xhr.status}`));
+          status.textContent = ''; progress.hidden = true; busy(false);
+          return resolve();
+        }
+        const many = frames.length > 1 ? ` La IA elegirá la mejor de las ${frames.length} fotos.` : '';
+        const done = notice('ok', `Listo. Tu ordenador está creando el 3D de «${dish.name}» (suele tardar menos de un minuto) y aparecerá solo en la carta.${many}${worker?.online ? '' : ' Ahora mismo tu ordenador no está conectado: enciéndelo y abre iniciar.bat; se hará en cuanto lo abras.'}`);
+        const back = state.returnTo;
+        state.returnTo = null;
+        if (back) shell(el('section', { class: 'stack' }, done, el('a', { class: 'btn', href: back, text: '← Volver a la carta' })));
+        else view.lastElementChild.replaceWith(await renderDishes(done));
+        resolve();
+      };
+      xhr.send(data);
+    });
+  }
+
+  camInput.addEventListener('change', () => prepare(camInput.files));
+  fileInput.addEventListener('change', () => prepare(fileInput.files));
+
+  shell(el('section', { class: 'stack' },
+    el('div', { class: 'head' },
+      el('h1', { text: `3D de «${dish.name}»` }),
+      el('button', { class: 'btn ghost small', type: 'button', text: 'Cancelar', onclick: leaveForm })),
+    el('div', { class: 'card grid' },
+      el('p', { class: 'lead', text: 'Haz una foto del plato o sube fotos o un vídeo. Tu ordenador lo convierte en 3D y aparece solo en la carta.' }),
+      el('div', { class: 'big-choices' }, camBtn, fileBtn), camInput, fileInput,
+      thumbs, progress, status, msg,
+      el('div', { class: 'grid' },
+        el('span', { class: 'hint', text: 'Tamaño del plato (para la realidad aumentada)' }),
+        el('div', { class: 'seg' }, sizeBtns)),
+      el('ul', { class: 'tips' },
+        el('li', { text: 'El plato entero, un poco desde arriba y con buena luz.' }),
+        el('li', { text: 'En vídeo: una vuelta despacio alrededor del plato. Con varias fotos, la IA usa la mejor.' }),
+        el('li', { text: worker?.online ? `Tu ordenador: conectado (${worker.machine?.engine || 'IA'}).` : 'Tu ordenador no está conectado ahora: se hará cuando abras iniciar.bat.' })),
+      reuse ? el('div', { class: 'row' }, reuse) : null),
+    advanced ? el('button', { class: 'btn ghost small', type: 'button', text: 'Grabar una vuelta con Meshroom o KIRI (avanzado)', onclick: () => renderRecording(dish) }) : null,
+  ));
+}
+
+async function renderRecording(dish) {
   const [info, worker] = await Promise.all([kiriStatus(), workerStatus()]);
   let engine = info?.configured && !worker?.paired ? 'kiri' : 'local';
   const frames = [];
@@ -810,62 +966,15 @@ async function renderScan(dish) {
   const leave = () => { stopCamera(); leaveForm(); };
 
   const head = el('div', { class: 'head' },
-    el('h1', { text: `3D: ${dish.name}` }),
+    el('h1', { text: `Grabar una vuelta: ${dish.name}` }),
     el('button', { class: 'btn ghost small', type: 'button', text: 'Cancelar', onclick: leave }));
-
-  /* Opción principal: 3D desde la foto (IA en tu ordenador). */
-  let newPhoto = null;
-  const photoPreview = el('img', { class: 'foto3d-img', alt: 'Foto del plato', src: dish.poster ? `/${dish.poster}` : '', hidden: !dish.poster });
-  const photoInput = el('input', { type: 'file', accept: 'image/*', capture: 'environment', class: 'visually-hidden', id: 'foto3dInput' });
-  const fotoMsg = el('div');
-  const fotoBtn = el('button', { class: 'btn accent wide', type: 'button', text: 'Crear 3D desde la foto' });
-  const fotoReady = () => { fotoBtn.disabled = !(newPhoto || dish.poster); };
-  photoInput.addEventListener('change', () => {
-    newPhoto = photoInput.files?.[0] || null;
-    if (newPhoto) { photoPreview.src = URL.createObjectURL(newPhoto); photoPreview.hidden = false; }
-    fotoReady();
-  });
-  fotoBtn.addEventListener('click', async () => {
-    fotoMsg.replaceChildren();
-    if (!width.value) { fotoMsg.append(notice('error', 'Indica el diámetro (o lado mayor) real del plato en cm.')); width.focus(); return; }
-    const data = new FormData();
-    data.set('widthCm', width.value);
-    if (newPhoto) data.set('photo', newPhoto, newPhoto.name || 'foto.jpg');
-    fotoBtn.disabled = true;
-    fotoBtn.textContent = newPhoto ? 'Subiendo foto…' : 'Enviando…';
-    try {
-      await api(`/api/admin/dishes/${encodeURIComponent(dish.id)}/scan-foto`, { method: 'POST', body: data });
-      stopCamera();
-      const back = state.returnTo;
-      state.returnTo = null;
-      const done = notice('ok', `Listo: tu ordenador creará el 3D de «${dish.name}» desde la foto (suele tardar menos de un minuto) y aparecerá solo en la carta.${worker?.online ? '' : ' Ahora mismo tu ordenador no está conectado: enciéndelo y abre iniciar.bat.'}`);
-      if (back) { shell(el('section', { class: 'stack' }, done, el('a', { class: 'btn', href: back, text: '← Volver a la carta' }))); return; }
-      view.lastElementChild.replaceWith(await renderDishes(done));
-    } catch (err) {
-      fotoMsg.append(notice('error', err.message));
-      fotoBtn.textContent = 'Crear 3D desde la foto';
-      fotoReady();
-    }
-  });
-  fotoReady();
 
   shell(el('section', { class: 'stack' },
     head,
     el('div', { class: 'card grid' },
-      el('h2', { text: 'Desde la foto (recomendado)' }),
-      el('p', { class: 'hint', text: `Una foto del plato entero, de frente y un poco desde arriba, con buena luz. La IA de tu ordenador crea el 3D y la carta indica que es un modelo generado con IA. Tu ordenador: ${workerLine(worker)}` }),
-      photoPreview,
-      el('div', { class: 'row' }, el('label', { class: 'btn ghost', for: 'foto3dInput', text: dish.poster ? '📷 Hacer otra foto' : '📷 Hacer foto' }), photoInput),
-      field('Diámetro o lado mayor real del plato (cm)', width, 'Para que en realidad aumentada salga a tamaño real.'),
-      fotoMsg,
-      el('div', { class: 'row end' }, fotoBtn)),
-    el('details', { class: 'card' },
-      el('summary', { text: 'Más fiel: grabar una vuelta al plato (avanzado)' }),
-      el('div', { class: 'stack' },
-    el('div', { class: 'grid' },
-      el('h2', { text: '1. Alto del plato' }),
-      el('div', { class: 'cols' }, field('Alto (cm)', height, 'Opcional. El diámetro se toma de arriba.'))),
-    el('div', { class: 'grid' },
+      el('h2', { text: '1. Mide el plato' }),
+      el('div', { class: 'cols' }, field('Diámetro o lado mayor (cm)', width), field('Alto (cm)', height, 'Opcional'))),
+    el('div', { class: 'card grid' },
       el('h2', { text: '2. Rodea el plato' }),
       el('div', { class: 'row' }, recBtn, el('label', { class: 'btn ghost', for: 'scanVideo', text: 'Usar un vídeo' }), videoInput, reset),
       video, progress, counter,
@@ -873,10 +982,10 @@ async function renderScan(dish) {
         el('li', { text: 'Plato quieto sobre una mesa con algo de textura; luz de ventana, sin flash.' }),
         el('li', { text: 'Da una vuelta completa despacio (≈ 1 minuto): primero a la altura del plato y luego desde más arriba.' }),
         el('li', { text: 'Que el plato se vea entero en todo momento. Se toma una foto por segundo.' }))),
-    el('div', { class: 'grid' },
+    el('div', { class: 'card grid' },
       el('h2', { text: '3. ¿Quién genera el 3D?' }),
       engineChoice, engineHint,
-      msg, el('div', { class: 'row end' }, send)))),
+      msg, el('div', { class: 'row end' }, send)),
   ));
   setEngine(engine);
 }

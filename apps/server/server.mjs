@@ -15,7 +15,7 @@ import {
   publicMenu, adminDishes, createDish, updateDish, deleteDish, setPublished, getSettings, saveSettings, seedIfEmpty,
 } from './lib/dishes.mjs';
 import { recordEvent, stats, saveFeedback, listFeedback } from './lib/insights.mjs';
-import { createWorkerToken, revokeWorkerToken, workerInfo, requireWorker, heartbeat, claimScan, framesZip, submitResult, failScan, cancelScan, startPhotoScan } from './lib/worker.mjs';
+import { createWorkerToken, revokeWorkerToken, workerInfo, requireWorker, heartbeat, claimScan, framesZip, submitResult, failScan, cancelScan, startPhotoScan, MAX_PHOTO_FRAMES } from './lib/worker.mjs';
 import { reorientDish } from './lib/dishes.mjs';
 import { configureI18n, languageSettings, saveLanguageSettings, translateMissing, saveCategoryTranslations, exchangeRates } from './lib/i18n.mjs';
 import { designInfo, saveTheme, saveLogo, deleteLogo, currentThemeCss } from './lib/design.mjs';
@@ -221,8 +221,19 @@ export async function createApp(env = process.env) {
   admin.delete('/dishes/:id', wrap(async (req, res) => { await deleteDish(req.params.id); res.status(204).end(); }));
   admin.get('/kiri', wrap(async (req, res) => res.json(await kiriInfo({ withBalance: true }))));
   admin.put('/kiri', json, wrap(async (req, res) => res.json(await saveKiriSettings(req.body))));
-  admin.post('/dishes/:id/scan-foto', json, withUpload, wrap(async (req, res) => {
-    res.status(202).json(await startPhotoScan(req.params.id, req.body || {}, { photo: req.files?.photo?.[0]?.buffer || null }));
+  // 3D desde una foto, varias o fotogramas de un vídeo (campo «fotos», hasta 12; el panel los reduce a ≤ 1920 px).
+  const fotosUpload = multer({
+    storage: multer.memoryStorage(),
+    limits: { fileSize: 12 * 1024 * 1024, files: MAX_PHOTO_FRAMES, fields: 10, fieldSize: 1024 },
+  }).array('fotos', MAX_PHOTO_FRAMES);
+  const withFotos = (req, res, next) => fotosUpload(req, res, (err) => {
+    if (!err) return next();
+    const msg = err.code === 'LIMIT_FILE_SIZE' ? 'Alguna foto es demasiado grande (máx. 12 MB)'
+      : err.code === 'LIMIT_FILE_COUNT' || err.code === 'LIMIT_UNEXPECTED_FILE' ? `Máximo ${MAX_PHOTO_FRAMES} fotos` : 'No se pudo leer la subida';
+    res.status(413).json({ error: msg });
+  });
+  admin.post('/dishes/:id/scan-foto', json, withFotos, wrap(async (req, res) => {
+    res.status(202).json(await startPhotoScan(req.params.id, req.body || {}, { photos: req.files || [] }));
   }));
   admin.post('/dishes/:id/scan', withFrames, wrap(async (req, res) => res.status(202).json(await startScan(req.params.id, req.body, req.files))));
   admin.get('/scans', wrap(async (req, res) => {

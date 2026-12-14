@@ -118,7 +118,7 @@ Técnicamente: `apps/carta-lab/theme.mjs` (sin dependencias) lo comparten carta,
 
 ## 3D gratis con tu ordenador (IA desde una foto)
 
-El motor principal es **TripoSR** (IA, licencia MIT) en el ordenador del propietario: en el panel, *3D → Crear 3D desde la foto*, o simplemente subiendo la foto del plato con su medida. Instalación y uso en `workers/reconstruction/LEEME.md`. La carta indica «3D creado con IA a partir de una foto».
+El motor principal es **TripoSR** (IA, licencia MIT) en el ordenador del propietario: en el panel, *3D → Hacer foto* o *Fotos o vídeo* (una foto, varias o un vídeo; sin medidas: 26 cm por defecto). Con varias fotos la IA elige la mejor, que pasa a ser la foto del plato. Instalación y uso en `workers/reconstruction/LEEME.md`. La carta indica «3D creado con IA a partir de una foto».
 
 ### Opcional: grabar una vuelta (Meshroom)
 

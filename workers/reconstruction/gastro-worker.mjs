@@ -176,13 +176,14 @@ async function reconstruct(scan, dir) {
   }
 
   if (scan.engine === 'ia') {
-    const [photo] = await readdir(imagesDir);
+    const photos = (await readdir(imagesDir)).sort().map((f) => join(imagesDir, f));
     const glbPath = join(outDir, 'plato.glb');
     const started = Date.now();
-    log('🤖 generando el 3D desde la foto con IA (TripoSR)…');
-    await run(cfg.iaPython, [cfg.iaScript, '--entrada', join(imagesDir, photo), '--salida', glbPath, '--resolucion', String(cfg.iaResolution)], dirname(cfg.iaScript), 'La IA');
-    log(`  IA terminó en ${Math.round((Date.now() - started) / 1000)} s`);
-    return optimize(new Uint8Array(await readFile(glbPath)));
+    log(photos.length > 1 ? `🤖 eligiendo la mejor de ${photos.length} fotos y creando el 3D con IA (TripoSR)…` : '🤖 generando el 3D desde la foto con IA (TripoSR)…');
+    const out = await run(cfg.iaPython, [cfg.iaScript, '--entrada', ...photos, '--salida', glbPath, '--resolucion', String(cfg.iaResolution)], dirname(cfg.iaScript), 'La IA');
+    const best = Number(/ELEGIDA=(\d+)/.exec(out || '')?.[1] ?? 0);
+    log(`  IA terminó en ${Math.round((Date.now() - started) / 1000)} s${photos.length > 1 ? ` (usó la foto ${best + 1})` : ''}`);
+    return { glb: await optimize(new Uint8Array(await readFile(glbPath))), bestFrame: best };
   }
 
   const argv = cfg.meshroomArgs.split(/\s+/).filter(Boolean)
@@ -209,10 +210,12 @@ async function processNext() {
   const dir = join(cfg.workDir, `escaneo-${scan.id}`);
   await rm(dir, { recursive: true, force: true });
   try {
-    const glb = await reconstruct(scan, dir);
+    const out = await reconstruct(scan, dir);
+    const glb = out instanceof Uint8Array || Buffer.isBuffer(out) ? out : out.glb;
     const form = new FormData();
     form.set('model', new Blob([glb], { type: 'model/gltf-binary' }), `escaneo-${scan.id}.glb`);
     form.set('up', scan.engine === 'ia' ? 'y' : cfg.up); // la IA ya entrega +Y arriba
+    if (Number.isInteger(out?.bestFrame)) form.set('bestFrame', String(out.bestFrame)); // la foto que usó la IA
     log(`⬆ subiendo modelo (${(glb.length / 1048576).toFixed(1)} MB)…`);
     const up = await api(`/api/worker/scans/${scan.id}/result`, { method: 'POST', body: form });
     const body = await up.json().catch(() => ({}));

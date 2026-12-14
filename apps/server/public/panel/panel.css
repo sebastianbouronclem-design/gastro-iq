@@ -181,3 +181,15 @@ p.badge { display: inline-block; justify-self: start; margin: 0; font-size: 13px
 h3 { font-size: 16px; margin: 6px 0 0; }
 .btn.danger.small { background: transparent; color: #a0102a; border-color: #efb3bd; }
 .foto3d-img { width: 100%; max-height: 260px; object-fit: cover; border-radius: 12px; background: #ecebe6; }
+
+/* 3D en un paso */
+.lead { font-size: 17px; margin: 0; }
+.big-choices { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.big-choice { display: grid; place-items: center; gap: 6px; min-height: 108px; border-radius: 16px; font-size: 17px; text-align: center; cursor: pointer; }
+.big-choice .big-ico { font-size: 34px; line-height: 1; }
+.big-choice.disabled { opacity: .5; pointer-events: none; }
+.thumbs { display: flex; gap: 6px; overflow-x: auto; }
+.thumbs:empty { display: none; }
+.thumbs img { width: 64px; height: 64px; object-fit: cover; border-radius: 8px; flex: none; }
+.scan-count:empty { display: none; }
+@media (max-width: 520px) { .who { display: none; } }

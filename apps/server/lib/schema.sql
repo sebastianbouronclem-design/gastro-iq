@@ -110,3 +110,6 @@ CREATE TABLE IF NOT EXISTS users (
   created_at      timestamptz NOT NULL DEFAULT now(),
   last_login_at   timestamptz
 );
+
+-- 3D desde fotos/vídeo: si la mejor foto elegida por la IA debe pasar a ser la foto del plato.
+ALTER TABLE scans ADD COLUMN IF NOT EXISTS set_photo boolean NOT NULL DEFAULT false;

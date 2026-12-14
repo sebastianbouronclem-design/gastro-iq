@@ -1,8 +1,9 @@
-// Motor 3D local: el ordenador del propietario (con GPU NVIDIA y Meshroom) recoge los escaneos
+// Motor 3D local: el ordenador del propietario (IA desde fotos, o Meshroom) recoge los trabajos
 // pendientes, los procesa y devuelve el modelo. Se autentica con una clave propia («clave del
 // ordenador»), distinta de la contraseña del panel, que el propietario genera en Panel → Ajustes.
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { zipSync } from 'fflate';
+import sharp from 'sharp';
 import { q, one, getSetting, setSetting, deleteSetting, toBuffer } from './db.mjs';
 import { UploadError, savePhoto, deleteOrphanMedia } from './media.mjs';
 import { attachScanModel } from './kiri.mjs';
@@ -95,28 +96,26 @@ export async function claimScan(engines) {
   };
 }
 
+export const DEFAULT_PLATE_CM = 26; // plato llano normal: se usa si no se indica tamaño (se puede cambiar al editar)
+export const MAX_PHOTO_FRAMES = 12;
+
 /**
- * 3D desde la foto (IA en el ordenador del propietario). Usa la foto que ya tiene el plato y su medida real.
- * auto: se llama al guardar un plato con foto nueva; entonces no da error si falta algo, simplemente no lo pide.
+ * 3D desde fotos o vídeo (IA en el ordenador del propietario). Sin medidas obligatorias.
+ * - fotos: imágenes nuevas (una foto, varias, o fotogramas de un vídeo sacados en el navegador).
+ *   La IA elige la mejor, crea el 3D y esa imagen pasa a ser la foto del plato.
+ * - sin fotos: usa la foto que ya tiene el plato.
+ * - widthCm (opcional): tamaño real; si no, el del plato o un plato normal (26 cm).
+ * - auto: al guardar un plato con foto nueva; no da error, simplemente no lo pide si no procede.
  */
-export async function startPhotoScan(dishId, body = {}, { auto = false, photo = null } = {}) {
-  let dish = await one('SELECT id, photo_id, model_id, model_status, width_cm, depth_cm, height_cm FROM dishes WHERE id = $1', [dishId]);
+export async function startPhotoScan(dishId, body = {}, { auto = false, photos = [] } = {}) {
+  const dish = await one('SELECT id, photo_id, model_id, model_status, width_cm, depth_cm, height_cm FROM dishes WHERE id = $1', [dishId]);
   if (!dish) throw new UploadError('Ese plato no existe', 404);
   const n = Number(String(body.widthCm ?? '').replace(',', '.'));
-  const widthCm = Number.isFinite(n) && n > 0 && n <= 200 ? n : dish.width_cm;
-  if (!auto && (photo || widthCm !== dish.width_cm)) {
-    // Foto hecha en ese momento y/o medida nueva: pasan a ser las del plato.
-    if (!widthCm) throw new UploadError('Indica el diámetro (o lado mayor) real del plato en cm para que el 3D salga a tamaño real.');
-    if (!await getSetting('worker_token_hash')) throw new UploadError('Primero conecta tu ordenador: Ajustes y QR → Mi ordenador.', 409);
-    const photoId = photo ? await savePhoto(photo) : dish.photo_id;
-    await q('UPDATE dishes SET photo_id = $2, width_cm = $3, updated_at = now() WHERE id = $1', [dishId, photoId, widthCm]);
-    if (photo) await deleteOrphanMedia([dish.photo_id]);
-    dish = { ...dish, photo_id: photoId, width_cm: widthCm };
-  }
-  const why = !dish.photo_id ? 'Este plato no tiene foto. Sube una foto del plato entero.'
-    : !widthCm ? 'Indica el diámetro (o lado mayor) real del plato en cm para que el 3D salga a tamaño real.'
-      : !await getSetting('worker_token_hash') ? 'Primero conecta tu ordenador: Ajustes y QR → Mi ordenador.'
-        : null;
+  const widthCm = Number.isFinite(n) && n > 0 && n <= 200 ? n : dish.width_cm || DEFAULT_PLATE_CM;
+  const files = photos.filter((f) => f?.buffer?.length).slice(0, MAX_PHOTO_FRAMES);
+  const why = !files.length && !dish.photo_id ? 'Haz una foto o sube fotos o un vídeo del plato.'
+    : !await getSetting('worker_token_hash') ? 'Primero conecta tu ordenador: Ajustes y QR → Mi ordenador.'
+      : null;
   const busy = await one(`SELECT id FROM scans WHERE dish_id = $1 AND status IN ('enviando', 'en_cola', 'procesando')`, [dishId]);
   if (auto) {
     // Solo si falta un 3D real: no sustituye un escaneo ni un modelo subido a mano.
@@ -125,14 +124,38 @@ export async function startPhotoScan(dishId, body = {}, { auto = false, photo = 
     if (why) throw new UploadError(why, why.startsWith('Primero') ? 409 : 400);
     if (busy) throw new UploadError('Este plato ya tiene un 3D en proceso. Espera a que termine.', 409);
   }
-  const photoRow = await one('SELECT bytes FROM media WHERE id = $1', [dish.photo_id]);
-  if (!photoRow) throw new UploadError('No se encuentra la foto del plato', 404);
+  // Se comprueba que todo sean imágenes válidas antes de encolar nada.
+  const frames = [];
+  for (const f of files) frames.push(await normalizeFrame(f.buffer));
+  if (!frames.length) {
+    const row = await one('SELECT bytes FROM media WHERE id = $1', [dish.photo_id]);
+    if (!row) throw new UploadError('No se encuentra la foto del plato', 404);
+    frames.push(toBuffer(row.bytes));
+  }
+  // Mientras se procesa, si el plato no tenía foto, se pone la primera (luego la sustituye la mejor).
+  if (files.length && !dish.photo_id) {
+    const photoId = await savePhoto(frames[0]);
+    await q('UPDATE dishes SET photo_id = $2, updated_at = now() WHERE id = $1', [dishId, photoId]);
+  }
+  if (!dish.width_cm) await q('UPDATE dishes SET width_cm = $2 WHERE id = $1 AND width_cm IS NULL', [dishId, widthCm]);
   const [{ id }] = await q(
-    `INSERT INTO scans (dish_id, engine, status, frames, width_cm, depth_cm, height_cm) VALUES ($1, 'ia', 'en_cola', 1, $2, $3, $4) RETURNING id`,
-    [dishId, widthCm, dish.depth_cm, dish.height_cm],
+    `INSERT INTO scans (dish_id, engine, status, frames, width_cm, depth_cm, height_cm, set_photo)
+     VALUES ($1, 'ia', 'en_cola', $2, $3, $4, $5, $6) RETURNING id`,
+    [dishId, frames.length, widthCm, widthCm === dish.width_cm ? dish.depth_cm : null, widthCm === dish.width_cm ? dish.height_cm : null, files.length > 0],
   );
-  await q('INSERT INTO scan_frames (scan_id, idx, bytes) VALUES ($1, 0, $2)', [id, toBuffer(photoRow.bytes)]);
-  return { id: Number(id), status: 'en_cola', engine: 'ia' };
+  for (let i = 0; i < frames.length; i += 1) await q('INSERT INTO scan_frames (scan_id, idx, bytes) VALUES ($1, $2, $3)', [id, i, frames[i]]);
+  return { id: Number(id), status: 'en_cola', engine: 'ia', frames: frames.length, widthCm };
+}
+
+/** Imagen subida → JPEG de hasta 1920 px, girada según EXIF y sin metadatos. Rechaza lo que no sea imagen. */
+async function normalizeFrame(buffer) {
+  try {
+    return await sharp(buffer, { failOn: 'error' }).rotate()
+      .resize({ width: 1920, height: 1920, fit: 'inside', withoutEnlargement: true })
+      .jpeg({ quality: 88 }).toBuffer();
+  } catch {
+    throw new UploadError('Alguna foto no se pudo leer. Usa JPG, PNG o WebP (en iPhone, la cámara ya los convierte).');
+  }
 }
 
 async function lockedScan(id) {
@@ -159,6 +182,17 @@ export async function framesZip(id) {
 export async function submitResult(id, file, body) {
   const scan = await lockedScan(id);
   if (!file?.buffer?.length) throw new UploadError('Falta el modelo GLB');
+  // La IA indica qué foto usó (la mejor): pasa a ser la foto del plato si se subieron fotos nuevas.
+  const best = Number(body?.bestFrame);
+  if (scan.set_photo && Number.isInteger(best) && best >= 0 && best < scan.frames) {
+    const frame = await one('SELECT bytes FROM scan_frames WHERE scan_id = $1 AND idx = $2', [id, best]);
+    if (frame) {
+      const old = await one('SELECT photo_id FROM dishes WHERE id = $1', [scan.dish_id]);
+      const photoId = await savePhoto(toBuffer(frame.bytes));
+      await q('UPDATE dishes SET photo_id = $2, updated_at = now() WHERE id = $1', [scan.dish_id, photoId]);
+      await deleteOrphanMedia([old?.photo_id]);
+    }
+  }
   const model = await attachScanModel(scan, file.buffer, { up: body?.up === 'z' ? 'z' : 'y', flip: body?.flip === 'true' });
   return { ok: true, dishId: scan.dish_id, model: model ? { widthCm: model.widthCm, heightCm: model.heightCm, triangles: model.triangles } : null };
 }

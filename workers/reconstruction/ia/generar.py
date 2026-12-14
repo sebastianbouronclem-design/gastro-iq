@@ -3,7 +3,8 @@
 Uso (lo llama gastro-worker.mjs; no hace falta usarlo a mano):
   python generar.py --comprobar                      comprueba GPU y modelos descargados (JSON)
   python generar.py --descargar                      descarga los modelos (una vez, ~2 GB)
-  python generar.py --entrada foto.jpg --salida plato.glb [--resolucion 256]
+  python generar.py --entrada foto.jpg [foto2.jpg ...] --salida plato.glb [--resolucion 256]
+      con varias fotos (o fotogramas de un vídeo) elige la mejor: plato entero, centrado y nítido
 
 Pasos: quita el fondo de la foto (rembg), TripoSR reconstruye la forma, se extrae la malla con
 colores por vértice, se queda la pieza principal y se exporta en GLB con +Y hacia arriba.
@@ -109,7 +110,32 @@ def colores_lineales(mesh, np):
     mesh.visual.vertex_colors = vc.astype(np.uint8)
 
 
-def generar(entrada, salida, resolucion):
+def elegir_mejor(rutas, session, np, rembg, Image):
+    """Puntúa cada foto: nitidez del plato (varianza del laplaciano dentro de la máscara) × tamaño
+    razonable en el encuadre × penalización si el plato toca el borde (está cortado)."""
+    mejores = []
+    for i, ruta in enumerate(rutas):
+        img = Image.open(ruta).convert("RGB")
+        img.thumbnail((512, 512))
+        mask = np.asarray(rembg.remove(img, session=session, only_mask=True), dtype=np.float32) / 255.0
+        on = mask > 0.5
+        if on.sum() < 50:
+            mejores.append((0.0, i))
+            continue
+        h, w = on.shape
+        ys, xs = np.nonzero(on)
+        corta = xs.min() <= 2 or ys.min() <= 2 or xs.max() >= w - 3 or ys.max() >= h - 3
+        g = np.asarray(img.convert("L"), dtype=np.float32)
+        lap = g[1:-1, 2:] + g[1:-1, :-2] + g[2:, 1:-1] + g[:-2, 1:-1] - 4 * g[1:-1, 1:-1]
+        nitidez = float(lap[on[1:-1, 1:-1]].var())
+        area = float(on.mean())
+        encuadre = max(0.1, 1 - abs(area - 0.35) / 0.35)
+        mejores.append((nitidez * encuadre * (0.4 if corta else 1.0), i))
+    mejores.sort(reverse=True)
+    return mejores[0][1]
+
+
+def generar(entradas, salida, resolucion):
     import numpy as np
     import rembg
     import torch
@@ -130,9 +156,14 @@ def generar(entrada, salida, resolucion):
     model.renderer.set_chunk_size(8192)
     model.to(device)
 
-    log("Quitando el fondo de la foto...")
     session = rembg.new_session("u2net")
-    image = remove_background(Image.open(entrada).convert("RGB"), session)
+    elegida = 0
+    if len(entradas) > 1:
+        log(f"Eligiendo la mejor de {len(entradas)} fotos...")
+        elegida = elegir_mejor(entradas, session, np, rembg, Image)
+        log(f"Elegida la foto {elegida + 1}")
+    log("Quitando el fondo de la foto...")
+    image = remove_background(Image.open(entradas[elegida]).convert("RGB"), session)
     image = resize_foreground(image, 0.85)
     arr = np.array(image).astype(np.float32) / 255.0
     arr = arr[:, :, :3] * arr[:, :, 3:4] + (1 - arr[:, :, 3:4]) * 0.5
@@ -163,6 +194,7 @@ def generar(entrada, salida, resolucion):
         raise RuntimeError("La IA no encontró un plato claro en la foto. Prueba con una foto del plato entero, de frente y con buena luz.")
     mesh.export(salida)
     log(f"Listo en {time.time() - t0:.0f} s: {len(mesh.faces):,} triángulos".replace(",", "."))
+    print(f"ELEGIDA={elegida}", flush=True)  # el programa de Gastro IQ la usa como foto del plato
     return 0
 
 
@@ -170,7 +202,7 @@ def main():
     p = argparse.ArgumentParser(description="Gastro IQ: 3D desde una foto con TripoSR")
     p.add_argument("--comprobar", action="store_true")
     p.add_argument("--descargar", action="store_true")
-    p.add_argument("--entrada")
+    p.add_argument("--entrada", nargs="+")
     p.add_argument("--salida")
     p.add_argument("--resolucion", type=int, default=256)
     a = p.parse_args()

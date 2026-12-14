@@ -3,8 +3,8 @@
 Crea, **gratis y en tu ordenador**, el 3D de los platos de tu carta.
 
 ```
-Panel (móvil): pulsas «3D» en un plato → haces la foto → «Crear 3D desde la foto»
-        │  (o simplemente subes la foto al añadir el plato: se pide solo)
+Panel (móvil u ordenador): pulsas «3D» en un plato → «Hacer foto» o «Fotos o vídeo»
+        │  (se sube y se procesa sola; al añadir un plato con foto también se pide solo)
         ▼
 Tu ordenador (este programa): recoge la foto → IA TripoSR → modelo 3D ligero → lo sube
         │
@@ -31,7 +31,10 @@ La IA es **TripoSR** (Tripo AI y Stability AI, licencia MIT: uso comercial permi
 ## Uso
 
 - **Doble clic en `iniciar.bat`** y deja la ventana abierta.
-- En el panel, pulsa **3D** en un plato, haz (o deja) la foto, indica el diámetro real del plato y pulsa **Crear 3D desde la foto**. Al añadir un plato nuevo con foto y medida, el 3D se pide solo.
+- En el panel, pulsa **3D** en un plato y elige **Hacer foto** (cámara) o **Fotos o vídeo** (galería o archivos: una foto, varias o un vídeo dando una vuelta). Se sube y se procesa sola; no hay que escribir medidas.
+- Con varias fotos o un vídeo (se sacan hasta 12 fotogramas), la IA elige la mejor (plato entero, centrado y nítido), crea el 3D con ella y esa imagen pasa a ser la foto del plato.
+- Tamaño para la realidad aumentada: el que ya tenga el plato o «Normal» (26 cm). Se puede cambiar con un toque (Pequeño 18 · Normal 26 · Grande 30 cm).
+- Al añadir un plato nuevo con foto, el 3D se pide solo.
 - Si el ordenador está apagado, los trabajos esperan en cola.
 
 ## Consejos para la foto

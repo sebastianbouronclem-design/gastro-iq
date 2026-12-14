@@ -79,7 +79,7 @@ test('al subir una foto nueva se pide el 3D solo; no si se sube un modelo o el p
   const withModel = await (await admin('/api/admin/dishes', { method: 'POST', body: await photoForm({ name: 'Flan', priceCents: '500', categoryName: 'Postres', widthCm: '12', modelStatus: 'escaneado' }, { model: glb }) })).json();
   assert.equal(withModel.foto3d, null);
   const noSize = await (await admin('/api/admin/dishes', { method: 'POST', body: await photoForm({ name: 'Pan', priceCents: '200', categoryName: 'Entrantes' }) })).json();
-  assert.equal(noSize.foto3d, null, 'sin medida no se puede escalar: no se pide');
+  assert.equal(noSize.foto3d?.widthCm, 26, 'sin medida se usa un plato normal (26 cm)');
   const flan = (await dishes()).find((d) => d.name === 'Flan');
   const upd = await (await admin(`/api/admin/dishes/${flan.id}`, { method: 'PUT', body: await photoForm({ name: 'Flan', priceCents: '500', categoryName: 'Postres', widthCm: '12', modelStatus: 'escaneado' }) })).json();
   assert.equal(upd.foto3d, null, 'no sustituye un escaneo real');
@@ -96,20 +96,54 @@ test('si la IA falla, el plato muestra un motivo claro y se borra la foto de la 
   assert.equal((await q('SELECT COUNT(*)::int AS n FROM scan_frames WHERE scan_id = $1', [job.id]))[0].n, 0);
 });
 
-test('hacer la foto en el momento desde la pantalla 3D: se guarda como foto del plato y se pide el 3D', async () => {
-  const before0 = (await dishes()).find((d) => d.id === 'espaguetis') || (await dishes()).find((d) => !['pizza'].includes(d.id) && d.scanStatus !== 'en_cola');
-  const jpg = await sharp({ create: { width: 1600, height: 1200, channels: 3, background: '#a52' } }).jpeg().toBuffer();
+test('varias fotos o fotogramas de vídeo, sin medidas: la IA elige la mejor y pasa a ser la foto del plato', async () => {
+  // Plato sin foto ni medida
+  const form0 = new FormData();
+  for (const [k, v] of Object.entries({ name: 'Ensalada', priceCents: '1100', categoryName: 'Entrantes' })) form0.set(k, v);
+  const dish = await (await admin('/api/admin/dishes', { method: 'POST', body: form0 })).json();
+  const colors = ['#a52', '#3a5', '#25a'];
   const form = new FormData();
-  form.set('photo', new Blob([jpg], { type: 'image/jpeg' }), 'camara.jpg');
-  form.set('widthCm', '26,5');
-  const r = await admin(`/api/admin/dishes/${before0.id}/scan-foto`, { method: 'POST', body: form });
+  for (const c of colors) {
+    const jpg = await sharp({ create: { width: 3000, height: 2000, channels: 3, background: c } }).jpeg().toBuffer();
+    form.append('fotos', new Blob([jpg], { type: 'image/jpeg' }), 'f.jpg');
+  }
+  const r = await admin(`/api/admin/dishes/${dish.id}/scan-foto`, { method: 'POST', body: form });
   assert.equal(r.status, 202, await r.clone().text());
-  const after0 = (await dishes()).find((d) => d.id === before0.id);
-  assert.notEqual(after0.poster, before0.poster, 'la foto nueva es ahora la del plato');
-  assert.equal(after0.dimensions.widthCm, 26.5);
-  assert.equal(after0.scanStatus, 'en_cola');
+  const body = await r.json();
+  assert.deepEqual([body.frames, body.widthCm], [3, 26]);
+  let d = (await dishes()).find((x) => x.id === dish.id);
+  assert.ok(d.poster, 'mientras tanto, la primera foto es la del plato');
+  assert.equal(d.dimensions.widthCm, 26);
+  const first = d.poster;
+
+  // Vaciar la cola de trabajos anteriores de otras pruebas hasta llegar a este
+  let job;
+  for (;;) {
+    job = await (await worker('/api/worker/claim', { engines: ['ia'] })).json();
+    if (job.dishId === dish.id) break;
+    await worker(`/api/worker/scans/${job.id}/fail`, { error: 'prueba' });
+  }
+  assert.equal(job.frames, 3);
+  const zip = await fetch(`${base}/api/worker/scans/${job.id}/frames.zip`, { headers: { Authorization: `Bearer ${token}` } });
+  const files = unzipSync(new Uint8Array(await zip.arrayBuffer()));
+  assert.deepEqual(Object.keys(files), ['foto-001.jpg', 'foto-002.jpg', 'foto-003.jpg']);
+  const meta = await sharp(Buffer.from(files['foto-001.jpg'])).metadata();
+  assert.ok(meta.width <= 1920, 'reducidas a 1920 px');
+
+  const res = new FormData();
+  res.set('model', new Blob([glb]), 'm.glb');
+  res.set('up', 'y');
+  res.set('bestFrame', '2');
+  assert.equal((await fetch(`${base}/api/worker/scans/${job.id}/result`, { method: 'POST', headers: { Authorization: `Bearer ${token}` }, body: res })).status, 200);
+  d = (await dishes()).find((x) => x.id === dish.id);
+  assert.equal(d.modelStatus, 'ia');
+  assert.notEqual(d.poster, first, 'la mejor foto (la 3.ª) sustituye a la primera');
+  const img = await sharp(Buffer.from(await (await fetch(`${base}/${d.poster}`)).arrayBuffer())).stats();
+  assert.ok(img.channels[2].mean > img.channels[0].mean, 'es la foto azul');
+
   const bad = new FormData();
-  bad.set('photo', new Blob([Buffer.from('no es una imagen')]), 'x.jpg');
-  bad.set('widthCm', '20');
-  assert.equal((await admin('/api/admin/dishes/hamburguesa/scan-foto', { method: 'POST', body: bad })).status, 400);
+  bad.append('fotos', new Blob([Buffer.from('no es una imagen')]), 'x.jpg');
+  const rb = await admin('/api/admin/dishes/hamburguesa/scan-foto', { method: 'POST', body: bad });
+  assert.equal(rb.status, 400);
+  assert.equal((await q(`SELECT COUNT(*)::int AS n FROM scans WHERE dish_id = 'hamburguesa' AND status = 'en_cola'`))[0].n, 0, 'nada encolado');
 });
