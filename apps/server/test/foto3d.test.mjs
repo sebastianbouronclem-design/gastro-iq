@@ -198,3 +198,47 @@ test('vídeo por tandas: con 20+ imágenes y un ordenador con COLMAP va a 3D rea
   assert.equal((await admin(`/api/admin/capturas/${id}`, { method: 'DELETE' })).status, 204);
   assert.equal((await admin(`/api/admin/capturas/${id}/listo`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })).status, 404);
 });
+
+test('app del ordenador: ver la cola, elegir qué procesar, mantenerlo reservado, devolverlo o descartarlo', async () => {
+  await worker('/api/worker/heartbeat', { name: 'portatil', engine: '3D real + IA', engines: ['ia', 'real'], version: '0.4.0' });
+  // Vaciar lo que haya quedado de otras pruebas
+  for (;;) {
+    const r = await worker('/api/worker/claim', { engines: ['ia', 'real', 'local'] });
+    if (r.status === 204) break;
+    await worker(`/api/worker/scans/${(await r.json()).id}/fail`, { error: 'limpieza' });
+  }
+  const ask = async (dishId) => (await admin(`/api/admin/dishes/${dishId}/scan-foto`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })).json();
+  const a = await ask('pizza');
+  const b = await ask('sushi');
+  assert.ok(a.id && b.id, `dos peticiones en cola: ${JSON.stringify([a, b])}`);
+
+  const get = (path) => fetch(base + path, { headers: { Authorization: `Bearer ${token}` } });
+  let queue = await (await get('/api/worker/queue')).json();
+  assert.deepEqual(queue.pending.map((s) => s.id), [a.id, b.id], 'pendientes por orden de llegada');
+  assert.equal(queue.pending[0].dishName.length > 0, true);
+  assert.equal((await fetch(base + '/api/worker/queue')).status, 401, 'sin clave no se ve la cola');
+
+  // Elegir la segunda aunque la primera llegó antes
+  const job = await (await worker('/api/worker/claim', { engines: ['ia', 'real'], scanId: b.id })).json();
+  assert.equal(job.id, b.id);
+  queue = await (await get('/api/worker/queue')).json();
+  assert.deepEqual([queue.pending.map((s) => s.id), queue.processing.map((s) => s.id)], [[a.id], [b.id]]);
+  assert.equal((await worker('/api/worker/claim', { engines: ['ia'], scanId: b.id })).status, 204, 'una reservada no se puede volver a pedir');
+
+  // Mantener reservada (revisión) y devolverla a la cola
+  assert.equal((await worker(`/api/worker/scans/${b.id}/keep`)).status, 200);
+  assert.equal((await worker(`/api/worker/scans/${b.id}/release`)).status, 200);
+  assert.equal((await worker(`/api/worker/scans/${b.id}/keep`)).status, 409, 'ya no está reservada');
+  queue = await (await get('/api/worker/queue')).json();
+  assert.deepEqual(queue.pending.map((s) => s.id), [a.id, b.id]);
+
+  // Descartar tras revisar: el panel muestra un motivo claro
+  await worker('/api/worker/claim', { engines: ['ia'], scanId: a.id });
+  await worker(`/api/worker/scans/${a.id}/fail`, { discarded: true });
+  queue = await (await get('/api/worker/queue')).json();
+  const done = queue.recent.find((s) => s.id === a.id);
+  assert.equal(done.status, 'fallido');
+  assert.match(done.error, /Descartado al revisarlo/);
+  await worker('/api/worker/claim', { engines: ['ia'], scanId: b.id });
+  await worker(`/api/worker/scans/${b.id}/fail`, { error: 'limpieza' });
+});

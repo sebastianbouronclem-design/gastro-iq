@@ -15,7 +15,7 @@ import {
   publicMenu, adminDishes, createDish, updateDish, deleteDish, setPublished, getSettings, saveSettings, seedIfEmpty,
 } from './lib/dishes.mjs';
 import { recordEvent, stats, saveFeedback, listFeedback } from './lib/insights.mjs';
-import { createWorkerToken, revokeWorkerToken, workerInfo, requireWorker, heartbeat, claimScan, framesZip, submitResult, failScan, cancelScan, startPhotoScan, MAX_PHOTO_FRAMES, startCapture, addCaptureFrames, finishCapture, cancelCapture } from './lib/worker.mjs';
+import { createWorkerToken, revokeWorkerToken, workerInfo, requireWorker, heartbeat, claimScan, framesZip, submitResult, failScan, cancelScan, workerQueue, keepScan, releaseScan, startPhotoScan, MAX_PHOTO_FRAMES, startCapture, addCaptureFrames, finishCapture, cancelCapture } from './lib/worker.mjs';
 import { reorientDish } from './lib/dishes.mjs';
 import { configureI18n, languageSettings, saveLanguageSettings, translateMissing, saveCategoryTranslations, exchangeRates } from './lib/i18n.mjs';
 import { designInfo, saveTheme, saveLogo, deleteLogo, currentThemeCss } from './lib/design.mjs';
@@ -123,10 +123,13 @@ export async function createApp(env = process.env) {
   workerRouter.use(rateLimit({ windowMs: 60_000, max: 120 }), requireWorker);
   workerRouter.post('/heartbeat', json, wrap(async (req, res) => res.json(await heartbeat(req.body))));
   workerRouter.post('/claim', json, wrap(async (req, res) => {
-    const scan = await claimScan(req.body?.engines);
+    const scan = await claimScan(req.body?.engines, req.body?.scanId);
     if (!scan) return res.status(204).end();
     res.json(scan);
   }));
+  workerRouter.get('/queue', wrap(async (req, res) => res.json(await workerQueue())));
+  workerRouter.post('/scans/:id/keep', wrap(async (req, res) => { await keepScan(Number(req.params.id)); res.json({ ok: true }); }));
+  workerRouter.post('/scans/:id/release', wrap(async (req, res) => { await releaseScan(Number(req.params.id)); res.json({ ok: true }); }));
   workerRouter.get('/scans/:id/frames.zip', wrap(async (req, res) => {
     const zip = await framesZip(Number(req.params.id));
     res.set({ 'Content-Type': 'application/zip', 'Content-Length': String(zip.length) });

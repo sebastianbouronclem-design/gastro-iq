@@ -32,7 +32,15 @@ Gastro IQ: lo ajusta al tamaño del plato y lo pone en la carta («3D creado con
 
 ## Uso
 
-- **Doble clic en `iniciar.bat`** y deja la ventana abierta.
+- **Abre «Gastro IQ Motor»** (acceso directo en el escritorio y en el menú Inicio; lo crea `instalar.bat`, o `crear-acceso.bat` por separado). Se abre una ventana de app con:
+  - **Peticiones**: lo que llega desde el panel (plato, foto, tipo, cuánto lleva esperando) y un botón **Procesar** en cada una (o **Procesar todas**).
+  - **En proceso**: barra de progreso, paso actual y **Registro** completo.
+  - **Para revisar**: el modelo en 3D (gíralo con el ratón) y **Publicar en la carta**, **Repetir con IA**, **Devolver a la cola** o **Descartar** (el panel pedirá escanear de nuevo).
+  - **Historial** de los últimos 7 días.
+  - Interruptores **Procesar la cola solo** y **Publicar sin revisar** (apagados por defecto: tú decides).
+  - Cerrar la ventana no detiene el motor: sigue trabajando en segundo plano. Para pararlo, **Apagar motor**. Volver a abrir el acceso directo muestra la misma ventana. El registro técnico queda en `app.log`.
+  - La app solo escucha en este ordenador (127.0.0.1:4545). Un trabajo pendiente de revisar sigue reservado mientras la app está abierta; si pasan 3 horas sin ella, vuelve a la cola.
+- Alternativa sin ventana de control: **doble clic en `iniciar.bat`** (procesa y publica todo sin revisión) y deja la ventana abierta.
 - En el panel, pulsa **3D** en un plato y elige **Grabar vídeo** (cámara) o **Subir vídeo o fotos**. Se sube y se procesa sola; no hay que escribir medidas.
 - De un vídeo se sacan unas 2 imágenes por segundo (hasta 48, a 1440 px) y se van subiendo por tandas mientras se sacan: un vídeo de 30 s queda subido en segundos con buena conexión.
 - Con menos de 20 imágenes, la IA elige la mejor (plato entero, centrado y nítido) y esa imagen pasa a ser la foto del plato.

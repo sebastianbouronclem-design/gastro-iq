@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Gastro IQ · Motor 3D</title>
+  <link rel="icon" href="icono.png">
+  <link rel="stylesheet" href="app.css">
+  <script type="module" src="vendor/model-viewer.min.js"></script>
+</head>
+<body>
+  <header class="top">
+    <div class="brand"><span class="dot"></span> Gastro IQ <span class="sub">Motor 3D</span></div>
+    <div class="status" id="status"></div>
+    <div class="top-actions">
+      <label class="switch" title="Procesa las peticiones según llegan, sin pulsar nada">
+        <input type="checkbox" id="auto"><span>Procesar la cola solo</span>
+      </label>
+      <label class="switch" title="Publica en la carta sin pasar por «Para revisar»">
+        <input type="checkbox" id="autoPublish"><span>Publicar sin revisar</span>
+      </label>
+      <button class="btn ghost small" id="off" type="button">Apagar motor</button>
+    </div>
+  </header>
+
+  <div class="alert" id="alert" hidden></div>
+
+  <main class="grid">
+    <section class="col">
+      <div class="col-head">
+        <h2>Peticiones <span class="count" id="pendingCount"></span></h2>
+        <button class="btn small" id="all" type="button">Procesar todas</button>
+      </div>
+      <div id="current"></div>
+      <ul class="list" id="pending"></ul>
+      <p class="empty" id="pendingEmpty">No hay peticiones. Cuando alguien pulse «3D» en un plato del panel, aparecerá aquí.</p>
+    </section>
+
+    <section class="col wide">
+      <div class="col-head"><h2>Para revisar <span class="count" id="reviewCount"></span></h2></div>
+      <div id="review"></div>
+      <p class="empty" id="reviewEmpty">Aquí verás cada modelo en 3D antes de publicarlo en la carta.</p>
+    </section>
+  </main>
+
+  <section class="history">
+    <h2>Historial (7 días)</h2>
+    <table><thead><tr><th>Plato</th><th>Tipo</th><th>Resultado</th><th>Cuándo</th></tr></thead><tbody id="recent"></tbody></table>
+  </section>
+
+  <dialog id="logDialog">
+    <div class="dialog-head"><strong id="logTitle">Registro</strong><button class="btn ghost small" id="logClose" type="button">Cerrar</button></div>
+    <pre id="logText"></pre>
+  </dialog>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>

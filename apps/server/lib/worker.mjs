@@ -75,19 +75,22 @@ export async function heartbeat(body) {
  * engines: los que sabe hacer ese ordenador ('ia' = 3D desde la foto, 'local' = Meshroom).
  * Un programa antiguo que no los indica solo recibe grabaciones (Meshroom).
  */
-export async function claimScan(engines) {
+export async function claimScan(engines, scanId = null) {
   const list = Array.isArray(engines) ? engines.filter((e) => WORKER_ENGINES.includes(e)) : ['local'];
   if (!list.length) return null;
+  // scanId: el propietario eligió en la app del ordenador qué petición procesar.
+  const only = Number.isInteger(Number(scanId)) && Number(scanId) > 0 ? Number(scanId) : null;
   const rows = await q(
     `UPDATE scans SET status = 'procesando', locked_at = now(), updated_at = now()
       WHERE id = (
         SELECT id FROM scans
          WHERE engine = ANY($2::text[])
            AND (status = 'en_cola' OR (status = 'procesando' AND locked_at < now() - $1::interval))
+           AND ($3::bigint IS NULL OR id = $3::bigint)
          ORDER BY id LIMIT 1
          FOR UPDATE SKIP LOCKED)
       RETURNING id, dish_id, engine, frames, width_cm, depth_cm, height_cm`,
-    [STALE, list],
+    [STALE, list, only],
   );
   const scan = rows[0];
   if (!scan) return null;
@@ -96,6 +99,43 @@ export async function claimScan(engines) {
     id: Number(scan.id), dishId: scan.dish_id, dishName: dish?.name || scan.dish_id, engine: scan.engine,
     frames: scan.frames, widthCm: scan.width_cm, heightCm: scan.height_cm,
   };
+}
+
+/**
+ * Cola para la app del ordenador: pendientes, en proceso y los últimos terminados (7 días).
+ */
+export async function workerQueue() {
+  const rows = await q(
+    `SELECT s.id, s.dish_id, s.engine, s.status, s.frames, s.width_cm, s.error, s.created_at, s.updated_at, s.locked_at,
+            d.name AS dish_name, d.photo_id
+       FROM scans s JOIN dishes d ON d.id = s.dish_id
+      WHERE s.engine IN ('local', 'ia', 'real')
+        AND (s.status IN ('en_cola', 'procesando') OR (s.status IN ('listo', 'fallido') AND s.updated_at > now() - interval '7 days'))
+      ORDER BY s.id DESC LIMIT 60`,
+  );
+  const item = (r) => ({
+    id: Number(r.id), dishId: r.dish_id, dishName: r.dish_name, engine: r.engine, status: r.status, frames: r.frames,
+    widthCm: r.width_cm, error: r.error, createdAt: r.created_at, updatedAt: r.updated_at, lockedAt: r.locked_at,
+    poster: r.photo_id ? `/media/${r.photo_id}.webp` : null,
+  });
+  const all = rows.map(item);
+  return {
+    pending: all.filter((s) => s.status === 'en_cola').reverse(),
+    processing: all.filter((s) => s.status === 'procesando'),
+    recent: all.filter((s) => s.status === 'listo' || s.status === 'fallido').slice(0, 15),
+  };
+}
+
+/** La app del ordenador sigue con el trabajo (p. ej. esperando a que el propietario lo revise). */
+export async function keepScan(id) {
+  const rows = await q(`UPDATE scans SET locked_at = now() WHERE id = $1 AND status = 'procesando' RETURNING id`, [id]);
+  if (!rows.length) throw new UploadError('Ese trabajo ya no está reservado para tu ordenador', 409);
+}
+
+/** Devolver a la cola un trabajo reservado (sin procesar o sin publicar). */
+export async function releaseScan(id) {
+  const rows = await q(`UPDATE scans SET status = 'en_cola', locked_at = NULL, updated_at = now() WHERE id = $1 AND status = 'procesando' RETURNING id`, [id]);
+  if (!rows.length) throw new UploadError('Ese trabajo ya no está reservado para tu ordenador', 409);
 }
 
 async function workerCan(engine) {
@@ -270,7 +310,9 @@ export async function submitResult(id, file, body) {
 export async function failScan(id, body) {
   const scan = await lockedScan(id);
   const detail = typeof body?.error === 'string' && body.error.trim() ? body.error.trim().slice(0, 300) : '';
-  const reason = scan.engine === 'real'
+  const reason = body?.discarded
+    ? 'Descartado al revisarlo en tu ordenador. Vuelve a escanear el plato (vuelta lenta, buena luz y el plato entero).'
+    : scan.engine === 'real'
     ? `Tu ordenador no pudo crear el 3D${detail ? `: ${detail}` : '. Graba otra vuelta más despacio, con buena luz y el plato entero.'}`
     : scan.engine === 'ia'
     ? `Tu ordenador no pudo crear el 3D desde la foto${detail ? `: ${detail}` : '. Prueba con otra foto del plato entero y con buena luz.'}`

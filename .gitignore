@@ -18,3 +18,6 @@ __pycache__/
 # COLMAP (3D real): se descarga en el ordenador con instalar.bat
 workers/reconstruction/colmap/
 workers/reconstruction/prueba-real/
+
+# Registro de la app del motor 3D
+workers/reconstruction/app.log
