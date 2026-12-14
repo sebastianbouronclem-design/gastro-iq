@@ -59,8 +59,20 @@ def centros_camaras(ruta):
             continue
         qw, qx, qy, qz, tx, ty, tz = map(float, p[1:8])
         R = trimesh.transformations.quaternion_matrix([qw, qx, qy, qz])[:3, :3]
-        centros.append(-R.T @ np.array([tx, ty, tz]))
-    return np.array(centros)
+        centros.append(np.r_[-R.T @ np.array([tx, ty, tz]), R.T @ np.array([0.0, 0.0, 1.0])])
+    return np.array(centros).reshape(-1, 6)
+
+
+def punto_mirado(cams):
+    """Punto más cercano a todos los ejes de vista (las cámaras giran alrededor del plato)."""
+    A = np.zeros((3, 3))
+    b = np.zeros(3)
+    for c, d in zip(cams[:, :3], cams[:, 3:]):
+        d = d / np.linalg.norm(d)
+        P = np.eye(3) - np.outer(d, d)
+        A += P
+        b += P @ c
+    return np.linalg.lstsq(A, b, rcond=None)[0]
 
 
 def leer_ply_texturizado(ruta):
@@ -125,6 +137,27 @@ def quedarse(mesh, uv, mascara):
     return mesh, (uv[mascara] if uv is not None else None)
 
 
+def borde_del_plato(pts, centro, umbral, diag):
+    """Recorre anillos desde el centro: el plato sobresale; el borde es donde la altura mediana
+    vuelve al nivel de la mesa en dos anillos seguidos."""
+    r = np.linalg.norm(pts[:, [0, 2]] - centro, axis=1)
+    y = pts[:, 1]
+    paso = diag * 0.004
+    visto, bajos = False, 0
+    for k in range(1, int(0.5 * diag / paso)):
+        sel = (r >= (k - 1) * paso) & (r < k * paso)
+        if sel.sum() < 20:
+            continue
+        med = float(np.median(y[sel]))
+        if med > 3 * umbral:
+            visto, bajos = True, 0
+        elif visto and med < 1.5 * umbral:
+            bajos += 1
+            if bajos >= 2:
+                return (k - 2) * paso * 1.05
+    return None
+
+
 def limpiar(entrada, salida, camaras=None):
     mesh, uv, textura = cargar(entrada)
     if uv is not None:
@@ -138,14 +171,21 @@ def limpiar(entrada, salida, camaras=None):
     # aunque el plato tenga más vértices (una malla fina en el plato y gruesa en la mesa).
     muestras, _ = trimesh.sample.sample_surface(mesh, 30000, seed=5)
     n, d, frac = plano_mesa(muestras, umbral)
-    log(f"mesa encontrada ({frac:.0%} de la superficie)")
+    # El umbral inicial depende del tamaño de toda la escena y puede superar la altura del plato
+    # (unos 2 cm). Se ajusta al grosor real de la mesa: el ruido de los puntos que caen en ella.
+    cerca = np.abs(muestras @ n + d)
+    cerca = cerca[cerca < umbral]
+    if len(cerca) > 100:
+        ruido = 1.4826 * float(np.median(cerca))
+        umbral = max(min(umbral, 4 * ruido), diag * 0.0008)
+    log(f"mesa encontrada ({frac:.0%} de la superficie), margen {umbral / diag:.4f} de la escena")
 
     # «Arriba» es el lado de la mesa donde están las cámaras (si se conocen); si no, el lado
     # con más superficie cerca del centro de la escena (el plato sobresale de la mesa).
     dist = v @ n + d
-    cams = centros_camaras(camaras) if camaras else np.empty((0, 3))
+    cams = centros_camaras(camaras) if camaras else np.empty((0, 6))
     if len(cams):
-        arriba = np.median(cams @ n + d) > 0
+        arriba = np.median(cams[:, :3] @ n + d) > 0
         log(f"orientación por {len(cams)} cámaras")
     else:
         arriba = (dist > 3 * umbral).sum() >= (dist < -3 * umbral).sum()
@@ -166,9 +206,25 @@ def limpiar(entrada, salida, camaras=None):
     alto = pts[pts[:, 1] > 2 * umbral]
     if len(alto) < 200:
         raise RuntimeError("No se distingue el plato de la mesa. Graba más cerca y con el plato entero en el encuadre.")
-    xz = alto[:, [0, 2]]
-    centro = np.median(xz, axis=0)
-    radio = float(np.percentile(np.linalg.norm(xz - centro, axis=1), 99)) * 1.08
+    # Centro: el punto al que miran las cámaras (se graba dando la vuelta al plato); si no se
+    # conocen, la mediana de lo que sobresale. Borde: donde la altura mediana vuelve a la mesa.
+    if len(cams):
+        centro = (R[:3, :3] @ punto_mirado(cams))[[0, 2]]
+    else:
+        centro = np.median(alto[:, [0, 2]], axis=0)
+    radio = None
+    for _ in range(2):
+        radio_nuevo = borde_del_plato(pts, centro, umbral, diag)
+        if radio_nuevo is None:
+            break
+        radio = radio_nuevo
+        dentro_r = alto[np.linalg.norm(alto[:, [0, 2]] - centro, axis=1) <= radio]
+        if len(dentro_r) > 200:
+            centro = np.median(dentro_r[:, [0, 2]], axis=0)
+    if radio is None:
+        xz = alto[:, [0, 2]]
+        radio = float(np.percentile(np.linalg.norm(xz - centro, axis=1), 99)) * 1.08
+    log(f"plato de radio {radio / diag:.3f} de la escena")
     horiz = np.linalg.norm(v[:, [0, 2]] - centro, axis=1)
 
     caras = mesh.faces

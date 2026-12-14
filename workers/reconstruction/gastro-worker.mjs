@@ -68,7 +68,7 @@ const cfg = {
   pollSeconds: Number(process.env.POLL_SECONDS) || 5,
   // Fotogrametría: COLMAP 4 (instalar.bat lo deja en la carpeta colmap)
   colmap: process.env.COLMAP || join(here, 'colmap', 'bin', process.platform === 'win32' ? 'colmap.exe' : 'colmap'),
-  denseSize: Number(process.env.DENSO_MAX) || 1600,
+  denseSize: Number(process.env.DENSO_MAX) || 1200,
   // IA (TripoSR): la instala instalar.bat en la carpeta ia\venv
   iaPython: process.env.IA_PYTHON || join(here, 'ia', 'venv', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python'),
   iaScript: process.env.IA_SCRIPT || join(here, 'ia', 'generar.py'),
@@ -202,9 +202,9 @@ async function photogrammetry(imagesDir, dir) {
   for (const m of models) { const size = (await readFile(join(sparse, m, 'images.bin'))).length; if (size > bestSize) { bestSize = size; model = m; } }
   const sparseModel = join(sparse, model);
   await colmap('4/8 corrigiendo las fotos', ['image_undistorter', '--image_path', imagesDir, '--input_path', sparseModel, '--output_path', dense, '--output_type', 'COLMAP', '--max_image_size', String(cfg.denseSize)]);
-  await colmap('5/8 profundidad de cada foto (GPU)', ['patch_match_stereo', '--workspace_path', dense, '--workspace_format', 'COLMAP', '--PatchMatchStereo.geom_consistency', 'true', '--PatchMatchStereo.max_image_size', String(cfg.denseSize)]);
-  await colmap('6/8 nube de puntos', ['stereo_fusion', '--workspace_path', dense, '--workspace_format', 'COLMAP', '--input_type', 'geometric', '--output_path', join(dense, 'fused.ply')]);
-  await colmap('7/8 superficie', ['poisson_mesher', '--input_path', join(dense, 'fused.ply'), '--output_path', join(dense, 'meshed.ply'), '--PoissonMeshing.depth', '11']);
+  await colmap('5/8 profundidad de cada foto (GPU)', ['patch_match_stereo', '--workspace_path', dense, '--workspace_format', 'COLMAP', '--PatchMatchStereo.geom_consistency', 'true', '--PatchMatchStereo.max_image_size', String(cfg.denseSize), '--PatchMatchStereo.num_iterations', '3']);
+  await colmap('6/8 nube de puntos', ['stereo_fusion', '--workspace_path', dense, '--workspace_format', 'COLMAP', '--input_type', 'geometric', '--StereoFusion.min_num_pixels', '3', '--output_path', join(dense, 'fused.ply')]);
+  await colmap('7/8 superficie', ['poisson_mesher', '--input_path', join(dense, 'fused.ply'), '--output_path', join(dense, 'meshed.ply'), '--PoissonMeshing.depth', '11', '--PoissonMeshing.trim', '5']);
   await colmap('7/8 aligerando la superficie', ['mesh_simplifier', '--input_path', join(dense, 'meshed.ply'), '--output_path', join(dense, 'meshed-ligero.ply'), '--MeshSimplification.target_face_ratio', '0.25']);
   await colmap('8/8 textura con los colores reales', ['mesh_texturer', '--workspace_path', dense, '--input_path', join(dense, 'meshed-ligero.ply'), '--output_path', textured, '--output_type', 'TXT']);
   await colmap('cámaras en texto', ['model_converter', '--input_path', sparseModel, '--output_path', ws, '--output_type', 'TXT']);

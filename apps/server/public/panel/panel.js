@@ -845,7 +845,7 @@ async function renderScan(dish) {
 
   async function finished(r) {
     const how = r.engine === 'real'
-      ? `Tu ordenador está creando el 3D real con las ${r.frames} imágenes (suele tardar entre 5 y 15 minutos)`
+      ? `Tu ordenador está creando el 3D real con las ${r.frames} imágenes (unos 15 minutos)`
       : `Tu ordenador está creando el 3D con IA${r.frames > 1 ? ` usando la mejor de las ${r.frames} imágenes` : ''} (menos de un minuto)`;
     const tip = r.engine === 'ia' && r.frames > 1 && r.frames < 20 ? ' Para un 3D fiel al plato, graba un vídeo dando una vuelta (20 imágenes o más).' : '';
     const done = notice('ok', `Listo. ${how} y aparecerá solo en la carta.${tip}${worker?.online ? '' : ' Ahora mismo tu ordenador no está conectado: se hará en cuanto abras iniciar.bat.'}`);
@@ -883,7 +883,7 @@ async function renderScan(dish) {
       el('ul', { class: 'tips' },
         el('li', { text: 'Vídeo: plato quieto sobre la mesa, buena luz, una vuelta completa y despacio, a unos 40-60 cm y un poco desde arriba.' }),
         el('li', { text: 'Que se vea siempre el plato entero, sin tapar con la mano. No uses zoom.' }),
-        el('li', { text: 'Con 20 o más imágenes se hace un 3D real (5-15 min); con menos, IA (menos de un minuto).' }),
+        el('li', { text: 'Con 20 o más imágenes se hace un 3D real (unos 15 min); con menos, IA (menos de un minuto).' }),
         el('li', { text: worker?.online ? `Tu ordenador: conectado (${worker.machine?.engine || 'IA'}).` : 'Tu ordenador no está conectado ahora: se hará cuando abras iniciar.bat.' })),
       reuse ? el('div', { class: 'row' }, reuse) : null),
     advanced ? el('button', { class: 'btn ghost small', type: 'button', text: 'Grabar una vuelta con Meshroom o KIRI (avanzado)', onclick: () => renderRecording(dish) }) : null,

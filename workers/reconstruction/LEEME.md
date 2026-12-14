@@ -13,7 +13,7 @@ Tu ordenador (este programa):
 Gastro IQ: lo ajusta al tamaño del plato y lo pone en la carta («3D creado con IA» solo si es de IA).
 ```
 
-- **3D real: COLMAP 4** (licencia BSD). Reconstruye el plato tal como es a partir de 20-60 imágenes de una vuelta alrededor. Con la RTX 3070 tarda unos 5-15 minutos.
+- **3D real: COLMAP 4** (licencia BSD). Reconstruye el plato tal como es a partir de 20-60 imágenes de una vuelta alrededor. Con la RTX 3070: unos 14 minutos con 40 imágenes (medido).
 - **IA: TripoSR** (Tripo AI y Stability AI, licencia MIT). Unos segundos, pero la parte que no se ve la deduce: convincente, no exacto.
 
 ## Requisitos
@@ -70,6 +70,7 @@ Más fiel pero mucho más pesado (descarga de unos 10 GB y 10-40 minutos por pla
 ## Para desarrolladores
 
 - `node gastro-worker.mjs --prueba` comprueba conexión, IA y GPU; `--una-vez` procesa como mucho un trabajo; `--modelo-ejemplo` entrega un modelo de ejemplo sin IA.
+- `probar-real.bat` reconstruye las fotos de `prueba-real\fotos` sin pasar por el panel y deja `prueba-real\resultado.glb`.
 - `ia/limpiar_escena.py` recibe la malla con textura de COLMAP, encuentra la mesa (plano con más superficie), orienta el plato con las cámaras (arriba es donde estaban), recorta el plato, quita restos sueltos y exporta GLB con la textura.
 - `ia/generar.py` envuelve TripoSR (`ia/tsr`, copia del código oficial con licencia MIT; `torchmcubes` sustituido por scikit-image para no compilar nada en Windows).
 - `ia/requirements-windows.txt` fija versiones con paquetes precompilados para Windows y Python 3.11. PyTorch 2.5.1 con CUDA 12.4 se instala desde download.pytorch.org.
