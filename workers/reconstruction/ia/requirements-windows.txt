@@ -130,7 +130,7 @@ scipy==1.17.1
     #   pymatting
     #   rembg
     #   scikit-image
-sympy==1.14.0
+sympy==1.13.1  # la exige torch 2.5.1
     # via onnxruntime
 tifffile==2026.3.3
     # via scikit-image

@@ -14,6 +14,9 @@ import json
 import os
 import sys
 import time
+import warnings
+
+warnings.filterwarnings("ignore")  # avisos internos de PyTorch/transformers que no afectan al resultado
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -21,6 +24,8 @@ sys.path.insert(0, HERE)
 os.environ.setdefault("HF_HOME", os.path.join(HERE, "modelos"))
 os.environ.setdefault("U2NET_HOME", os.path.join(HERE, "modelos", "u2net"))
 os.environ.setdefault("HF_HUB_DISABLE_TELEMETRY", "1")
+os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
+os.environ.setdefault("TRANSFORMERS_VERBOSITY", "error")
 
 MODEL_REPO = "stabilityai/TripoSR"
 DINO_REPO = "facebook/dino-vitb16"
@@ -71,6 +76,39 @@ def descargar():
     return 0
 
 
+def nivelar(mesh, np, trimesh):
+    """Pone el plato recto: la foto suele tomarse desde arriba en ángulo y TripoSR lo reconstruye inclinado.
+    El eje de menor extensión de un plato es la vertical; solo se corrige si está cerca de +Y (< 40°)
+    y el objeto es claramente más ancho que alto (así no se tumba un vaso o una copa)."""
+    pts, _ = trimesh.sample.sample_surface(mesh, 20000, seed=1)
+    w, v = np.linalg.eigh(np.cov((pts - pts.mean(0)).T))
+    up = v[:, 0] if v[1, 0] >= 0 else -v[:, 0]
+    ang = float(np.degrees(np.arccos(np.clip(up[1], -1, 1))))
+    if ang < 40 and w[0] < 0.6 * w[1]:
+        mesh.apply_transform(trimesh.geometry.align_vectors(up, [0, 1, 0]))
+        return ang
+    return 0.0
+
+
+def limpiar_manchas(mesh, np):
+    """Vértices sueltos mucho más oscuros que sus vecinos (restos del fondo): toman el color de alrededor."""
+    vc = np.asarray(mesh.visual.vertex_colors).astype(np.float64)
+    lumw = np.array([0.2126, 0.7152, 0.0722]) / 255.0
+    for _ in range(2):
+        media = np.array([vc[n, :3].mean(0) if len(n) else vc[i, :3] for i, n in enumerate(mesh.vertex_neighbors)])
+        malos = (vc[:, :3] @ lumw) < (media @ lumw) * 0.5
+        vc[malos, :3] = media[malos]
+    mesh.visual.vertex_colors = vc.astype(np.uint8)
+
+
+def colores_lineales(mesh, np):
+    """glTF guarda los colores por vértice en espacio lineal; sin esto se ven pálidos."""
+    vc = np.asarray(mesh.visual.vertex_colors).astype(np.float64)
+    c = vc[:, :3] / 255.0
+    vc[:, :3] = np.round(np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4) * 255.0)
+    mesh.visual.vertex_colors = vc.astype(np.uint8)
+
+
 def generar(entrada, salida, resolucion):
     import numpy as np
     import rembg
@@ -111,6 +149,15 @@ def generar(entrada, salida, resolucion):
     if len(parts) > 1:
         mesh = max(parts, key=lambda m: len(m.faces))
     mesh = to_gradio_3d_orientation(mesh)
+    # Suavizado ligero que conserva el volumen: quita los «escalones» y picos de la reconstrucción.
+    colors = np.asarray(mesh.visual.vertex_colors).copy()
+    trimesh.smoothing.filter_taubin(mesh, lamb=0.5, nu=-0.53, iterations=10)
+    mesh.visual.vertex_colors = colors
+    angulo = nivelar(mesh, np, trimesh)
+    if angulo:
+        log(f"Plato enderezado {angulo:.0f}°")
+    limpiar_manchas(mesh, np)
+    colores_lineales(mesh, np)
     trimesh.repair.fix_normals(mesh)
     if len(mesh.faces) < 100:
         raise RuntimeError("La IA no encontró un plato claro en la foto. Prueba con una foto del plato entero, de frente y con buena luz.")
