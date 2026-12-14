@@ -3,16 +3,18 @@
 Crea, **gratis y en tu ordenador**, el 3D de los platos de tu carta.
 
 ```
-Panel (móvil u ordenador): pulsas «3D» en un plato → «Hacer foto» o «Fotos o vídeo»
-        │  (se sube y se procesa sola; al añadir un plato con foto también se pide solo)
+Panel (móvil u ordenador): pulsas «3D» en un plato → «Grabar vídeo» o «Subir vídeo o fotos»
+        │  (las fotos se sacan del vídeo y se suben mientras tanto)
         ▼
-Tu ordenador (este programa): recoge la foto → IA TripoSR → modelo 3D ligero → lo sube
-        │
+Tu ordenador (este programa):
+   · vídeo o 20+ fotos → 3D real con COLMAP (fotogrametría) → quita la mesa → modelo ligero
+   · una foto (o si lo anterior falla) → IA TripoSR → modelo aproximado
         ▼
-Gastro IQ: lo ajusta al tamaño real del plato y lo pone en la carta (marcado «3D creado con IA»).
+Gastro IQ: lo ajusta al tamaño del plato y lo pone en la carta («3D creado con IA» solo si es de IA).
 ```
 
-La IA es **TripoSR** (Tripo AI y Stability AI, licencia MIT: uso comercial permitido). Con una tarjeta NVIDIA tarda unos segundos por plato. La parte que no se ve en la foto la deduce la IA: el resultado es convincente, pero no exacto.
+- **3D real: COLMAP 4** (licencia BSD). Reconstruye el plato tal como es a partir de 20-60 imágenes de una vuelta alrededor. Con la RTX 3070 tarda unos 5-15 minutos.
+- **IA: TripoSR** (Tripo AI y Stability AI, licencia MIT). Unos segundos, pero la parte que no se ve la deduce: convincente, no exacto.
 
 ## Requisitos
 
@@ -31,13 +33,20 @@ La IA es **TripoSR** (Tripo AI y Stability AI, licencia MIT: uso comercial permi
 ## Uso
 
 - **Doble clic en `iniciar.bat`** y deja la ventana abierta.
-- En el panel, pulsa **3D** en un plato y elige **Hacer foto** (cámara) o **Fotos o vídeo** (galería o archivos: una foto, varias o un vídeo dando una vuelta). Se sube y se procesa sola; no hay que escribir medidas.
-- Con varias fotos o un vídeo (se sacan hasta 12 fotogramas), la IA elige la mejor (plato entero, centrado y nítido), crea el 3D con ella y esa imagen pasa a ser la foto del plato.
+- En el panel, pulsa **3D** en un plato y elige **Grabar vídeo** (cámara) o **Subir vídeo o fotos**. Se sube y se procesa sola; no hay que escribir medidas.
+- De un vídeo se sacan unas 2 imágenes por segundo (hasta 48, a 1440 px) y se van subiendo por tandas mientras se sacan: un vídeo de 30 s queda subido en segundos con buena conexión.
+- Con menos de 20 imágenes, la IA elige la mejor (plato entero, centrado y nítido) y esa imagen pasa a ser la foto del plato.
 - Tamaño para la realidad aumentada: el que ya tenga el plato o «Normal» (26 cm). Se puede cambiar con un toque (Pequeño 18 · Normal 26 · Grande 30 cm).
 - Al añadir un plato nuevo con foto, el 3D se pide solo.
 - Si el ordenador está apagado, los trabajos esperan en cola.
 
-## Consejos para la foto
+## Consejos para el vídeo
+
+- Plato quieto sobre la mesa, buena luz y sin flash. Una vuelta completa y lenta (unos 30 s), a 40-60 cm y un poco desde arriba.
+- Que se vea siempre el plato entero; no lo tapes con la mano ni uses zoom.
+- Evita superficies muy brillantes o reflejos fuertes: la fotogrametría necesita detalle que se repita en varias imágenes.
+
+## Consejos para la foto (IA)
 
 - El plato **entero**, de frente y un poco desde arriba (unos 30-45°), con buena luz y sin flash.
 - Fondo despejado: la IA quita el fondo, pero funciona mejor si el plato destaca.
@@ -50,6 +59,8 @@ La IA es **TripoSR** (Tripo AI y Stability AI, licencia MIT: uso comercial permi
 | `probar.bat`: «No se detecta la tarjeta NVIDIA» | Actualiza los drivers de NVIDIA (app NVIDIA o nvidia.com) y vuelve a probar |
 | `instalar.bat` falla a mitad | Revisa la conexión y ábrelo de nuevo: no repite lo ya instalado |
 | «La IA no encontró un plato claro en la foto» | Otra foto con el plato entero, más luz y fondo más limpio |
+| «No se pudo situar la cámara en las fotos» o el 3D real falla | Se hace con IA automáticamente; para el 3D real, graba otra vuelta más lenta y con más luz |
+| «No se distingue el plato de la mesa» | Graba más cerca, con el plato entero en el encuadre y una mesa que no sea del mismo color |
 | «Gastro IQ rechaza la clave del ordenador» | Genera una clave nueva en el panel y cámbiala en `.env` |
 
 ## Opcional: Meshroom (grabar una vuelta)
@@ -59,6 +70,7 @@ Más fiel pero mucho más pesado (descarga de unos 10 GB y 10-40 minutos por pla
 ## Para desarrolladores
 
 - `node gastro-worker.mjs --prueba` comprueba conexión, IA y GPU; `--una-vez` procesa como mucho un trabajo; `--modelo-ejemplo` entrega un modelo de ejemplo sin IA.
+- `ia/limpiar_escena.py` recibe la malla con textura de COLMAP, encuentra la mesa (plano con más superficie), orienta el plato con las cámaras (arriba es donde estaban), recorta el plato, quita restos sueltos y exporta GLB con la textura.
 - `ia/generar.py` envuelve TripoSR (`ia/tsr`, copia del código oficial con licencia MIT; `torchmcubes` sustituido por scikit-image para no compilar nada en Windows).
 - `ia/requirements-windows.txt` fija versiones con paquetes precompilados para Windows y Python 3.11. PyTorch 2.5.1 con CUDA 12.4 se instala desde download.pytorch.org.
 - `IA_PYTHON` / `IA_SCRIPT` permiten usar otro Python o un script simulado en pruebas.

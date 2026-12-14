@@ -15,3 +15,5 @@ workers/reconstruction/ia/python/
 workers/reconstruction/ia/cache/
 workers/reconstruction/ia/modelos/
 __pycache__/
+# COLMAP (3D real): se descarga en el ordenador con instalar.bat
+workers/reconstruction/colmap/

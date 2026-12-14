@@ -4,8 +4,10 @@
  *
  * Se ejecuta en tu ordenador (Windows o Linux con GPU NVIDIA). Cada pocos segundos pregunta a
  * Gastro IQ si hay trabajos de 3D; si los hay:
- *   - «3D desde la foto» (principal): TripoSR (IA, licencia MIT) convierte la foto del plato en un modelo.
- *   - «Vuelta grabada» (opcional): Meshroom (fotogrametría, MPL-2.0) con las fotos de la grabación.
+ *   - «3D real» (vídeo o 20+ fotos): COLMAP (fotogrametría, licencia BSD) reconstruye forma y textura
+ *     reales; después se quita la mesa y se deja el plato recto. Si falla, se usa la IA con la mejor foto.
+ *   - «3D desde la foto» (1 foto o pocas): TripoSR (IA, licencia MIT); la carta indica que es aproximado.
+ *   - Meshroom (opcional, avanzado) para grabaciones enviadas como «Mi ordenador».
  * Después aligera el modelo para móvil y lo sube a Gastro IQ, que lo ajusta al tamaño real del plato
  * y lo pone en la carta.
  *
@@ -62,7 +64,10 @@ const cfg = {
   texture: Number(process.env.TEXTURE_SIZE) || 2048,
   up: process.env.MODEL_UP === 'z' ? 'z' : 'y',
   keepFiles: process.env.KEEP_FILES === '1',
-  pollSeconds: Number(process.env.POLL_SECONDS) || 20,
+  pollSeconds: Number(process.env.POLL_SECONDS) || 5,
+  // Fotogrametría: COLMAP 4 (instalar.bat lo deja en la carpeta colmap)
+  colmap: process.env.COLMAP || join(here, 'colmap', 'bin', process.platform === 'win32' ? 'colmap.exe' : 'colmap'),
+  denseSize: Number(process.env.DENSO_MAX) || 1600,
   // IA (TripoSR): la instala instalar.bat en la carpeta ia\venv
   iaPython: process.env.IA_PYTHON || join(here, 'ia', 'venv', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python'),
   iaScript: process.env.IA_SCRIPT || join(here, 'ia', 'generar.py'),
@@ -77,7 +82,9 @@ const meshroomOk = Boolean(cfg.meshroom) && existsSync(cfg.meshroom);
 // IA_PYTHON puede ser una ruta (lo normal: ia\venv) o un comando del PATH (desarrollo).
 const iaOk = (/[\\/]/.test(cfg.iaPython) ? existsSync(cfg.iaPython) : true) && existsSync(cfg.iaScript);
 // Trabajos que acepta este ordenador: la IA si está instalada; Meshroom solo si está configurado.
-const engines = FAKE ? ['ia', 'local'] : [iaOk && 'ia', meshroomOk && 'local'].filter(Boolean);
+const colmapOk = (/[\\/]/.test(cfg.colmap) ? existsSync(cfg.colmap) : true);
+// «real» necesita COLMAP y el Python de la IA (para quitar la mesa y como respaldo).
+const engines = FAKE ? ['ia', 'local', 'real'] : [iaOk && 'ia', colmapOk && iaOk && 'real', meshroomOk && 'local'].filter(Boolean);
 if (!FAKE && !CHECK && !engines.length) fail('No está instalada la IA. Abre instalar.bat (y, si quieres usar Meshroom, configura MESHROOM_BATCH en .env).');
 
 /* ---------- API de Gastro IQ ---------- */
@@ -102,17 +109,17 @@ async function api(path, { method = 'GET', body, json } = {}) {
 }
 
 async function heartbeat() {
-  await api('/api/worker/heartbeat', { method: 'POST', json: { name: hostname(), engine: FAKE ? 'prueba' : engineLabel(), version: VERSION } }).catch(() => {});
+  await api('/api/worker/heartbeat', { method: 'POST', json: { name: hostname(), engine: FAKE ? 'prueba' : engineLabel(), engines, version: VERSION } }).catch(() => {});
 }
 
 /* ---------- Procesado ---------- */
 
-const engineLabel = () => [engines.includes('ia') && 'IA (TripoSR)', engines.includes('local') && 'Meshroom'].filter(Boolean).join(' + ') || 'sin motor';
+const engineLabel = () => [engines.includes('real') && '3D real (COLMAP)', engines.includes('ia') && 'IA (TripoSR)', engines.includes('local') && 'Meshroom'].filter(Boolean).join(' + ') || 'sin motor';
 
-function run(cmd, argv, cwd, label = 'Meshroom') {
+function run(cmd, argv, cwd, label = 'Meshroom', env = process.env) {
   return new Promise((resolveRun, reject) => {
     log(`▶ ${cmd} ${argv.join(' ')}`);
-    const child = spawn(cmd, argv, { cwd, windowsHide: true });
+    const child = spawn(cmd, argv, { cwd, windowsHide: true, env });
     let tail = '';
     const onData = (d) => {
       const text = d.toString();
@@ -157,6 +164,58 @@ async function optimize(glb) {
   return io.writeBinary(doc);
 }
 
+async function aiFromPhotos(photos, outDir) {
+  const glbPath = join(outDir, 'plato-ia.glb');
+  const started = Date.now();
+  log(photos.length > 1 ? `🤖 eligiendo la mejor de ${photos.length} fotos y creando el 3D con IA (TripoSR)…` : '🤖 generando el 3D desde la foto con IA (TripoSR)…');
+  const out = await run(cfg.iaPython, [cfg.iaScript, '--entrada', ...photos, '--salida', glbPath, '--resolucion', String(cfg.iaResolution)], dirname(cfg.iaScript), 'La IA');
+  const best = Number(/ELEGIDA=(\d+)/.exec(out || '')?.[1] ?? 0);
+  log(`  IA terminó en ${Math.round((Date.now() - started) / 1000)} s${photos.length > 1 ? ` (usó la foto ${best + 1})` : ''}`);
+  return { glb: await optimize(new Uint8Array(await readFile(glbPath))), bestFrame: best };
+}
+
+/** Fotogrametría con COLMAP 4: fotos → cámaras → nube densa → malla → textura → solo el plato. */
+async function photogrammetry(imagesDir, dir) {
+  const ws = join(dir, 'colmap');
+  const db = join(ws, 'database.db');
+  const sparse = join(ws, 'sparse');
+  const dense = join(ws, 'dense');
+  const textured = join(dense, 'textured');
+  for (const d of [ws, sparse, dense, textured]) await mkdir(d, { recursive: true });
+  const bin = dirname(cfg.colmap);
+  const env = { ...process.env, PATH: `${bin}${process.platform === 'win32' ? ';' : ':'}${process.env.PATH}`, QT_PLUGIN_PATH: join(bin, '..', 'plugins'), QT_QPA_PLATFORM: 'offscreen' };
+  const colmap = async (title, args) => {
+    const t0 = Date.now();
+    log(`📐 ${title}…`);
+    await run(cfg.colmap, args, ws, 'COLMAP', env);
+    log(`  ${title}: ${Math.round((Date.now() - t0) / 1000)} s`);
+  };
+  const started = Date.now();
+  await colmap('1/8 puntos clave de cada foto', ['feature_extractor', '--database_path', db, '--image_path', imagesDir, '--ImageReader.single_camera', '1', '--ImageReader.camera_model', 'SIMPLE_RADIAL']);
+  await colmap('2/8 relacionando las fotos', ['exhaustive_matcher', '--database_path', db]);
+  await colmap('3/8 situando la cámara de cada foto', ['mapper', '--database_path', db, '--image_path', imagesDir, '--output_path', sparse]);
+  // Si salen varios modelos, el que más fotos tiene.
+  const models = (await readdir(sparse)).filter((m) => existsSync(join(sparse, m, 'images.bin')));
+  if (!models.length) throw new Error('No se pudo situar la cámara en las fotos (poco movimiento, poca luz o fotos borrosas).');
+  let model = models[0]; let bestSize = 0;
+  for (const m of models) { const size = (await readFile(join(sparse, m, 'images.bin'))).length; if (size > bestSize) { bestSize = size; model = m; } }
+  const sparseModel = join(sparse, model);
+  await colmap('4/8 corrigiendo las fotos', ['image_undistorter', '--image_path', imagesDir, '--input_path', sparseModel, '--output_path', dense, '--output_type', 'COLMAP', '--max_image_size', String(cfg.denseSize)]);
+  await colmap('5/8 profundidad de cada foto (GPU)', ['patch_match_stereo', '--workspace_path', dense, '--workspace_format', 'COLMAP', '--PatchMatchStereo.geom_consistency', 'true', '--PatchMatchStereo.max_image_size', String(cfg.denseSize)]);
+  await colmap('6/8 nube de puntos', ['stereo_fusion', '--workspace_path', dense, '--workspace_format', 'COLMAP', '--input_type', 'geometric', '--output_path', join(dense, 'fused.ply')]);
+  await colmap('7/8 superficie', ['poisson_mesher', '--input_path', join(dense, 'fused.ply'), '--output_path', join(dense, 'meshed.ply'), '--PoissonMeshing.depth', '11']);
+  await colmap('7/8 aligerando la superficie', ['mesh_simplifier', '--input_path', join(dense, 'meshed.ply'), '--output_path', join(dense, 'meshed-ligero.ply'), '--MeshSimplification.target_face_ratio', '0.25']);
+  await colmap('8/8 textura con los colores reales', ['mesh_texturer', '--workspace_path', dense, '--input_path', join(dense, 'meshed-ligero.ply'), '--output_path', textured, '--output_type', 'TXT']);
+  await colmap('cámaras en texto', ['model_converter', '--input_path', sparseModel, '--output_path', ws, '--output_type', 'TXT']);
+  const mesh = existsSync(join(textured, 'mesh.ply')) ? join(textured, 'mesh.ply') : await findFile(textured, /\.(obj|ply)$/i);
+  if (!mesh) throw new Error(`COLMAP no generó la malla con textura (contenido de ${textured}: ${(await readdir(textured)).join(', ') || 'vacío'})`);
+  const glbPath = join(dir, 'plato-real.glb');
+  log('✂ quitando la mesa y enderezando el plato…');
+  await run(cfg.iaPython, [join(dirname(cfg.iaScript), 'limpiar_escena.py'), '--entrada', mesh, '--salida', glbPath, '--camaras', join(ws, 'images.txt')], dirname(cfg.iaScript), 'La limpieza');
+  log(`  fotogrametría completa en ${Math.round((Date.now() - started) / 60000)} min`);
+  return optimize(new Uint8Array(await readFile(glbPath)));
+}
+
 async function reconstruct(scan, dir) {
   const imagesDir = join(dir, 'fotos');
   const outDir = join(dir, 'salida');
@@ -164,7 +223,7 @@ async function reconstruct(scan, dir) {
   await mkdir(imagesDir, { recursive: true });
   await mkdir(outDir, { recursive: true });
 
-  log(scan.engine === 'ia' ? '⬇ descargando la foto del plato…' : `⬇ descargando ${scan.frames} fotos…`);
+  log(scan.frames === 1 ? '⬇ descargando la foto del plato…' : `⬇ descargando ${scan.frames} fotos…`);
   const res = await api(`/api/worker/scans/${scan.id}/frames.zip`);
   if (!res.ok) throw new Error(`No se pudieron descargar las fotos (${res.status})`);
   const files = unzipSync(new Uint8Array(await res.arrayBuffer()));
@@ -175,15 +234,21 @@ async function reconstruct(scan, dir) {
     return readFile(resolve(here, '../../apps/carta-lab/models/postre.glb'));
   }
 
+  if (scan.engine === 'real') {
+    try {
+      return { glb: await photogrammetry(imagesDir, dir), engineUsed: 'real' };
+    } catch (err) {
+      log(`⚠ la fotogrametría no salió (${err.message.split('\n')[0]}). Se usa la IA con la mejor foto.`);
+      const all = (await readdir(imagesDir)).sort().map((f) => join(imagesDir, f));
+      const pick = all.length <= 12 ? all : Array.from({ length: 12 }, (_, i) => all[Math.floor(((i + 0.5) * all.length) / 12)]);
+      const out = await aiFromPhotos(pick, outDir);
+      return { ...out, bestFrame: all.indexOf(pick[out.bestFrame]), engineUsed: 'ia', note: 'fotogrametría fallida' };
+    }
+  }
+
   if (scan.engine === 'ia') {
     const photos = (await readdir(imagesDir)).sort().map((f) => join(imagesDir, f));
-    const glbPath = join(outDir, 'plato.glb');
-    const started = Date.now();
-    log(photos.length > 1 ? `🤖 eligiendo la mejor de ${photos.length} fotos y creando el 3D con IA (TripoSR)…` : '🤖 generando el 3D desde la foto con IA (TripoSR)…');
-    const out = await run(cfg.iaPython, [cfg.iaScript, '--entrada', ...photos, '--salida', glbPath, '--resolucion', String(cfg.iaResolution)], dirname(cfg.iaScript), 'La IA');
-    const best = Number(/ELEGIDA=(\d+)/.exec(out || '')?.[1] ?? 0);
-    log(`  IA terminó en ${Math.round((Date.now() - started) / 1000)} s${photos.length > 1 ? ` (usó la foto ${best + 1})` : ''}`);
-    return { glb: await optimize(new Uint8Array(await readFile(glbPath))), bestFrame: best };
+    return { ...await aiFromPhotos(photos, outDir), engineUsed: 'ia' };
   }
 
   const argv = cfg.meshroomArgs.split(/\s+/).filter(Boolean)
@@ -204,9 +269,8 @@ async function processNext() {
   if (res.status === 204) return false;
   if (!res.ok) throw new Error(`Gastro IQ respondió ${res.status} al pedir trabajo`);
   const scan = await res.json();
-  log(scan.engine === 'ia'
-    ? `📦 trabajo #${scan.id}: «${scan.dishName}» (3D desde la foto, ${scan.widthCm} cm)`
-    : `📦 escaneo #${scan.id}: «${scan.dishName}» (${scan.frames} fotos, ${scan.widthCm} cm)`);
+  const kind = { ia: '3D desde la foto con IA', real: '3D real (fotogrametría)', local: 'Meshroom' }[scan.engine] || scan.engine;
+  log(`📦 trabajo #${scan.id}: «${scan.dishName}» · ${kind} · ${scan.frames} foto${scan.frames === 1 ? '' : 's'} · ${scan.widthCm} cm`);
   const dir = join(cfg.workDir, `escaneo-${scan.id}`);
   await rm(dir, { recursive: true, force: true });
   try {
@@ -216,6 +280,7 @@ async function processNext() {
     form.set('model', new Blob([glb], { type: 'model/gltf-binary' }), `escaneo-${scan.id}.glb`);
     form.set('up', scan.engine === 'ia' ? 'y' : cfg.up); // la IA ya entrega +Y arriba
     if (Number.isInteger(out?.bestFrame)) form.set('bestFrame', String(out.bestFrame)); // la foto que usó la IA
+    if (out?.engineUsed) form.set('engineUsed', out.engineUsed); // «real» o «ia» (respaldo)
     log(`⬆ subiendo modelo (${(glb.length / 1048576).toFixed(1)} MB)…`);
     const up = await api(`/api/worker/scans/${scan.id}/result`, { method: 'POST', body: form });
     const body = await up.json().catch(() => ({}));
@@ -238,7 +303,7 @@ console.log(FAKE ? 'Motor: modelo de ejemplo (modo prueba)' : `Motor: ${engineLa
 console.log('Deja esta ventana abierta. Ctrl+C para salir.\n');
 await mkdir(cfg.workDir, { recursive: true });
 if (CHECK) {
-  const res = await api('/api/worker/heartbeat', { method: 'POST', json: { name: hostname(), engine: engineLabel(), version: VERSION } });
+  const res = await api('/api/worker/heartbeat', { method: 'POST', json: { name: hostname(), engine: engineLabel(), engines, version: VERSION } });
   if (!res.ok) fail(`Gastro IQ respondió ${res.status}`);
   const w = await res.json();
   console.log('✓ Conexión con Gastro IQ correcta. En el panel verás «Conectado ahora».');

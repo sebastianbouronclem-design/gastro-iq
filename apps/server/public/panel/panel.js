@@ -649,8 +649,8 @@ async function kiriStatus() {
   try { return await api('/api/admin/kiri'); } catch { return null; }
 }
 
-function scaledCanvas(source, w, h) {
-  const k = Math.min(1, FRAME_MAX_SIDE / Math.max(w, h));
+function scaledCanvas(source, w, h, maxSide = FRAME_MAX_SIDE) {
+  const k = Math.min(1, maxSide / Math.max(w, h));
   const c = document.createElement('canvas');
   c.width = Math.round(w * k); c.height = Math.round(h * k);
   c.getContext('2d').drawImage(source, 0, 0, c.width, c.height);
@@ -670,35 +670,76 @@ function workerLine(w) {
 
 /* ---------------- 3D: foto, varias fotos o vídeo (un paso) ---------------- */
 
-const IA_MAX_FRAMES = 12;
+const CAPTURE_MAX = 60;        // imágenes por plato (con 20+ se hace 3D real)
+const VIDEO_FRAMES = 48;       // fotogramas que se sacan de un vídeo
+const CAPTURE_SIDE = 1440;     // lado mayor de cada imagen subida (calidad suficiente y subida ligera)
+const BATCH = 8;               // imágenes por petición: se suben mientras se siguen sacando
 const PLATE_SIZES = [['Pequeño', 18], ['Normal', 26], ['Grande', 30]];
 
 async function imageToJpeg(file) {
   const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' }).catch(() => null);
   if (!bmp) throw new Error(`No se pudo leer «${file.name}». Usa fotos JPG, PNG o WebP.`);
-  const blob = await toJpeg(scaledCanvas(bmp, bmp.width, bmp.height));
+  const blob = await toJpeg(scaledCanvas(bmp, bmp.width, bmp.height, CAPTURE_SIDE));
   bmp.close?.();
   return blob;
 }
 
-// Fotogramas repartidos a lo largo del vídeo (la IA elige después el mejor).
-async function videoToFrames(file, n, onFrame) {
+/**
+ * Fotogramas repartidos a lo largo del vídeo. Se sacan reproduciéndolo rápido (mucho más ágil en el móvil
+ * que saltar de punto en punto); si el navegador no lo permite, se salta de punto en punto.
+ * Es un generador: cada fotograma se puede ir subiendo en cuanto sale.
+ */
+async function* videoFrames(file, n, onCount) {
   const v = document.createElement('video');
   v.muted = true; v.playsInline = true; v.preload = 'auto';
+  v.setAttribute('playsinline', ''); v.setAttribute('muted', '');
+  v.style.cssText = 'position:fixed;width:1px;height:1px;opacity:0;pointer-events:none;left:0;top:0';
   v.src = URL.createObjectURL(file);
+  document.body.append(v);
+  const grab = () => toJpeg(scaledCanvas(v, v.videoWidth, v.videoHeight, CAPTURE_SIDE));
   try {
     await new Promise((ok, ko) => { v.onloadeddata = ok; v.onerror = () => ko(new Error('formato')); });
-    const out = [];
-    for (let i = 0; i < n; i++) {
-      await new Promise((ok) => { v.onseeked = ok; v.currentTime = ((i + 0.5) * v.duration) / n; });
-      out.push(await toJpeg(scaledCanvas(v, v.videoWidth, v.videoHeight)));
-      onFrame?.(out.length);
+    n = Math.min(n, Math.max(20, Math.round(v.duration * 2))); // ~2 por segundo: sin fotogramas repetidos
+    onCount?.(n);
+    const times = Array.from({ length: n }, (_, i) => ((i + 0.5) * v.duration) / n);
+    let next = 0;
+    if ('requestVideoFrameCallback' in v) {
+      const ready = [];
+      let wake = null; let finished = false;
+      const onFrame = (_, meta) => {
+        if (next < n && meta.mediaTime >= times[next]) {
+          next += 1;
+          ready.push(grab());
+          wake?.();
+        }
+        if (next < n && !v.ended) v.requestVideoFrameCallback(onFrame);
+        else { finished = true; v.pause(); wake?.(); }
+      };
+      v.onended = () => { finished = true; wake?.(); };
+      v.requestVideoFrameCallback(onFrame);
+      v.playbackRate = 4;
+      await v.play();
+      let got = 0;
+      while (got < n) {
+        if (ready.length) { got += 1; yield await ready.shift(); continue; }
+        if (finished) break;
+        const stalled = await Promise.race([new Promise((r) => { wake = () => r(false); }), new Promise((r) => setTimeout(() => r(true), 8000))]);
+        wake = null;
+        if (stalled) break; // el móvil no reproduce: se sigue saltando de punto en punto
+      }
+      v.pause();
+      next = got;
     }
-    return out;
-  } catch {
-    throw new Error('Este navegador no puede leer ese vídeo. Prueba con fotos, o graba el vídeo con la cámara del móvil.');
+    for (let i = next; i < n; i++) {
+      await new Promise((ok) => { v.onseeked = ok; v.currentTime = times[i]; });
+      yield await grab();
+    }
+  } catch (err) {
+    if (err?.message === 'formato') throw new Error('Este navegador no puede leer ese vídeo. Prueba con fotos o graba el vídeo con la cámara del móvil.');
+    throw err;
   } finally {
     URL.revokeObjectURL(v.src);
+    v.remove();
   }
 }
 
@@ -717,17 +758,17 @@ async function renderScan(dish) {
     onclick: (e) => { widthCm = cm; sizeBtns.forEach((b) => b.setAttribute('aria-pressed', String(b === e.currentTarget))); },
   }));
 
-  const camInput = el('input', { type: 'file', accept: 'image/*', capture: 'environment', class: 'visually-hidden', id: 'scanCam' });
+  const camInput = el('input', { type: 'file', accept: 'video/*', capture: 'environment', class: 'visually-hidden', id: 'scanCam' });
   const fileInput = el('input', { type: 'file', accept: 'image/*,video/*', multiple: true, class: 'visually-hidden', id: 'scanFiles' });
-  const camBtn = el('label', { class: 'btn accent big-choice', for: 'scanCam' }, el('span', { class: 'big-ico', text: '📷' }), el('span', { text: 'Hacer foto' }));
-  const fileBtn = el('label', { class: 'btn big-choice', for: 'scanFiles' }, el('span', { class: 'big-ico', text: '🖼️' }), el('span', { text: 'Fotos o vídeo' }));
+  const camBtn = el('label', { class: 'btn accent big-choice', for: 'scanCam' }, el('span', { class: 'big-ico', text: '🎥' }), el('span', { text: 'Grabar vídeo' }));
+  const fileBtn = el('label', { class: 'btn big-choice', for: 'scanFiles' }, el('span', { class: 'big-ico', text: '🖼️' }), el('span', { text: 'Subir vídeo o fotos' }));
   const thumbs = el('div', { class: 'thumbs' });
   const status = el('p', { class: 'scan-count' });
   const bar = el('span');
   const progress = el('div', { class: 'progress', hidden: true }, bar);
   const msg = el('div');
   const reuse = dish.poster
-    ? el('button', { class: 'btn ghost small', type: 'button', text: 'Usar la foto que ya tiene', onclick: () => send([]) })
+    ? el('button', { class: 'btn ghost small', type: 'button', text: 'Usar la foto que ya tiene (IA)', onclick: () => send() })
     : null;
 
   const busy = (on) => {
@@ -736,69 +777,93 @@ async function renderScan(dish) {
     if (reuse) reuse.disabled = on;
   };
 
+  let expected = 0; // imágenes que se esperan (se ajusta al conocer la duración del vídeo)
+  // Todas las imágenes (de fotos o de vídeo), una a una, para subirlas en cuanto están listas.
+  async function* frameSource(list) {
+    const videos = list.filter((f) => f.type.startsWith('video/'));
+    const images = pickEvenly(list.filter((f) => !f.type.startsWith('video/')), CAPTURE_MAX);
+    for (const f of images) yield await imageToJpeg(f);
+    let room = CAPTURE_MAX - images.length;
+    expected = images.length;
+    for (let k = 0; k < videos.length && room > 0; k++) {
+      const n = Math.min(room, Math.max(20, Math.floor(VIDEO_FRAMES / videos.length)));
+      let real = n;
+      yield* videoFrames(videos[k], n, (c) => { real = c; expected += c; });
+      room -= real;
+    }
+  }
+
   async function prepare(files) {
     msg.replaceChildren();
     const list = [...files];
     if (!list.length) return;
     busy(true);
+    thumbs.replaceChildren();
+    progress.hidden = false; bar.style.width = '0%';
+    const isVideo = list.some((f) => f.type.startsWith('video/'));
+    expected = Math.min(CAPTURE_MAX, list.filter((f) => !f.type.startsWith('video/')).length + (isVideo ? VIDEO_FRAMES : 0));
+    let captureId = null; let made = 0; let sent = 0; let inflight = Promise.resolve();
+    const show = () => {
+      status.textContent = `${isVideo ? 'Sacando fotos del vídeo' : 'Preparando fotos'}: ${made}/${expected} · subidas ${sent}`;
+      bar.style.width = `${Math.round((sent / Math.max(expected, 1)) * 100)}%`;
+    };
+    const upload = (blobs) => {
+      const prev = inflight;
+      inflight = (async () => {
+        await prev;
+        const fd = new FormData();
+        blobs.forEach((b, i) => fd.append('fotos', b, `foto-${sent + i + 1}.jpg`));
+        await api(`/api/admin/capturas/${captureId}/fotos`, { method: 'POST', body: fd });
+        sent += blobs.length; show();
+      })();
+      inflight.catch(() => {}); // el error se recoge al esperar al final
+    };
     try {
-      const videos = list.filter((f) => f.type.startsWith('video/'));
-      const images = list.filter((f) => !f.type.startsWith('video/'));
-      const frames = [];
-      status.textContent = 'Preparando…';
-      for (const f of pickEvenly(images, IA_MAX_FRAMES)) frames.push(await imageToJpeg(f));
-      for (const v of videos) {
-        const room = IA_MAX_FRAMES - frames.length;
-        if (room <= 0) break;
-        const n = Math.max(1, Math.floor(room / (videos.length - videos.indexOf(v))));
-        frames.push(...await videoToFrames(v, n, (k) => { status.textContent = `Sacando fotos del vídeo… ${k}/${n}`; }));
+      captureId = (await api(`/api/admin/dishes/${encodeURIComponent(dish.id)}/captura`, { method: 'POST' })).id;
+      let pending = [];
+      for await (const blob of frameSource(list)) {
+        made += 1;
+        if (thumbs.children.length < 12) thumbs.append(el('img', { src: URL.createObjectURL(blob), alt: '' }));
+        pending.push(blob);
+        if (pending.length >= BATCH) { upload(pending); pending = []; }
+        show();
       }
-      thumbs.replaceChildren(...frames.map((b) => el('img', { src: URL.createObjectURL(b), alt: '' })));
-      await send(frames);
+      if (pending.length) upload(pending);
+      await inflight;
+      status.textContent = 'Enviando a tu ordenador…';
+      const r = await api(`/api/admin/capturas/${captureId}/listo`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ widthCm }) });
+      await finished(r);
     } catch (err) {
+      if (captureId) api(`/api/admin/capturas/${captureId}`, { method: 'DELETE' }).catch(() => {});
       msg.replaceChildren(notice('error', err.message));
-      status.textContent = '';
+      status.textContent = ''; progress.hidden = true;
       busy(false);
     } finally {
       camInput.value = ''; fileInput.value = '';
     }
   }
 
-  function send(frames) {
-    return new Promise((resolve) => {
-      busy(true);
-      const data = new FormData();
-      frames.forEach((b, i) => data.append('fotos', b, `foto-${i + 1}.jpg`));
-      data.set('widthCm', String(widthCm));
-      const xhr = new XMLHttpRequest();
-      xhr.open('POST', `/api/admin/dishes/${encodeURIComponent(dish.id)}/scan-foto`);
-      progress.hidden = false; bar.style.width = '0%';
-      xhr.upload.onprogress = (ev) => {
-        if (!ev.lengthComputable) return;
-        const pct = Math.round((ev.loaded / ev.total) * 100);
-        bar.style.width = `${pct}%`;
-        status.textContent = pct < 100 ? `Subiendo… ${pct} %` : 'Enviando a tu ordenador…';
-      };
-      xhr.onerror = () => { msg.replaceChildren(notice('error', 'Sin conexión. Inténtalo de nuevo.')); busy(false); progress.hidden = true; resolve(); };
-      xhr.onload = async () => {
-        let body = {};
-        try { body = JSON.parse(xhr.responseText || '{}'); } catch { /* vacío */ }
-        if (xhr.status === 401) { renderLogin('La sesión ha caducado.'); return resolve(); }
-        if (xhr.status >= 400) {
-          msg.replaceChildren(notice('error', body.error || `Error ${xhr.status}`));
-          status.textContent = ''; progress.hidden = true; busy(false);
-          return resolve();
-        }
-        const many = frames.length > 1 ? ` La IA elegirá la mejor de las ${frames.length} fotos.` : '';
-        const done = notice('ok', `Listo. Tu ordenador está creando el 3D de «${dish.name}» (suele tardar menos de un minuto) y aparecerá solo en la carta.${many}${worker?.online ? '' : ' Ahora mismo tu ordenador no está conectado: enciéndelo y abre iniciar.bat; se hará en cuanto lo abras.'}`);
-        const back = state.returnTo;
-        state.returnTo = null;
-        if (back) shell(el('section', { class: 'stack' }, done, el('a', { class: 'btn', href: back, text: '← Volver a la carta' })));
-        else view.lastElementChild.replaceWith(await renderDishes(done));
-        resolve();
-      };
-      xhr.send(data);
-    });
+  async function finished(r) {
+    const how = r.engine === 'real'
+      ? `Tu ordenador está creando el 3D real con las ${r.frames} imágenes (suele tardar entre 5 y 15 minutos)`
+      : `Tu ordenador está creando el 3D con IA${r.frames > 1 ? ` usando la mejor de las ${r.frames} imágenes` : ''} (menos de un minuto)`;
+    const tip = r.engine === 'ia' && r.frames > 1 && r.frames < 20 ? ' Para un 3D fiel al plato, graba un vídeo dando una vuelta (20 imágenes o más).' : '';
+    const done = notice('ok', `Listo. ${how} y aparecerá solo en la carta.${tip}${worker?.online ? '' : ' Ahora mismo tu ordenador no está conectado: se hará en cuanto abras iniciar.bat.'}`);
+    const back = state.returnTo;
+    state.returnTo = null;
+    if (back) shell(el('section', { class: 'stack' }, done, el('a', { class: 'btn', href: back, text: '← Volver a la carta' })));
+    else view.lastElementChild.replaceWith(await renderDishes(done));
+  }
+
+  // «Usar la foto que ya tiene»: sin subir nada.
+  async function send() {
+    busy(true);
+    try {
+      await finished(await api(`/api/admin/dishes/${encodeURIComponent(dish.id)}/scan-foto`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ widthCm }) }));
+    } catch (err) {
+      msg.replaceChildren(notice('error', err.message));
+      busy(false);
+    }
   }
 
   camInput.addEventListener('change', () => prepare(camInput.files));
@@ -809,15 +874,16 @@ async function renderScan(dish) {
       el('h1', { text: `3D de «${dish.name}»` }),
       el('button', { class: 'btn ghost small', type: 'button', text: 'Cancelar', onclick: leaveForm })),
     el('div', { class: 'card grid' },
-      el('p', { class: 'lead', text: 'Haz una foto del plato o sube fotos o un vídeo. Tu ordenador lo convierte en 3D y aparece solo en la carta.' }),
+      el('p', { class: 'lead', text: 'Para un 3D fiel al plato, graba un vídeo de unos 30 segundos dando una vuelta alrededor. Con una sola foto, la IA hace un 3D aproximado.' }),
       el('div', { class: 'big-choices' }, camBtn, fileBtn), camInput, fileInput,
       thumbs, progress, status, msg,
       el('div', { class: 'grid' },
         el('span', { class: 'hint', text: 'Tamaño del plato (para la realidad aumentada)' }),
         el('div', { class: 'seg' }, sizeBtns)),
       el('ul', { class: 'tips' },
-        el('li', { text: 'El plato entero, un poco desde arriba y con buena luz.' }),
-        el('li', { text: 'En vídeo: una vuelta despacio alrededor del plato. Con varias fotos, la IA usa la mejor.' }),
+        el('li', { text: 'Vídeo: plato quieto sobre la mesa, buena luz, una vuelta completa y despacio, a unos 40-60 cm y un poco desde arriba.' }),
+        el('li', { text: 'Que se vea siempre el plato entero, sin tapar con la mano. No uses zoom.' }),
+        el('li', { text: 'Con 20 o más imágenes se hace un 3D real (5-15 min); con menos, IA (menos de un minuto).' }),
         el('li', { text: worker?.online ? `Tu ordenador: conectado (${worker.machine?.engine || 'IA'}).` : 'Tu ordenador no está conectado ahora: se hará cuando abras iniciar.bat.' })),
       reuse ? el('div', { class: 'row' }, reuse) : null),
     advanced ? el('button', { class: 'btn ghost small', type: 'button', text: 'Grabar una vuelta con Meshroom o KIRI (avanzado)', onclick: () => renderRecording(dish) }) : null,

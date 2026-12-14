@@ -147,3 +147,54 @@ test('varias fotos o fotogramas de vídeo, sin medidas: la IA elige la mejor y p
   assert.equal(rb.status, 400);
   assert.equal((await q(`SELECT COUNT(*)::int AS n FROM scans WHERE dish_id = 'hamburguesa' AND status = 'en_cola'`))[0].n, 0, 'nada encolado');
 });
+
+test('vídeo por tandas: con 20+ imágenes y un ordenador con COLMAP va a 3D real; si falla, respaldo con IA', async () => {
+  const jpgs = await Promise.all(Array.from({ length: 22 }, (_, i) => sharp({ create: { width: 640, height: 480, channels: 3, background: { r: i * 10, g: 100, b: 50 } } }).jpeg().toBuffer()));
+  const batch = (list) => { const f = new FormData(); for (const b of list) f.append('fotos', new Blob([b], { type: 'image/jpeg' }), 'f.jpg'); return f; };
+  const capture = async (dishId, n) => {
+    const { id } = await (await admin(`/api/admin/dishes/${dishId}/captura`, { method: 'POST' })).json();
+    const a = await (await admin(`/api/admin/capturas/${id}/fotos`, { method: 'POST', body: batch(jpgs.slice(0, Math.min(n, 12))) })).json();
+    if (n > 12) assert.equal((await (await admin(`/api/admin/capturas/${id}/fotos`, { method: 'POST', body: batch(jpgs.slice(12, n)) })).json()).frames, n);
+    else assert.equal(a.frames, n);
+    return (await admin(`/api/admin/capturas/${id}/listo`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })).json();
+  };
+  const drain = async (want, engines) => {
+    for (;;) {
+      const r = await worker('/api/worker/claim', { engines });
+      assert.equal(r.status, 200, 'debe haber trabajo');
+      const job = await r.json();
+      if (job.dishId === want) return job;
+      await worker(`/api/worker/scans/${job.id}/fail`, { error: 'prueba' });
+    }
+  };
+
+  // El ordenador aún no dice que sabe hacer «real»: 22 imágenes van a la IA.
+  await worker('/api/worker/heartbeat', { name: 'portatil', engine: 'IA', engines: ['ia'], version: '0.3.0' });
+  assert.equal((await capture('sushi', 22)).engine, 'ia');
+  await drain('sushi', ['ia']).then((j) => worker(`/api/worker/scans/${j.id}/fail`, { error: 'prueba' }));
+
+  // Con COLMAP: 22 imágenes → 3D real; 5 imágenes → IA.
+  await worker('/api/worker/heartbeat', { name: 'portatil', engine: '3D real + IA', engines: ['ia', 'real', 'inventado'], version: '0.3.0' });
+  const real = await capture('sushi', 22);
+  assert.deepEqual([real.engine, real.frames], ['real', 22]);
+  assert.equal((await admin('/api/admin/dishes/sushi/captura', { method: 'POST' })).status, 409, 'no dos a la vez');
+  const job = await drain('sushi', ['ia', 'real']);
+  assert.equal(job.engine, 'real');
+  const res = new FormData();
+  res.set('model', new Blob([glb]), 'm.glb'); res.set('engineUsed', 'real'); res.set('bestFrame', '3');
+  assert.equal((await fetch(`${base}/api/worker/scans/${job.id}/result`, { method: 'POST', headers: { Authorization: `Bearer ${token}` }, body: res })).status, 200);
+  assert.equal((await dishes()).find((d) => d.id === 'sushi').modelStatus, 'escaneado', 'fotogrametría = modelo real');
+
+  const few = await capture('sushi', 5);
+  assert.equal(few.engine, 'ia');
+  const job2 = await drain('sushi', ['ia', 'real']);
+  const res2 = new FormData();
+  res2.set('model', new Blob([glb]), 'm.glb'); res2.set('engineUsed', 'ia');
+  await fetch(`${base}/api/worker/scans/${job2.id}/result`, { method: 'POST', headers: { Authorization: `Bearer ${token}` }, body: res2 });
+  assert.equal((await dishes()).find((d) => d.id === 'sushi').modelStatus, 'ia');
+
+  // Cancelar una captura a medias
+  const { id } = await (await admin('/api/admin/dishes/sushi/captura', { method: 'POST' })).json();
+  assert.equal((await admin(`/api/admin/capturas/${id}`, { method: 'DELETE' })).status, 204);
+  assert.equal((await admin(`/api/admin/capturas/${id}/listo`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })).status, 404);
+});

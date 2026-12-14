@@ -15,7 +15,7 @@ import {
   publicMenu, adminDishes, createDish, updateDish, deleteDish, setPublished, getSettings, saveSettings, seedIfEmpty,
 } from './lib/dishes.mjs';
 import { recordEvent, stats, saveFeedback, listFeedback } from './lib/insights.mjs';
-import { createWorkerToken, revokeWorkerToken, workerInfo, requireWorker, heartbeat, claimScan, framesZip, submitResult, failScan, cancelScan, startPhotoScan, MAX_PHOTO_FRAMES } from './lib/worker.mjs';
+import { createWorkerToken, revokeWorkerToken, workerInfo, requireWorker, heartbeat, claimScan, framesZip, submitResult, failScan, cancelScan, startPhotoScan, MAX_PHOTO_FRAMES, startCapture, addCaptureFrames, finishCapture, cancelCapture } from './lib/worker.mjs';
 import { reorientDish } from './lib/dishes.mjs';
 import { configureI18n, languageSettings, saveLanguageSettings, translateMissing, saveCategoryTranslations, exchangeRates } from './lib/i18n.mjs';
 import { designInfo, saveTheme, saveLogo, deleteLogo, currentThemeCss } from './lib/design.mjs';
@@ -225,7 +225,7 @@ export async function createApp(env = process.env) {
   const fotosUpload = multer({
     storage: multer.memoryStorage(),
     limits: { fileSize: 12 * 1024 * 1024, files: MAX_PHOTO_FRAMES, fields: 10, fieldSize: 1024 },
-  }).array('fotos', MAX_PHOTO_FRAMES);
+  }).array('fotos', MAX_PHOTO_FRAMES); // una sola petición (fotos sueltas) o tandas de la captura
   const withFotos = (req, res, next) => fotosUpload(req, res, (err) => {
     if (!err) return next();
     const msg = err.code === 'LIMIT_FILE_SIZE' ? 'Alguna foto es demasiado grande (máx. 12 MB)'
@@ -235,6 +235,11 @@ export async function createApp(env = process.env) {
   admin.post('/dishes/:id/scan-foto', json, withFotos, wrap(async (req, res) => {
     res.status(202).json(await startPhotoScan(req.params.id, req.body || {}, { photos: req.files || [] }));
   }));
+  // Captura por tandas (el panel sube mientras saca fotos del vídeo): abrir → fotos (varias veces) → listo.
+  admin.post('/dishes/:id/captura', wrap(async (req, res) => res.status(201).json(await startCapture(req.params.id))));
+  admin.post('/capturas/:id/fotos', withFotos, wrap(async (req, res) => res.json(await addCaptureFrames(req.params.id, req.files || []))));
+  admin.post('/capturas/:id/listo', json, wrap(async (req, res) => res.status(202).json(await finishCapture(req.params.id, req.body || {}))));
+  admin.delete('/capturas/:id', wrap(async (req, res) => { await cancelCapture(req.params.id); res.status(204).end(); }));
   admin.post('/dishes/:id/scan', withFrames, wrap(async (req, res) => res.status(202).json(await startScan(req.params.id, req.body, req.files))));
   admin.get('/scans', wrap(async (req, res) => {
     await syncScans().catch(() => {});

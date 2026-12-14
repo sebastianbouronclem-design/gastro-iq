@@ -221,14 +221,14 @@ async function finishScan(scan) {
 }
 
 /** Prepara el GLB de un escaneo (escala real con el diámetro medido) y lo pone en el plato. */
-export async function attachScanModel(scan, glb, { up = 'y', flip = false } = {}) {
+export async function attachScanModel(scan, glb, { up = 'y', flip = false, status = null } = {}) {
   const model = await saveModel(glb, { diameterCm: scan.width_cm, up, flip });
   const dish = await one('SELECT model_id, height_cm FROM dishes WHERE id = $1', [scan.dish_id]);
   if (!dish) { await deleteOrphanMedia([model.id]); return null; }
   await q(
     `UPDATE dishes SET model_id = $2, model_status = $7, width_cm = $3, depth_cm = COALESCE($4, depth_cm),
        height_cm = COALESCE($5, height_cm, $6), updated_at = now() WHERE id = $1`,
-    [scan.dish_id, model.id, scan.width_cm, scan.depth_cm, scan.height_cm, model.heightCm, scan.engine === 'ia' ? 'ia' : 'escaneado'],
+    [scan.dish_id, model.id, scan.width_cm, scan.depth_cm, scan.height_cm, model.heightCm, status || (scan.engine === 'ia' ? 'ia' : 'escaneado')],
   );
   await deleteOrphanMedia([dish.model_id]);
   await q(`UPDATE scans SET status = 'listo', error = NULL, updated_at = now() WHERE id = $1`, [scan.id]);
