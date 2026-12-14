@@ -1,13 +1,54 @@
 @echo off
+setlocal
 title Gastro IQ - instalar motor 3D
 cd /d "%~dp0"
 rem Node.js recien instalado: si npm aun no esta en el PATH, se usa su carpeta de instalacion.
 where npm >nul 2>nul || set "PATH=%ProgramFiles%\nodejs;%PATH%"
 where npm >nul 2>nul || (echo No se encuentra Node.js. Instalalo desde https://nodejs.org y vuelve a abrir este archivo. & pause & exit /b 1)
-echo Instalando dependencias (solo la primera vez)...
-call npm install --omit=dev
-if errorlevel 1 (echo. & echo La instalacion fallo. Revisa la conexion a internet y vuelve a intentarlo. & pause & exit /b 1)
-if not exist .env copy .env.example .env >nul
+
 echo.
-echo Listo. Abre el archivo .env con el Bloc de notas y rellena GASTRO_WORKER_TOKEN y MESHROOM_BATCH.
+echo [1/4] Programa de conexion con Gastro IQ...
+call npm install --omit=dev
+if errorlevel 1 goto :error
+if not exist .env copy .env.example .env >nul
+
+echo.
+echo [2/4] Gestor de Python (uv, gratuito y de codigo abierto)...
+if not exist ia\bin\uv.exe (
+  powershell -NoProfile -ExecutionPolicy Bypass -Command "$ProgressPreference='SilentlyContinue'; Invoke-WebRequest 'https://github.com/astral-sh/uv/releases/latest/download/uv-x86_64-pc-windows-msvc.zip' -OutFile 'ia\uv.zip'; Expand-Archive 'ia\uv.zip' 'ia\bin' -Force; Remove-Item 'ia\uv.zip'"
+)
+if not exist ia\bin\uv.exe goto :error
+set "UV_PYTHON_INSTALL_DIR=%~dp0ia\python"
+set "UV_CACHE_DIR=%~dp0ia\cache"
+
+echo.
+echo [3/4] Python e IA con tarjeta NVIDIA (unos 3 GB, puede tardar 10-20 minutos)...
+if not exist ia\venv\Scripts\python.exe (
+  ia\bin\uv.exe venv ia\venv --python 3.11
+  if errorlevel 1 goto :error
+)
+ia\bin\uv.exe pip install --python ia\venv\Scripts\python.exe torch==2.5.1 --index-url https://download.pytorch.org/whl/cu124
+if errorlevel 1 goto :error
+ia\bin\uv.exe pip install --python ia\venv\Scripts\python.exe -r ia\requirements-windows.txt
+if errorlevel 1 goto :error
+
+echo.
+echo [4/4] Modelos de IA (unos 2 GB, solo la primera vez)...
+ia\venv\Scripts\python.exe ia\generar.py --descargar
+if errorlevel 1 goto :error
+rmdir /s /q ia\cache 2>nul
+
+echo.
+ia\venv\Scripts\python.exe ia\generar.py --comprobar
+echo.
+echo Listo. Si aun no lo hiciste, pega la clave del ordenador en el archivo .env (GASTRO_WORKER_TOKEN=)
+echo y despues abre probar.bat.
 pause
+exit /b 0
+
+:error
+echo.
+echo La instalacion fallo en el paso anterior. Revisa la conexion a internet y vuelve a abrir instalar.bat
+echo (lo que ya se instalo no se repite).
+pause
+exit /b 1

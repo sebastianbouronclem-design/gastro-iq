@@ -4,7 +4,7 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { zipSync } from 'fflate';
 import { q, one, getSetting, setSetting, deleteSetting, toBuffer } from './db.mjs';
-import { UploadError } from './media.mjs';
+import { UploadError, savePhoto, deleteOrphanMedia } from './media.mjs';
 import { attachScanModel } from './kiri.mjs';
 
 const sha = (s) => createHash('sha256').update(String(s)).digest('hex');
@@ -27,7 +27,7 @@ export async function workerInfo() {
     getSetting('worker_token_hash'), getSetting('worker_last_seen'), getSetting('worker_info'),
     one(`SELECT COUNT(*) FILTER (WHERE status = 'en_cola')::int AS waiting,
                 COUNT(*) FILTER (WHERE status = 'procesando')::int AS processing
-           FROM scans WHERE engine = 'local'`),
+           FROM scans WHERE engine IN ('local', 'ia')`),
   ]);
   const seen = lastSeen ? new Date(lastSeen) : null;
   return {
@@ -65,27 +65,78 @@ export async function heartbeat(body) {
   return workerInfo();
 }
 
-/** Asigna al ordenador el siguiente escaneo pendiente (o uno abandonado hace más de 3 horas). */
-export async function claimScan() {
+const WORKER_ENGINES = ['local', 'ia'];
+
+/**
+ * Asigna al ordenador el siguiente trabajo pendiente (o uno abandonado hace más de 3 horas).
+ * engines: los que sabe hacer ese ordenador ('ia' = 3D desde la foto, 'local' = Meshroom).
+ * Un programa antiguo que no los indica solo recibe grabaciones (Meshroom).
+ */
+export async function claimScan(engines) {
+  const list = Array.isArray(engines) ? engines.filter((e) => WORKER_ENGINES.includes(e)) : ['local'];
+  if (!list.length) return null;
   const rows = await q(
     `UPDATE scans SET status = 'procesando', locked_at = now(), updated_at = now()
       WHERE id = (
         SELECT id FROM scans
-         WHERE engine = 'local'
+         WHERE engine = ANY($2::text[])
            AND (status = 'en_cola' OR (status = 'procesando' AND locked_at < now() - $1::interval))
          ORDER BY id LIMIT 1
          FOR UPDATE SKIP LOCKED)
-      RETURNING id, dish_id, frames, width_cm, depth_cm, height_cm`,
-    [STALE],
+      RETURNING id, dish_id, engine, frames, width_cm, depth_cm, height_cm`,
+    [STALE, list],
   );
   const scan = rows[0];
   if (!scan) return null;
   const dish = await one('SELECT name FROM dishes WHERE id = $1', [scan.dish_id]);
-  return { id: Number(scan.id), dishId: scan.dish_id, dishName: dish?.name || scan.dish_id, frames: scan.frames, widthCm: scan.width_cm, heightCm: scan.height_cm };
+  return {
+    id: Number(scan.id), dishId: scan.dish_id, dishName: dish?.name || scan.dish_id, engine: scan.engine,
+    frames: scan.frames, widthCm: scan.width_cm, heightCm: scan.height_cm,
+  };
+}
+
+/**
+ * 3D desde la foto (IA en el ordenador del propietario). Usa la foto que ya tiene el plato y su medida real.
+ * auto: se llama al guardar un plato con foto nueva; entonces no da error si falta algo, simplemente no lo pide.
+ */
+export async function startPhotoScan(dishId, body = {}, { auto = false, photo = null } = {}) {
+  let dish = await one('SELECT id, photo_id, model_id, model_status, width_cm, depth_cm, height_cm FROM dishes WHERE id = $1', [dishId]);
+  if (!dish) throw new UploadError('Ese plato no existe', 404);
+  const n = Number(String(body.widthCm ?? '').replace(',', '.'));
+  const widthCm = Number.isFinite(n) && n > 0 && n <= 200 ? n : dish.width_cm;
+  if (!auto && (photo || widthCm !== dish.width_cm)) {
+    // Foto hecha en ese momento y/o medida nueva: pasan a ser las del plato.
+    if (!widthCm) throw new UploadError('Indica el diámetro (o lado mayor) real del plato en cm para que el 3D salga a tamaño real.');
+    if (!await getSetting('worker_token_hash')) throw new UploadError('Primero conecta tu ordenador: Ajustes y QR → Mi ordenador.', 409);
+    const photoId = photo ? await savePhoto(photo) : dish.photo_id;
+    await q('UPDATE dishes SET photo_id = $2, width_cm = $3, updated_at = now() WHERE id = $1', [dishId, photoId, widthCm]);
+    if (photo) await deleteOrphanMedia([dish.photo_id]);
+    dish = { ...dish, photo_id: photoId, width_cm: widthCm };
+  }
+  const why = !dish.photo_id ? 'Este plato no tiene foto. Sube una foto del plato entero.'
+    : !widthCm ? 'Indica el diámetro (o lado mayor) real del plato en cm para que el 3D salga a tamaño real.'
+      : !await getSetting('worker_token_hash') ? 'Primero conecta tu ordenador: Ajustes y QR → Mi ordenador.'
+        : null;
+  const busy = await one(`SELECT id FROM scans WHERE dish_id = $1 AND status IN ('enviando', 'en_cola', 'procesando')`, [dishId]);
+  if (auto) {
+    // Solo si falta un 3D real: no sustituye un escaneo ni un modelo subido a mano.
+    if (why || busy || (dish.model_id && dish.model_status !== 'provisional' && dish.model_status !== 'ia')) return null;
+  } else {
+    if (why) throw new UploadError(why, why.startsWith('Primero') ? 409 : 400);
+    if (busy) throw new UploadError('Este plato ya tiene un 3D en proceso. Espera a que termine.', 409);
+  }
+  const photoRow = await one('SELECT bytes FROM media WHERE id = $1', [dish.photo_id]);
+  if (!photoRow) throw new UploadError('No se encuentra la foto del plato', 404);
+  const [{ id }] = await q(
+    `INSERT INTO scans (dish_id, engine, status, frames, width_cm, depth_cm, height_cm) VALUES ($1, 'ia', 'en_cola', 1, $2, $3, $4) RETURNING id`,
+    [dishId, widthCm, dish.depth_cm, dish.height_cm],
+  );
+  await q('INSERT INTO scan_frames (scan_id, idx, bytes) VALUES ($1, 0, $2)', [id, toBuffer(photoRow.bytes)]);
+  return { id: Number(id), status: 'en_cola', engine: 'ia' };
 }
 
 async function lockedScan(id) {
-  const scan = await one(`SELECT * FROM scans WHERE id = $1 AND engine = 'local'`, [id]);
+  const scan = await one(`SELECT * FROM scans WHERE id = $1 AND engine IN ('local', 'ia')`, [id]);
   if (!scan) throw new UploadError('Ese escaneo no existe', 404);
   if (scan.status !== 'procesando') throw new UploadError(`El escaneo no está en proceso (estado: ${scan.status})`, 409);
   return scan;
@@ -97,7 +148,11 @@ export async function framesZip(id) {
   const rows = await q('SELECT idx, bytes FROM scan_frames WHERE scan_id = $1 ORDER BY idx', [id]);
   if (!rows.length) throw new UploadError('Este escaneo ya no tiene fotos guardadas', 410);
   const files = {};
-  for (const r of rows) files[`foto-${String(r.idx + 1).padStart(3, '0')}.jpg`] = new Uint8Array(toBuffer(r.bytes));
+  for (const r of rows) {
+    const b = toBuffer(r.bytes);
+    const ext = b.subarray(8, 12).toString('latin1') === 'WEBP' ? 'webp' : b[0] === 0x89 ? 'png' : 'jpg';
+    files[`foto-${String(r.idx + 1).padStart(3, '0')}.${ext}`] = new Uint8Array(b);
+  }
   return Buffer.from(zipSync(files, { level: 0 }));
 }
 
@@ -109,10 +164,12 @@ export async function submitResult(id, file, body) {
 }
 
 export async function failScan(id, body) {
-  await lockedScan(id);
-  const reason = typeof body?.error === 'string' && body.error.trim()
-    ? `Tu ordenador no pudo generar el modelo: ${body.error.trim().slice(0, 300)}`
-    : 'Tu ordenador no pudo generar el modelo. Repite la grabación con más luz y una vuelta completa.';
+  const scan = await lockedScan(id);
+  const detail = typeof body?.error === 'string' && body.error.trim() ? body.error.trim().slice(0, 300) : '';
+  const reason = scan.engine === 'ia'
+    ? `Tu ordenador no pudo crear el 3D desde la foto${detail ? `: ${detail}` : '. Prueba con otra foto del plato entero y con buena luz.'}`
+    : detail ? `Tu ordenador no pudo generar el modelo: ${detail}`
+      : 'Tu ordenador no pudo generar el modelo. Repite la grabación con más luz y una vuelta completa.';
   await q(`UPDATE scans SET status = 'fallido', error = $2, updated_at = now() WHERE id = $1`, [id, reason]);
   await q('DELETE FROM scan_frames WHERE scan_id = $1', [id]);
 }

@@ -15,7 +15,7 @@ import {
   publicMenu, adminDishes, createDish, updateDish, deleteDish, setPublished, getSettings, saveSettings, seedIfEmpty,
 } from './lib/dishes.mjs';
 import { recordEvent, stats, saveFeedback, listFeedback } from './lib/insights.mjs';
-import { createWorkerToken, revokeWorkerToken, workerInfo, requireWorker, heartbeat, claimScan, framesZip, submitResult, failScan, cancelScan } from './lib/worker.mjs';
+import { createWorkerToken, revokeWorkerToken, workerInfo, requireWorker, heartbeat, claimScan, framesZip, submitResult, failScan, cancelScan, startPhotoScan } from './lib/worker.mjs';
 import { reorientDish } from './lib/dishes.mjs';
 import { configureI18n, languageSettings, saveLanguageSettings, translateMissing, saveCategoryTranslations, exchangeRates } from './lib/i18n.mjs';
 import { designInfo, saveTheme, saveLogo, deleteLogo, currentThemeCss } from './lib/design.mjs';
@@ -122,8 +122,8 @@ export async function createApp(env = process.env) {
   const workerRouter = express.Router();
   workerRouter.use(rateLimit({ windowMs: 60_000, max: 120 }), requireWorker);
   workerRouter.post('/heartbeat', json, wrap(async (req, res) => res.json(await heartbeat(req.body))));
-  workerRouter.post('/claim', wrap(async (req, res) => {
-    const scan = await claimScan();
+  workerRouter.post('/claim', json, wrap(async (req, res) => {
+    const scan = await claimScan(req.body?.engines);
     if (!scan) return res.status(204).end();
     res.json(scan);
   }));
@@ -188,8 +188,17 @@ export async function createApp(env = process.env) {
   const admin = express.Router();
   admin.use(auth.requireAdmin);
   admin.get('/dishes', wrap(async (req, res) => res.json(await adminDishes())));
-  admin.post('/dishes', withUpload, wrap(async (req, res) => res.status(201).json(await createDish(req.body, req.files))));
-  admin.put('/dishes/:id', withUpload, wrap(async (req, res) => res.json(await updateDish(req.params.id, req.body, req.files))));
+  // Foto nueva sin modelo: si el ordenador está conectado, se pide solo el 3D desde la foto.
+  const autoPhoto3d = async (req, id) => (req.files?.photo?.[0] && !req.files?.model?.[0]
+    ? startPhotoScan(id, {}, { auto: true }).catch(() => null) : null);
+  admin.post('/dishes', withUpload, wrap(async (req, res) => {
+    const out = await createDish(req.body, req.files);
+    res.status(201).json({ ...out, foto3d: await autoPhoto3d(req, out.id) });
+  }));
+  admin.put('/dishes/:id', withUpload, wrap(async (req, res) => {
+    const out = await updateDish(req.params.id, req.body, req.files);
+    res.json({ ...out, foto3d: await autoPhoto3d(req, out.id) });
+  }));
   admin.patch('/dishes/:id/published', json, wrap(async (req, res) => res.json(await setPublished(req.params.id, req.body?.published === true))));
   admin.post('/password', rateLimit({ windowMs: 15 * 60_000, max: 10, failuresOnly: true, message: 'Demasiados intentos fallidos. Espera 15 minutos.' }), json, wrap(async (req, res) => {
     const user = await auth.changePassword(req.user, req.body?.current, req.body?.next);
@@ -212,6 +221,9 @@ export async function createApp(env = process.env) {
   admin.delete('/dishes/:id', wrap(async (req, res) => { await deleteDish(req.params.id); res.status(204).end(); }));
   admin.get('/kiri', wrap(async (req, res) => res.json(await kiriInfo({ withBalance: true }))));
   admin.put('/kiri', json, wrap(async (req, res) => res.json(await saveKiriSettings(req.body))));
+  admin.post('/dishes/:id/scan-foto', json, withUpload, wrap(async (req, res) => {
+    res.status(202).json(await startPhotoScan(req.params.id, req.body || {}, { photo: req.files?.photo?.[0]?.buffer || null }));
+  }));
   admin.post('/dishes/:id/scan', withFrames, wrap(async (req, res) => res.status(202).json(await startScan(req.params.id, req.body, req.files))));
   admin.get('/scans', wrap(async (req, res) => {
     await syncScans().catch(() => {});

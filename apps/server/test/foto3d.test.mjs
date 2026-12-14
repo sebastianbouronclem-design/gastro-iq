@@ -1,0 +1,115 @@
+// 3D desde la foto: la foto del plato va a la cola y el ordenador del propietario (IA) devuelve el modelo.
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { unzipSync } from 'fflate';
+import sharp from 'sharp';
+import { createApp } from '../server.mjs';
+import { closeDb, q } from '../lib/db.mjs';
+
+let server; let base; let cookie = ''; let token = '';
+before(async () => {
+  const app = await createApp({ DATABASE_URL: 'pglite:memory', ADMIN_PASSWORD: 'clave-panel', SESSION_SECRET: 'secreto' });
+  server = app.listen(0);
+  base = `http://127.0.0.1:${server.address().port}`;
+  const login = await fetch(`${base}/api/admin/login`, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: base }, body: JSON.stringify({ email: 'dueno@prueba.es', password: 'clave-panel' }) });
+  cookie = login.headers.get('set-cookie').split(';')[0];
+});
+after(async () => { server.close(); await closeDb(); });
+
+const admin = (path, opts = {}) => fetch(base + path, { ...opts, headers: { Cookie: cookie, Origin: base, ...(opts.headers || {}) } });
+const worker = (path, body) => fetch(base + path, {
+  method: 'POST', headers: { Authorization: `Bearer ${token}`, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+  body: body ? JSON.stringify(body) : undefined,
+});
+const dishes = async () => (await (await admin('/api/admin/dishes')).json()).dishes;
+const photoForm = async (fields, { model } = {}) => {
+  const jpg = await sharp({ create: { width: 800, height: 600, channels: 3, background: '#c84' } }).jpeg().toBuffer();
+  const form = new FormData();
+  for (const [k, v] of Object.entries(fields)) form.set(k, v);
+  form.set('photo', new Blob([jpg], { type: 'image/jpeg' }), 'plato.jpg');
+  if (model) form.set('model', new Blob([model]), 'm.glb');
+  return form;
+};
+const glb = await readFile(new URL('../../carta-lab/models/postre.glb', import.meta.url));
+
+test('sin ordenador conectado no se puede pedir el 3D desde la foto, y subir foto no encola nada', async () => {
+  const r = await admin('/api/admin/dishes/pizza/scan-foto', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+  assert.equal(r.status, 409);
+  assert.match((await r.json()).error, /conecta tu ordenador/);
+  const form = await photoForm({ name: 'Tortilla', priceCents: '900', categoryName: 'Entrantes', widthCm: '22' });
+  const created = await (await admin('/api/admin/dishes', { method: 'POST', body: form })).json();
+  assert.equal(created.foto3d, null);
+});
+
+test('con el ordenador conectado: pedir el 3D de un plato, recogerlo con IA y devolverlo a tamaño real', async () => {
+  token = (await (await admin('/api/admin/worker/token', { method: 'POST' })).json()).token;
+  const r = await admin('/api/admin/dishes/pizza/scan-foto', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+  assert.equal(r.status, 202, await r.clone().text());
+  assert.equal((await r.json()).engine, 'ia');
+  assert.equal((await admin('/api/admin/dishes/pizza/scan-foto', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })).status, 409, 'no dos a la vez');
+
+  assert.equal((await worker('/api/worker/claim')).status, 204, 'un programa antiguo (solo Meshroom) no recibe trabajos de foto');
+  const claim = await worker('/api/worker/claim', { engines: ['ia'] });
+  assert.equal(claim.status, 200);
+  const job = await claim.json();
+  assert.equal(job.engine, 'ia');
+  assert.equal(job.frames, 1);
+  assert.ok(job.widthCm > 0);
+
+  const zip = await fetch(`${base}/api/worker/scans/${job.id}/frames.zip`, { headers: { Authorization: `Bearer ${token}` } });
+  const files = unzipSync(new Uint8Array(await zip.arrayBuffer()));
+  assert.deepEqual(Object.keys(files), ['foto-001.webp'], 'la foto del plato, tal como se guardó');
+
+  const form = new FormData();
+  form.set('model', new Blob([glb]), 'm.glb');
+  form.set('up', 'y');
+  const done = await fetch(`${base}/api/worker/scans/${job.id}/result`, { method: 'POST', headers: { Authorization: `Bearer ${token}` }, body: form });
+  assert.equal(done.status, 200, await done.clone().text());
+  const pizza = (await dishes()).find((d) => d.id === 'pizza');
+  assert.equal(pizza.modelStatus, 'ia');
+  assert.equal(pizza.scanStatus, 'listo');
+  const menu = await (await fetch(`${base}/menu.json`)).json();
+  assert.equal(menu.dishes.find((d) => d.id === 'pizza').modelStatus, 'ia', 'la carta sabe que el 3D es de IA');
+});
+
+test('al subir una foto nueva se pide el 3D solo; no si se sube un modelo o el plato ya tiene un escaneo real', async () => {
+  const created = await (await admin('/api/admin/dishes', { method: 'POST', body: await photoForm({ name: 'Croquetas', priceCents: '800', categoryName: 'Entrantes', widthCm: '20' }) })).json();
+  assert.equal(created.foto3d?.engine, 'ia');
+  const withModel = await (await admin('/api/admin/dishes', { method: 'POST', body: await photoForm({ name: 'Flan', priceCents: '500', categoryName: 'Postres', widthCm: '12', modelStatus: 'escaneado' }, { model: glb }) })).json();
+  assert.equal(withModel.foto3d, null);
+  const noSize = await (await admin('/api/admin/dishes', { method: 'POST', body: await photoForm({ name: 'Pan', priceCents: '200', categoryName: 'Entrantes' }) })).json();
+  assert.equal(noSize.foto3d, null, 'sin medida no se puede escalar: no se pide');
+  const flan = (await dishes()).find((d) => d.name === 'Flan');
+  const upd = await (await admin(`/api/admin/dishes/${flan.id}`, { method: 'PUT', body: await photoForm({ name: 'Flan', priceCents: '500', categoryName: 'Postres', widthCm: '12', modelStatus: 'escaneado' }) })).json();
+  assert.equal(upd.foto3d, null, 'no sustituye un escaneo real');
+});
+
+test('si la IA falla, el plato muestra un motivo claro y se borra la foto de la cola', async () => {
+  const job = await (await worker('/api/worker/claim', { engines: ['ia', 'local'] })).json();
+  assert.equal(job.engine, 'ia');
+  const r = await worker(`/api/worker/scans/${job.id}/fail`, { error: 'La IA no encontró un plato claro en la foto.' });
+  assert.equal(r.status, 200);
+  const d = (await dishes()).find((x) => x.id === job.dishId);
+  assert.equal(d.scanStatus, 'fallido');
+  assert.match(d.scanError, /^Tu ordenador no pudo crear el 3D desde la foto: La IA no encontró/);
+  assert.equal((await q('SELECT COUNT(*)::int AS n FROM scan_frames WHERE scan_id = $1', [job.id]))[0].n, 0);
+});
+
+test('hacer la foto en el momento desde la pantalla 3D: se guarda como foto del plato y se pide el 3D', async () => {
+  const before0 = (await dishes()).find((d) => d.id === 'espaguetis') || (await dishes()).find((d) => !['pizza'].includes(d.id) && d.scanStatus !== 'en_cola');
+  const jpg = await sharp({ create: { width: 1600, height: 1200, channels: 3, background: '#a52' } }).jpeg().toBuffer();
+  const form = new FormData();
+  form.set('photo', new Blob([jpg], { type: 'image/jpeg' }), 'camara.jpg');
+  form.set('widthCm', '26,5');
+  const r = await admin(`/api/admin/dishes/${before0.id}/scan-foto`, { method: 'POST', body: form });
+  assert.equal(r.status, 202, await r.clone().text());
+  const after0 = (await dishes()).find((d) => d.id === before0.id);
+  assert.notEqual(after0.poster, before0.poster, 'la foto nueva es ahora la del plato');
+  assert.equal(after0.dimensions.widthCm, 26.5);
+  assert.equal(after0.scanStatus, 'en_cola');
+  const bad = new FormData();
+  bad.set('photo', new Blob([Buffer.from('no es una imagen')]), 'x.jpg');
+  bad.set('widthCm', '20');
+  assert.equal((await admin('/api/admin/dishes/hamburguesa/scan-foto', { method: 'POST', body: bad })).status, 400);
+});

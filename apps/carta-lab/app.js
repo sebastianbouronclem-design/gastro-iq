@@ -381,6 +381,8 @@ function renderDish(menu, root) {
   if (dish.model) {
     if (dish.modelStatus === 'provisional') {
       box.append(el('span', { class: 'provisional', text: t('provisional') }));
+    } else if (dish.modelStatus === 'ia') {
+      box.append(el('span', { class: 'provisional', text: t('aiModel') }));
     }
     const viewer = el('model-viewer', {
       src: dish.model,

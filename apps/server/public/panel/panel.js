@@ -239,7 +239,7 @@ async function renderDishes(flash) {
             try { await api(`/api/admin/scans/${d.scanId}/cancel`, { method: 'POST' }); view.lastElementChild.replaceWith(await renderDishes(notice('ok', 'Escaneo cancelado.'))); }
             catch (err) { alertInline(err.message); }
           } })
-          : el('button', { class: 'btn ghost small', type: 'button', text: '3D', title: 'Escanear en 3D', onclick: () => renderScan(d) }),
+          : el('button', { class: 'btn ghost small', type: 'button', text: '3D', title: 'Crear el 3D (desde la foto o grabando)', onclick: () => renderScan(d) }),
         el('button', {
           class: 'btn ghost small', type: 'button', text: d.published ? 'Ocultar' : 'Mostrar',
           onclick: async () => {
@@ -464,7 +464,7 @@ function openForm(dish) {
       if (xhr.status === 401) return renderLogin('La sesión ha caducado. Vuelve a entrar.');
       if (xhr.status >= 400) { msg.append(notice('error', body.error || `Error ${xhr.status}`)); return; }
       if (state.returnTo && !body.model) { location.href = state.returnTo; return; }
-      await showSaved(body, editing ? 'Cambios guardados.' : 'Plato añadido a la carta.');
+      await showSaved(body, `${editing ? 'Cambios guardados.' : 'Plato añadido a la carta.'}${body.foto3d ? ' Tu ordenador creará el 3D desde la foto en un momento.' : ''}`);
     };
     xhr.send(data);
   });
@@ -810,15 +810,62 @@ async function renderScan(dish) {
   const leave = () => { stopCamera(); leaveForm(); };
 
   const head = el('div', { class: 'head' },
-    el('h1', { text: `Escanear en 3D: ${dish.name}` }),
+    el('h1', { text: `3D: ${dish.name}` }),
     el('button', { class: 'btn ghost small', type: 'button', text: 'Cancelar', onclick: leave }));
+
+  /* Opción principal: 3D desde la foto (IA en tu ordenador). */
+  let newPhoto = null;
+  const photoPreview = el('img', { class: 'foto3d-img', alt: 'Foto del plato', src: dish.poster ? `/${dish.poster}` : '', hidden: !dish.poster });
+  const photoInput = el('input', { type: 'file', accept: 'image/*', capture: 'environment', class: 'visually-hidden', id: 'foto3dInput' });
+  const fotoMsg = el('div');
+  const fotoBtn = el('button', { class: 'btn accent wide', type: 'button', text: 'Crear 3D desde la foto' });
+  const fotoReady = () => { fotoBtn.disabled = !(newPhoto || dish.poster); };
+  photoInput.addEventListener('change', () => {
+    newPhoto = photoInput.files?.[0] || null;
+    if (newPhoto) { photoPreview.src = URL.createObjectURL(newPhoto); photoPreview.hidden = false; }
+    fotoReady();
+  });
+  fotoBtn.addEventListener('click', async () => {
+    fotoMsg.replaceChildren();
+    if (!width.value) { fotoMsg.append(notice('error', 'Indica el diámetro (o lado mayor) real del plato en cm.')); width.focus(); return; }
+    const data = new FormData();
+    data.set('widthCm', width.value);
+    if (newPhoto) data.set('photo', newPhoto, newPhoto.name || 'foto.jpg');
+    fotoBtn.disabled = true;
+    fotoBtn.textContent = newPhoto ? 'Subiendo foto…' : 'Enviando…';
+    try {
+      await api(`/api/admin/dishes/${encodeURIComponent(dish.id)}/scan-foto`, { method: 'POST', body: data });
+      stopCamera();
+      const back = state.returnTo;
+      state.returnTo = null;
+      const done = notice('ok', `Listo: tu ordenador creará el 3D de «${dish.name}» desde la foto (suele tardar menos de un minuto) y aparecerá solo en la carta.${worker?.online ? '' : ' Ahora mismo tu ordenador no está conectado: enciéndelo y abre iniciar.bat.'}`);
+      if (back) { shell(el('section', { class: 'stack' }, done, el('a', { class: 'btn', href: back, text: '← Volver a la carta' }))); return; }
+      view.lastElementChild.replaceWith(await renderDishes(done));
+    } catch (err) {
+      fotoMsg.append(notice('error', err.message));
+      fotoBtn.textContent = 'Crear 3D desde la foto';
+      fotoReady();
+    }
+  });
+  fotoReady();
 
   shell(el('section', { class: 'stack' },
     head,
     el('div', { class: 'card grid' },
-      el('h2', { text: '1. Mide el plato' }),
-      el('div', { class: 'cols' }, field('Diámetro o lado mayor (cm)', width), field('Alto (cm)', height, 'Opcional'))),
-    el('div', { class: 'card grid' },
+      el('h2', { text: 'Desde la foto (recomendado)' }),
+      el('p', { class: 'hint', text: `Una foto del plato entero, de frente y un poco desde arriba, con buena luz. La IA de tu ordenador crea el 3D y la carta indica que es un modelo generado con IA. Tu ordenador: ${workerLine(worker)}` }),
+      photoPreview,
+      el('div', { class: 'row' }, el('label', { class: 'btn ghost', for: 'foto3dInput', text: dish.poster ? '📷 Hacer otra foto' : '📷 Hacer foto' }), photoInput),
+      field('Diámetro o lado mayor real del plato (cm)', width, 'Para que en realidad aumentada salga a tamaño real.'),
+      fotoMsg,
+      el('div', { class: 'row end' }, fotoBtn)),
+    el('details', { class: 'card' },
+      el('summary', { text: 'Más fiel: grabar una vuelta al plato (avanzado)' }),
+      el('div', { class: 'stack' },
+    el('div', { class: 'grid' },
+      el('h2', { text: '1. Alto del plato' }),
+      el('div', { class: 'cols' }, field('Alto (cm)', height, 'Opcional. El diámetro se toma de arriba.'))),
+    el('div', { class: 'grid' },
       el('h2', { text: '2. Rodea el plato' }),
       el('div', { class: 'row' }, recBtn, el('label', { class: 'btn ghost', for: 'scanVideo', text: 'Usar un vídeo' }), videoInput, reset),
       video, progress, counter,
@@ -826,10 +873,10 @@ async function renderScan(dish) {
         el('li', { text: 'Plato quieto sobre una mesa con algo de textura; luz de ventana, sin flash.' }),
         el('li', { text: 'Da una vuelta completa despacio (≈ 1 minuto): primero a la altura del plato y luego desde más arriba.' }),
         el('li', { text: 'Que el plato se vea entero en todo momento. Se toma una foto por segundo.' }))),
-    el('div', { class: 'card grid' },
+    el('div', { class: 'grid' },
       el('h2', { text: '3. ¿Quién genera el 3D?' }),
       engineChoice, engineHint,
-      msg, el('div', { class: 'row end' }, send)),
+      msg, el('div', { class: 'row end' }, send)))),
   ));
   setEngine(engine);
 }
@@ -838,7 +885,7 @@ const SCAN_LABEL = { enviando: ['Enviando…', 'warn'], en_cola: ['3D en cola', 
 const scanBadge = (d) => {
   const l = SCAN_LABEL[d.scanStatus];
   if (!l) return null;
-  const who = d.scanEngine === 'local' ? 'tu ordenador' : 'KIRI';
+  const who = d.scanEngine === 'ia' ? 'IA en tu ordenador' : d.scanEngine === 'local' ? 'tu ordenador' : 'KIRI';
   return el('span', { class: `badge ${l[1]}`, title: d.scanError || '', text: d.scanStatus === 'fallido' ? l[0] : `${l[0]} (${who})` });
 };
 

@@ -8,3 +8,10 @@ node_modules/
 scans/
 # Base de datos local de desarrollo (PGlite)
 .data/
+# Motor 3D local: entorno de Python y modelos de IA (se instalan en el ordenador)
+workers/reconstruction/ia/bin/
+workers/reconstruction/ia/venv/
+workers/reconstruction/ia/python/
+workers/reconstruction/ia/cache/
+workers/reconstruction/ia/modelos/
+__pycache__/

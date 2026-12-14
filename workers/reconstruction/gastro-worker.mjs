@@ -3,19 +3,19 @@
  * Gastro IQ · Motor 3D local
  *
  * Se ejecuta en tu ordenador (Windows o Linux con GPU NVIDIA). Cada pocos segundos pregunta a
- * Gastro IQ si hay platos grabados desde el panel; si los hay:
- *   1. descarga las fotos,
- *   2. ejecuta Meshroom (fotogrametría, código abierto, licencia MPL-2.0),
- *   3. convierte el resultado (OBJ + texturas) a GLB y lo aligera para móvil,
- *   4. lo sube a Gastro IQ, que lo ajusta al tamaño real del plato y lo pone en la carta.
+ * Gastro IQ si hay trabajos de 3D; si los hay:
+ *   - «3D desde la foto» (principal): TripoSR (IA, licencia MIT) convierte la foto del plato en un modelo.
+ *   - «Vuelta grabada» (opcional): Meshroom (fotogrametría, MPL-2.0) con las fotos de la grabación.
+ * Después aligera el modelo para móvil y lo sube a Gastro IQ, que lo ajusta al tamaño real del plato
+ * y lo pone en la carta.
  *
  * Configuración en el archivo .env (ver .env.example).
  *
  *   node gastro-worker.mjs              funciona sin parar (Ctrl+C para salir)
- *   node gastro-worker.mjs --prueba     comprueba la conexión con Gastro IQ y la ruta de Meshroom, y termina
+ *   node gastro-worker.mjs --prueba     comprueba la conexión con Gastro IQ, la IA y la GPU, y termina
  *                                       (no toca ningún plato)
  *   node gastro-worker.mjs --una-vez    procesa como mucho un escaneo y termina
- *   --modelo-ejemplo                    (desarrollo) no ejecuta Meshroom y entrega un modelo de ejemplo
+ *   --modelo-ejemplo                    (desarrollo) no ejecuta la IA ni Meshroom y entrega un modelo de ejemplo
  */
 import { readFile, writeFile, mkdir, rm, readdir } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
@@ -31,7 +31,7 @@ import { dedup, prune, weld, flatten, join as joinMeshes, simplify, quantize, te
 import { MeshoptSimplifier } from 'meshoptimizer';
 import sharp from 'sharp';
 
-const VERSION = '0.1.0';
+const VERSION = '0.2.0';
 const here = dirname(fileURLToPath(import.meta.url));
 const args = new Set(process.argv.slice(2));
 const CHECK = args.has('--prueba');
@@ -63,6 +63,10 @@ const cfg = {
   up: process.env.MODEL_UP === 'z' ? 'z' : 'y',
   keepFiles: process.env.KEEP_FILES === '1',
   pollSeconds: Number(process.env.POLL_SECONDS) || 20,
+  // IA (TripoSR): la instala instalar.bat en la carpeta ia\venv
+  iaPython: process.env.IA_PYTHON || join(here, 'ia', 'venv', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python'),
+  iaScript: process.env.IA_SCRIPT || join(here, 'ia', 'generar.py'),
+  iaResolution: Number(process.env.IA_RESOLUCION) || 256,
 };
 
 const log = (...a) => console.log(new Date().toLocaleTimeString('es-ES'), ...a);
@@ -70,8 +74,11 @@ const fail = (msg) => { console.error(`\n✗ ${msg}\n`); process.exit(1); };
 
 if (!cfg.token) fail('Falta GASTRO_WORKER_TOKEN en el archivo .env. Genera la clave en Panel → Ajustes y QR → Mi ordenador.');
 const meshroomOk = Boolean(cfg.meshroom) && existsSync(cfg.meshroom);
-if (!FAKE && !CHECK && !cfg.meshroom) fail('Falta MESHROOM_BATCH en el archivo .env (ruta a meshroom_batch.exe).');
-if (!FAKE && !CHECK && !meshroomOk) fail(`No encuentro Meshroom en: ${cfg.meshroom}`);
+// IA_PYTHON puede ser una ruta (lo normal: ia\venv) o un comando del PATH (desarrollo).
+const iaOk = (/[\\/]/.test(cfg.iaPython) ? existsSync(cfg.iaPython) : true) && existsSync(cfg.iaScript);
+// Trabajos que acepta este ordenador: la IA si está instalada; Meshroom solo si está configurado.
+const engines = FAKE ? ['ia', 'local'] : [iaOk && 'ia', meshroomOk && 'local'].filter(Boolean);
+if (!FAKE && !CHECK && !engines.length) fail('No está instalada la IA. Abre instalar.bat (y, si quieres usar Meshroom, configura MESHROOM_BATCH en .env).');
 
 /* ---------- API de Gastro IQ ---------- */
 
@@ -95,12 +102,14 @@ async function api(path, { method = 'GET', body, json } = {}) {
 }
 
 async function heartbeat() {
-  await api('/api/worker/heartbeat', { method: 'POST', json: { name: hostname(), engine: FAKE ? 'prueba' : 'meshroom', version: VERSION } }).catch(() => {});
+  await api('/api/worker/heartbeat', { method: 'POST', json: { name: hostname(), engine: FAKE ? 'prueba' : engineLabel(), version: VERSION } }).catch(() => {});
 }
 
 /* ---------- Procesado ---------- */
 
-function run(cmd, argv, cwd) {
+const engineLabel = () => [engines.includes('ia') && 'IA (TripoSR)', engines.includes('local') && 'Meshroom'].filter(Boolean).join(' + ') || 'sin motor';
+
+function run(cmd, argv, cwd, label = 'Meshroom') {
   return new Promise((resolveRun, reject) => {
     log(`▶ ${cmd} ${argv.join(' ')}`);
     const child = spawn(cmd, argv, { cwd, windowsHide: true });
@@ -113,7 +122,12 @@ function run(cmd, argv, cwd) {
     child.stdout.on('data', onData);
     child.stderr.on('data', onData);
     child.on('error', reject);
-    child.on('close', (code) => (process.stdout.write('\n'), code === 0 ? resolveRun() : reject(new Error(`Meshroom terminó con código ${code}. Últimas líneas:\n${tail.slice(-600)}`))));
+    child.on('close', (code) => {
+      process.stdout.write('\n');
+      if (code === 0) return resolveRun(tail);
+      const reason = /ERROR: (.+)/.exec(tail)?.[1];
+      reject(new Error(reason || `${label} terminó con código ${code}. Últimas líneas:\n${tail.slice(-600)}`));
+    });
   });
 }
 
@@ -150,15 +164,25 @@ async function reconstruct(scan, dir) {
   await mkdir(imagesDir, { recursive: true });
   await mkdir(outDir, { recursive: true });
 
-  log(`⬇ descargando ${scan.frames} fotos…`);
+  log(scan.engine === 'ia' ? '⬇ descargando la foto del plato…' : `⬇ descargando ${scan.frames} fotos…`);
   const res = await api(`/api/worker/scans/${scan.id}/frames.zip`);
   if (!res.ok) throw new Error(`No se pudieron descargar las fotos (${res.status})`);
   const files = unzipSync(new Uint8Array(await res.arrayBuffer()));
   for (const [name, bytes] of Object.entries(files)) await writeFile(join(imagesDir, name), bytes);
 
   if (FAKE) {
-    log('🧪 modo prueba: no se ejecuta Meshroom, se devuelve un modelo de ejemplo');
+    log('🧪 modo prueba: no se ejecuta la IA ni Meshroom, se devuelve un modelo de ejemplo');
     return readFile(resolve(here, '../../apps/carta-lab/models/postre.glb'));
+  }
+
+  if (scan.engine === 'ia') {
+    const [photo] = await readdir(imagesDir);
+    const glbPath = join(outDir, 'plato.glb');
+    const started = Date.now();
+    log('🤖 generando el 3D desde la foto con IA (TripoSR)…');
+    await run(cfg.iaPython, [cfg.iaScript, '--entrada', join(imagesDir, photo), '--salida', glbPath, '--resolucion', String(cfg.iaResolution)], dirname(cfg.iaScript), 'La IA');
+    log(`  IA terminó en ${Math.round((Date.now() - started) / 1000)} s`);
+    return optimize(new Uint8Array(await readFile(glbPath)));
   }
 
   const argv = cfg.meshroomArgs.split(/\s+/).filter(Boolean)
@@ -175,18 +199,20 @@ async function reconstruct(scan, dir) {
 }
 
 async function processNext() {
-  const res = await api('/api/worker/claim', { method: 'POST' });
+  const res = await api('/api/worker/claim', { method: 'POST', json: { engines } });
   if (res.status === 204) return false;
   if (!res.ok) throw new Error(`Gastro IQ respondió ${res.status} al pedir trabajo`);
   const scan = await res.json();
-  log(`📦 escaneo #${scan.id}: «${scan.dishName}» (${scan.frames} fotos, ${scan.widthCm} cm)`);
+  log(scan.engine === 'ia'
+    ? `📦 trabajo #${scan.id}: «${scan.dishName}» (3D desde la foto, ${scan.widthCm} cm)`
+    : `📦 escaneo #${scan.id}: «${scan.dishName}» (${scan.frames} fotos, ${scan.widthCm} cm)`);
   const dir = join(cfg.workDir, `escaneo-${scan.id}`);
   await rm(dir, { recursive: true, force: true });
   try {
     const glb = await reconstruct(scan, dir);
     const form = new FormData();
     form.set('model', new Blob([glb], { type: 'model/gltf-binary' }), `escaneo-${scan.id}.glb`);
-    form.set('up', cfg.up);
+    form.set('up', scan.engine === 'ia' ? 'y' : cfg.up); // la IA ya entrega +Y arriba
     log(`⬆ subiendo modelo (${(glb.length / 1048576).toFixed(1)} MB)…`);
     const up = await api(`/api/worker/scans/${scan.id}/result`, { method: 'POST', body: form });
     const body = await up.json().catch(() => ({}));
@@ -205,21 +231,32 @@ async function processNext() {
 
 console.log(`\nGastro IQ · Motor 3D local v${VERSION}${FAKE ? ' (MODO PRUEBA)' : ''}`);
 console.log(`Servidor: ${cfg.url}`);
-console.log(FAKE ? 'Meshroom: no se usa en modo prueba' : `Meshroom: ${cfg.meshroom}`);
+console.log(FAKE ? 'Motor: modelo de ejemplo (modo prueba)' : `Motor: ${engineLabel()}`);
 console.log('Deja esta ventana abierta. Ctrl+C para salir.\n');
 await mkdir(cfg.workDir, { recursive: true });
 if (CHECK) {
-  const res = await api('/api/worker/heartbeat', { method: 'POST', json: { name: hostname(), engine: 'meshroom', version: VERSION } });
+  const res = await api('/api/worker/heartbeat', { method: 'POST', json: { name: hostname(), engine: engineLabel(), version: VERSION } });
   if (!res.ok) fail(`Gastro IQ respondió ${res.status}`);
   const w = await res.json();
   console.log('✓ Conexión con Gastro IQ correcta. En el panel verás «Conectado ahora».');
-  console.log(meshroomOk ? `✓ Meshroom encontrado: ${cfg.meshroom}` : `✗ Meshroom no encontrado. Revisa MESHROOM_BATCH en .env (ahora: ${cfg.meshroom || 'vacío'})`);
-  console.log(`  Grabaciones esperando en cola: ${w.waiting}`);
-  console.log(meshroomOk ? '\nTodo listo: abre iniciar.bat para empezar a procesar.\n' : '');
-  process.exit(meshroomOk ? 0 : 1);
+  let ready = false;
+  if (!iaOk) {
+    console.log('✗ IA no instalada: abre instalar.bat.');
+  } else {
+    let info = {};
+    try { info = JSON.parse((await run(cfg.iaPython, [cfg.iaScript, '--comprobar'], dirname(cfg.iaScript), 'La IA').catch((e) => e.message)).trim().split('\n').pop()); } catch { /* se informa abajo */ }
+    console.log(info.torch ? `✓ IA instalada (Python ${info.python}, PyTorch ${info.torch})` : `✗ La IA no arranca${info.error ? `: ${info.error}` : ''}. Vuelve a abrir instalar.bat.`);
+    console.log(info.cuda ? `✓ Tarjeta gráfica: ${info.gpu} (${info.vram_gb} GB)` : '⚠ No se detecta la tarjeta NVIDIA: funcionará, pero mucho más lento. Actualiza los drivers de NVIDIA.');
+    console.log(info.modelo && info.quitar_fondo ? '✓ Modelos de IA descargados' : '✗ Faltan los modelos de IA: vuelve a abrir instalar.bat.');
+    ready = Boolean(info.torch && info.modelo && info.quitar_fondo);
+  }
+  if (meshroomOk) console.log(`✓ Meshroom (opcional) encontrado: ${cfg.meshroom}`);
+  console.log(`  Trabajos esperando en cola: ${w.waiting}`);
+  console.log(ready ? '\nTodo listo: abre iniciar.bat y déjalo abierto.\n' : '');
+  process.exit(ready ? 0 : 1);
 }
 await heartbeat();
-log('✓ conectado con Gastro IQ. Esperando platos grabados desde el panel…');
+log('✓ conectado con Gastro IQ. Esperando platos (fotos o grabaciones) desde el panel…');
 const beat = setInterval(heartbeat, 60_000);
 
 let stop = false;
@@ -233,7 +270,7 @@ while (!stop) {
     log(`⚠ ${err.message}`);
   }
   if (ONCE) {
-    if (!worked) log('No hay platos en cola. En el panel, pulsa «3D» en un plato, graba y elige «Mi ordenador».');
+    if (!worked) log('No hay trabajos en cola. En el panel, pulsa «3D» en un plato y elige «Desde la foto».');
     break;
   }
   if (!worked) await new Promise((r) => setTimeout(r, cfg.pollSeconds * 1000));
