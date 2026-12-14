@@ -33,12 +33,13 @@ import { dedup, prune, weld, flatten, join as joinMeshes, simplify, quantize, te
 import { MeshoptSimplifier } from 'meshoptimizer';
 import sharp from 'sharp';
 
-const VERSION = '0.2.0';
+const VERSION = '0.3.0';
 const here = dirname(fileURLToPath(import.meta.url));
 const args = new Set(process.argv.slice(2));
 const CHECK = args.has('--prueba');
 const FAKE = args.has('--modelo-ejemplo');
 const ONCE = args.has('--una-vez');
+const REAL_TEST = args.has('--probar-real');
 
 /* ---------- Configuración ---------- */
 
@@ -302,6 +303,23 @@ console.log(`Servidor: ${cfg.url}`);
 console.log(FAKE ? 'Motor: modelo de ejemplo (modo prueba)' : `Motor: ${engineLabel()}`);
 console.log('Deja esta ventana abierta. Ctrl+C para salir.\n');
 await mkdir(cfg.workDir, { recursive: true });
+if (REAL_TEST) {
+  // Prueba del 3D real sin pasar por el panel: fotos de prueba-real\fotos → prueba-real\resultado.glb
+  const base = join(here, 'prueba-real');
+  if (!colmapOk) fail('COLMAP no está instalado: abre instalar.bat.');
+  const work = join(cfg.workDir, `prueba-real-${Date.now()}`);
+  await mkdir(work, { recursive: true });
+  const t0 = Date.now();
+  try {
+    const glb = await photogrammetry(join(base, 'fotos'), work);
+    await writeFile(join(base, 'resultado.glb'), glb);
+    log(`✅ 3D real listo en ${Math.round((Date.now() - t0) / 1000)} s: prueba-real\\resultado.glb (${(glb.length / 1e6).toFixed(1)} MB)`);
+    process.exit(0);
+  } catch (err) {
+    log(`✗ ${err.message}`);
+    process.exit(1);
+  }
+}
 if (CHECK) {
   const res = await api('/api/worker/heartbeat', { method: 'POST', json: { name: hostname(), engine: engineLabel(), engines, version: VERSION } });
   if (!res.ok) fail(`Gastro IQ respondió ${res.status}`);
@@ -318,6 +336,7 @@ if (CHECK) {
     console.log(info.modelo && info.quitar_fondo ? '✓ Modelos de IA descargados' : '✗ Faltan los modelos de IA: vuelve a abrir instalar.bat.');
     ready = Boolean(info.torch && info.modelo && info.quitar_fondo);
   }
+  console.log(colmapOk ? '✓ COLMAP instalado: 3D real desde vídeo' : '⚠ COLMAP no instalado: solo IA desde la foto. Abre instalar.bat para el 3D real.');
   if (meshroomOk) console.log(`✓ Meshroom (opcional) encontrado: ${cfg.meshroom}`);
   console.log(`  Trabajos esperando en cola: ${w.waiting}`);
   console.log(ready ? '\nTodo listo: abre iniciar.bat y déjalo abierto.\n' : '');
