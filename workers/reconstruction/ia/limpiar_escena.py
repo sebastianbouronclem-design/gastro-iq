@@ -70,6 +70,54 @@ def camaras_xmp(carpeta):
     return np.array(filas).reshape(-1, 6)
 
 
+def colores_desde_fotos(V, carpeta, max_camaras=14, lado=900):
+    """Color de cada vértice sacado de las fotos con las cámaras de RealityScan (XMP): se proyecta en
+    varias fotos y se toma la mediana (así un tapado puntual en una foto no cuenta)."""
+    import re
+    from PIL import Image
+    pares = []
+    for f in sorted(Path(carpeta).glob("*.xmp")):
+        img = next((f.with_suffix(e) for e in (".png", ".jpg", ".jpeg") if f.with_suffix(e).exists()), None)
+        if img:
+            pares.append((f, img))
+    if not pares:
+        return None
+    pares = pares[:: max(1, len(pares) // max_camaras)][:max_camaras]
+    muestras = []
+    for xmp, img in pares:
+        t = xmp.read_text(encoding="utf-8", errors="replace")
+        pos = re.search(r"<xcr:Position>([^<]+)<", t)
+        rot = re.search(r"<xcr:Rotation>([^<]+)<", t)
+        f35 = re.search(r'FocalLength35mm="([^"]+)"', t)
+        if not (pos and rot and f35):
+            continue
+        C = np.array(pos.group(1).split(), dtype=float)
+        R = np.array(rot.group(1).split(), dtype=float).reshape(3, 3)
+        im = Image.open(img).convert("RGB")
+        W, H = im.size
+        k = min(1.0, lado / max(W, H))
+        im = np.asarray(im.resize((max(1, int(W * k)), max(1, int(H * k)))))
+        h, w = im.shape[:2]
+        fp = float(f35.group(1)) / 36.0 * max(w, h)
+        X = (V - C) @ R.T
+        z = X[:, 2]
+        ok = z > 1e-9
+        u = np.full(len(V), -1.0)
+        v = np.full(len(V), -1.0)
+        u[ok] = w / 2 + fp * X[ok, 0] / z[ok]
+        v[ok] = h / 2 + fp * X[ok, 1] / z[ok]
+        ok &= (u >= 0) & (u < w) & (v >= 0) & (v < h)
+        c = np.full((len(V), 3), np.nan)
+        c[ok] = im[v[ok].astype(int), u[ok].astype(int)]
+        muestras.append(c)
+    if len(muestras) < 3:
+        return None
+    col = np.nanmedian(np.stack(muestras), axis=0)
+    if np.isnan(col).all():
+        return None
+    return np.where(np.isnan(col), np.nanmedian(col, axis=0), col)
+
+
 def centros_camaras(ruta):
     """Cámaras: images.txt de COLMAP (C = -Rᵀ·t, cuaternión qw qx qy qz) o carpeta con XMP de RealityScan."""
     if Path(ruta).is_dir():
@@ -217,9 +265,10 @@ def quedarse(mesh, uv, mascara):
     return mesh, (uv[mascara] if uv is not None else None)
 
 
-def borde_del_plato(pts, centro, umbral, diag):
-    """Recorre anillos desde el centro: el plato sobresale; el borde es donde la altura mediana
-    vuelve al nivel de la mesa en dos anillos seguidos."""
+def borde_del_plato(pts, centro, umbral, diag, es_plato=None):
+    """Recorre anillos desde el centro. Sin color: el plato sobresale y el borde es donde la altura
+    mediana vuelve a la mesa. Con color (es_plato: sobresale o no tiene el color de la mesa): el
+    borde es donde la mayoría del anillo vuelve a ser mesa. Dos anillos seguidos para confirmarlo."""
     r = np.linalg.norm(pts[:, [0, 2]] - centro, axis=1)
     y = pts[:, 1]
     paso = diag * 0.004
@@ -228,14 +277,43 @@ def borde_del_plato(pts, centro, umbral, diag):
         sel = (r >= (k - 1) * paso) & (r < k * paso)
         if sel.sum() < 20:
             continue
-        med = float(np.median(y[sel]))
-        if med > 3 * umbral:
+        if es_plato is not None:
+            frac = float(es_plato[sel].mean())
+            dentro, fuera = frac > 0.6, frac < 0.35
+        else:
+            med = float(np.median(y[sel]))
+            dentro, fuera = med > 3 * umbral, med < 1.5 * umbral
+        if dentro:
             visto, bajos = True, 0
-        elif visto and med < 1.5 * umbral:
+        elif visto and fuera:
             bajos += 1
             if bajos >= 2:
                 return (k - 2) * paso * 1.05
     return None
+
+
+def color_de_plato(p, colores, umbral, centro, radio_comida):
+    """Un plato llano queda casi a ras de mesa: se separa por color. Agrupa en 3 colores lo que está a
+    la altura de la mesa cerca de la comida; el grupo más cercano al centro es el plato si está
+    claramente más dentro que el resto. Devuelve (centros de color, índice del grupo plato) o None."""
+    r = np.linalg.norm(p[:, [0, 2]] - centro, axis=1)
+    sel = (np.abs(p[:, 1]) < 2 * umbral) & (r < 3 * radio_comida)
+    if sel.sum() < 1000:
+        return None
+    c = colores[sel].astype(float)
+    rr = r[sel]
+    rng = np.random.default_rng(3)
+    cent = c[rng.choice(len(c), 3, replace=False)]
+    for _ in range(25):
+        g = np.argmin(((c[:, None, :] - cent[None]) ** 2).sum(-1), axis=1)
+        cent = np.array([c[g == k].mean(axis=0) if (g == k).any() else cent[k] for k in range(3)])
+    radio_medio = np.array([rr[g == k].mean() if (g == k).sum() > 50 else np.inf for k in range(3)])
+    k = int(np.argmin(radio_medio))
+    otros = np.delete(radio_medio, k)
+    otros = otros[np.isfinite(otros)]
+    if not len(otros) or radio_medio[k] > 0.75 * otros.min() or np.linalg.norm(cent[k] - np.delete(cent, k, 0), axis=1).min() < 30:
+        return None
+    return cent, k
 
 
 def leer_ply(ruta):
@@ -299,7 +377,7 @@ def escribir_ply_malla(ruta, v, caras):
         f.write(rec.tobytes())
 
 
-def analizar(pts, camaras=None):
+def analizar(pts, camaras=None, colores=None):
     """Analiza la escena con puntos repartidos por ella. Devuelve la transformación M (escena →
     marco del plato: mesa en y = 0, +Y arriba, plato centrado en x = z = 0), el margen de la mesa,
     el radio del plato y el tamaño de la escena."""
@@ -347,9 +425,20 @@ def analizar(pts, camaras=None):
     # Centro: el punto al que miran las cámaras (se graba dando la vuelta al plato); si no se
     # conocen, la mediana de lo que sobresale. Borde: donde la altura mediana vuelve a la mesa.
     centro = (R[:3, :3] @ punto_mirado(cams))[[0, 2]] if len(cams) else np.median(alto[:, [0, 2]], axis=0)
+    # Color: un plato llano queda casi a ras de mesa (solo por altura no se distingue); su color sí.
+    es_plato = None
+    color = None
+    if colores is not None:
+        primero = borde_del_plato(p, centro, umbral, diag) or 0.05 * diag
+        color = color_de_plato(p, colores, umbral, centro, primero)
+        if color:
+            cent, k = color
+            grupo = np.argmin(((colores[:, None, :].astype(float) - cent[None]) ** 2).sum(-1), axis=1)
+            es_plato = (p[:, 1] > 2 * umbral) | (grupo == k)
+            log(f"color del plato: RGB {cent[k].astype(int).tolist()} (distinto de la mesa)")
     radio = None
     for _ in range(2):
-        radio_nuevo = borde_del_plato(p, centro, umbral, diag)
+        radio_nuevo = borde_del_plato(p, centro, umbral, diag, es_plato)
         if radio_nuevo is None:
             break
         radio = radio_nuevo
@@ -358,10 +447,43 @@ def analizar(pts, camaras=None):
             centro = np.median(dentro_r[:, [0, 2]], axis=0)
     if radio is None:
         radio = float(np.percentile(np.linalg.norm(alto[:, [0, 2]] - centro, axis=1), 99)) * 1.08
+    # Plato llano: unos milímetros sobre la mesa, más bajo que el margen de ruido de cada punto, pero
+    # la mediana de cada anillo sí lo separa (la mesa da ~0). Si sigue habiendo plato tras la comida,
+    # el borde se busca más fuera.
+    llano = borde_plato_llano(p, centro, umbral, diag, radio)
+    if llano:
+        log(f"plato llano bajo la comida: borde de {radio / diag:.3f} a {llano / diag:.3f} de la escena")
+        radio = llano
     log(f"plato de radio {radio / diag:.3f} de la escena")
     T = np.eye(4)
     T[:3, 3] = [-centro[0], -y0, -centro[1]]
-    return {"M": (T @ R).tolist(), "umbral": umbral, "radio": radio, "diag": diag}
+    out = {"M": (T @ R).tolist(), "umbral": umbral, "radio": radio, "diag": diag, "llano": bool(llano)}
+    if color:
+        out["colores"] = color[0].tolist()
+        out["color_plato"] = color[1]
+    return out
+
+
+def borde_plato_llano(p, centro, umbral, diag, desde):
+    r = np.linalg.norm(p[:, [0, 2]] - centro, axis=1)
+    y = p[:, 1]
+    paso = diag * 0.004
+    k0 = int(desde / paso)
+    meds = []
+    for k in range(k0, k0 + int(0.25 * diag / paso)):
+        sel = (r >= k * paso) & (r < (k + 1) * paso)
+        meds.append(float(np.median(y[sel])) if sel.sum() >= 30 else 0.0)
+    if len(meds) < 4 or min(meds[:2]) < 0.4 * umbral:
+        return None                       # justo tras la comida ya está la mesa: no hay plato llano
+    bajos = 0
+    for i, m in enumerate(meds):
+        if m < 0.2 * umbral:
+            bajos += 1
+            if bajos >= 2:
+                return (k0 + i - 1) * paso
+        else:
+            bajos = 0
+    return None
 
 
 def en_marco(a, v):
@@ -369,7 +491,7 @@ def en_marco(a, v):
     return v @ M[:3, :3].T + M[:3, 3]
 
 
-def caras_del_plato(mesh, a, minimo=0.03):
+def caras_del_plato(mesh, a, minimo=0.03, colores=None):
     """Máscara de caras del plato: dentro del círculo, por encima de la mesa y sin restos sueltos."""
     v = en_marco(a, mesh.vertices)
     caras = mesh.faces
@@ -378,6 +500,13 @@ def caras_del_plato(mesh, a, minimo=0.03):
     u = a["umbral"]
     dentro = (horiz[caras] <= a["radio"]).all(axis=1)
     sobre_mesa = y[caras].max(axis=1) > u   # quita la mesa (caras planas a la altura 0)
+    if a.get("llano"):
+        sobre_mesa[:] = True                 # dentro del borde de un plato llano todo es plato o comida
+    if colores is not None and "colores" in a:
+        # Plato llano a ras de mesa: se queda si tiene el color del plato
+        c = colores[caras].astype(float).mean(axis=1)
+        cent = np.array(a["colores"])
+        sobre_mesa |= np.argmin(((c[:, None, :] - cent[None]) ** 2).sum(-1), axis=1) == a["color_plato"]
     no_debajo = y[caras].min(axis=1) > -u   # y lo que queda por debajo de ella
     mascara = dentro & sobre_mesa & no_debajo
     # Restos sueltos (trozos de mesa o del fondo): se quedan las piezas con área apreciable.
@@ -539,12 +668,46 @@ def modo_malla(entrada, salida, ruta_analisis):
 def modo_rs_malla(entrada, salida, camaras, ruta_analisis):
     """Superficie de toda la escena de RealityScan → solo el plato (con el lateral cerrado), en sus
     coordenadas, para que RealityScan le ponga la textura. Guarda el análisis para el paso final."""
-    mesh = trimesh.load(entrada, force="mesh", process=False)
-    mesh = trimesh.Trimesh(mesh.vertices, mesh.faces, process=False)
-    log(f"superficie de RealityScan: {len(mesh.faces):,} triángulos".replace(",", "."))
-    muestras, _ = trimesh.sample.sample_surface(mesh, 80000, seed=5)
-    a = analizar(muestras, camaras)
-    mesh.update_faces(caras_del_plato(mesh, a, minimo=0.10))
+    colores = None
+    cargado = trimesh.load(entrada, force="mesh", process=False)
+    mesh = trimesh.Trimesh(cargado.vertices, cargado.faces, process=False)
+    vc = getattr(cargado.visual, "vertex_colors", None)
+    if cargado.visual.kind == "vertex" and vc is not None and len(vc) == len(mesh.vertices) and np.ptp(vc[:, :3]) > 0:
+        colores = vc[:, :3].astype(np.float64)
+    log(f"superficie de RealityScan: {len(mesh.faces):,} triángulos{' con color' if colores is not None else ''}".replace(",", "."))
+    # RealityScan cierra la superficie con «tapas» planas en los bordes de la zona reconstruida
+    # (la de abajo parece una mesa enorme). Se quitan las caras pegadas a esos bordes.
+    lo, hi = mesh.bounds
+    eps = (hi - lo) * 0.002
+    v = mesh.vertices[mesh.faces]
+    tapa = np.zeros(len(mesh.faces), dtype=bool)
+    for eje in range(3):
+        tapa |= (np.abs(v[:, :, eje] - lo[eje]) < eps[eje]).all(axis=1)
+        tapa |= (np.abs(v[:, :, eje] - hi[eje]) < eps[eje]).all(axis=1)
+    # …y los triángulos enormes de relleno (cientos de veces mayores que los de la superficie real)
+    area = mesh.area_faces
+    tapa |= area > 50 * float(np.median(area))
+    if tapa.any():
+        mesh.update_faces(~tapa)
+        if colores is not None:
+            usados = np.unique(mesh.faces)
+            colores = colores[usados]
+        mesh.remove_unreferenced_vertices()
+        log(f"quitadas {int(tapa.sum()):,} caras de relleno en los bordes de la zona".replace(",", "."))
+    muestras, cara = trimesh.sample.sample_surface(mesh, 120000, seed=5)
+    col_m = colores[mesh.faces[cara]].mean(axis=1) if colores is not None else None
+    # Solo el entorno del plato: lo que rodea el punto al que miran las cámaras.
+    cams = centros_camaras(camaras) if camaras else np.empty((0, 6))
+    if len(cams) >= 5:
+        mirado = punto_mirado(cams)
+        dist = float(np.median(np.linalg.norm(cams[:, :3] - mirado, axis=1)))
+        cerca = np.linalg.norm(muestras - mirado, axis=1) < 0.8 * dist
+        if cerca.sum() > 5000:
+            muestras = muestras[cerca]
+            col_m = col_m[cerca] if col_m is not None else None
+            log(f"análisis en el entorno del plato ({cerca.mean():.0%} de la escena)")
+    a = analizar(muestras, camaras, col_m)
+    mesh.update_faces(caras_del_plato(mesh, a, minimo=0.10, colores=colores))
     mesh.remove_unreferenced_vertices()
     mesh = faldon(mesh, a)
     mesh.export(salida, include_normals=False, include_texture=False)

@@ -273,7 +273,12 @@ async function realityScan(imagesDir, dir) {
 
   await step('1/3 situando las fotos y creando la superficie (RealityScan)', [
     '-newScene', '-addFolder', imagesDir, '-align', '-selectMaximalComponent', '-exportXMPForSelectedComponent',
-    '-setReconstructionRegionAuto', '-calculateNormalModel', '-simplify', String(cfg.rsSceneFaces),
+    '-setReconstructionRegionAuto', '-calculateNormalModel',
+    // (los triángulos de relleno que cierran el volumen los quita limpiar_escena.py;
+    // quitarlos aquí con -removeSelectedTriangles hacía fallar el paso de textura)
+    '-simplify', String(cfg.rsSceneFaces),
+    // El color de cada punto lo saca limpiar_escena.py de las fotos (exportar PLY con color
+    // dejaba a RealityScan sin poder texturizar después).
     '-exportSelectedModel', escena, '-save', proj,
   ]);
   if (!existsSync(escena)) throw new Error('RealityScan no generó la superficie (¿se situaron las fotos?). Repite el escaneo con más luz y despacio.');
