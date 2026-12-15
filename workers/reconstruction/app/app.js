@@ -105,7 +105,7 @@ function renderReview(st) {
     const ready = j.state === 'revision';
     const fallback = j.scan.engine === 'real' && j.result?.engineUsed === 'ia';
     const viewer = ready
-      ? el('model-viewer', { src: `/api/trabajos/${id}/modelo.glb?v=${j.seconds}`, 'camera-controls': true, 'auto-rotate': true, 'shadow-intensity': '1', 'environment-image': 'neutral', exposure: '1', 'interaction-prompt': 'none', alt: `Modelo 3D de ${j.scan.dishName}` })
+      ? el('model-viewer', { src: `/api/trabajos/${id}/modelo.glb?v=${j.seconds}`, 'camera-controls': true, 'auto-rotate': true, 'min-camera-orbit': 'auto 5deg auto', 'max-camera-orbit': 'auto 82deg auto', 'disable-pan': true, 'shadow-intensity': '1', 'environment-image': 'neutral', exposure: '1', 'interaction-prompt': 'none', alt: `Modelo 3D de ${j.scan.dishName}` })
       : el('div', { class: 'thumb', style: 'width:100%;height:360px;border-radius:0' });
     return el('article', { class: 'review' }, viewer,
       el('div', { class: 'info' },

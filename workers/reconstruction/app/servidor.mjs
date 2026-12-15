@@ -12,7 +12,7 @@
  * navegador no puede enviarla sin permiso CORS, que este servidor nunca da).
  */
 import http from 'node:http';
-import { readFile, writeFile, mkdir, rm, readdir } from 'node:fs/promises';
+import { readFile, writeFile, mkdir, rm, readdir, rename } from 'node:fs/promises';
 import { existsSync, createReadStream, statSync } from 'node:fs';
 import { join, dirname, extname } from 'node:path';
 import { spawn } from 'node:child_process';
@@ -133,6 +133,27 @@ export async function startApp(ctx) {
     if (settings.autoPublish) await publishJob(job.scan.id);
   }
 
+  // Copia de los últimos trabajos (fotos y modelo) para poder revisarlos o mejorar el proceso.
+  const HISTORY = 8;
+  async function keepCopy(job, result) {
+    try {
+      const slug = job.scan.dishName.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-zA-Z0-9]+/g, '-').replace(/^-|-$/g, '').toLowerCase() || 'plato';
+      const dest = join(base, 'historial', `${job.scan.id}-${slug}`);
+      await rm(dest, { recursive: true, force: true });
+      await mkdir(dest, { recursive: true });
+      const fotos = join(jobDir(job.scan.id), 'proceso', 'fotos');
+      if (existsSync(fotos)) await rename(fotos, join(dest, 'fotos')).catch(() => {});
+      if (existsSync(glbFile(job.scan.id))) await rename(glbFile(job.scan.id), join(dest, 'modelo.glb')).catch(() => {});
+      const { log: lines = [], ...meta } = job;
+      await writeFile(join(dest, 'estado.json'), JSON.stringify({ ...meta, resultado: result, fecha: new Date().toISOString() }, null, 2));
+      await writeFile(join(dest, 'registro.txt'), lines.join('\n'));
+      const all = (await readdir(join(base, 'historial'))).map((n) => ({ n, id: Number(n.split('-')[0]) || 0 })).sort((x, y) => y.id - x.id);
+      for (const old of all.slice(HISTORY)) await rm(join(base, 'historial', old.n), { recursive: true, force: true });
+    } catch (err) {
+      log(`⚠ no se pudo guardar la copia del trabajo: ${err.message}`);
+    }
+  }
+
   async function publishJob(id) {
     const job = jobs.get(id);
     if (!job || job.state !== 'revision') throw new Error('Ese trabajo no está listo para publicar');
@@ -140,6 +161,7 @@ export async function startApp(ctx) {
     try {
       const glb = await readFile(glbFile(id));
       await ctx.publish(job.scan, { glb, bestFrame: job.result.bestFrame, engineUsed: job.result.engineUsed });
+      await keepCopy(job, 'publicado');
       jobs.delete(id);
       await rm(jobDir(id), { recursive: true, force: true });
     } catch (err) {
@@ -177,6 +199,7 @@ export async function startApp(ctx) {
     } else {
       await ctx.failRemote(job.scan, how === 'descartar' ? '' : job.error || 'No se pudo crear el 3D', { discarded: how === 'descartar' });
       log(how === 'descartar' ? `🗑 «${job.scan.dishName}» descartado: el panel pedirá escanearlo de nuevo` : `✗ «${job.scan.dishName}» marcado como fallido`);
+      await keepCopy(job, how === 'descartar' ? 'descartado' : 'fallido');
     }
     jobs.delete(id);
     await rm(jobDir(id), { recursive: true, force: true });

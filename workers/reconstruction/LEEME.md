@@ -79,6 +79,8 @@ Más fiel pero mucho más pesado (descarga de unos 10 GB y 10-40 minutos por pla
 
 - `node gastro-worker.mjs --prueba` comprueba conexión, IA y GPU; `--una-vez` procesa como mucho un trabajo; `--modelo-ejemplo` entrega un modelo de ejemplo sin IA.
 - `probar-real.bat` reconstruye las fotos de `prueba-real\fotos` sin pasar por el panel y deja `prueba-real\resultado.glb`.
+- El plato se completa por simetría: los anillos planos del plato donde no salieron puntos (zonas blancas o brillantes) se rellenan a su altura antes de crear la superficie; dentro de la comida no se inventa nada.
+- La app guarda en `%TEMP%\gastro-iq-worker\app\historial` las fotos, el modelo y el registro de los últimos 8 trabajos.
 - Proceso del 3D real: COLMAP sitúa las cámaras y calcula la nube densa → `ia/limpiar_escena.py --modo puntos` encuentra la mesa (con su ruido real), el centro del plato (donde miran las cámaras) y su borde (perfil de alturas), y deja solo el plato con un anillo de mesa → superficie Poisson solo del plato (todo el detalle va al plato) → `--modo malla` quita la mesa y los restos → textura solo del plato, a la resolución de las fotos (hasta 2000 px) → `--modo final` lo endereza → GLB **sin iluminar** (KHR_materials_unlit), porque la textura ya trae la luz real de las fotos.
 - Ajustes en `.env` (opcionales): `DENSO_MAX` (1200, profundidad), `FOTO_MAX` (2000, fotos para la textura), `POISSON_DEPTH` (10), `CARAS_TEXTURA` (300000).
 - `ia/generar.py` envuelve TripoSR (`ia/tsr`, copia del código oficial con licencia MIT; `torchmcubes` sustituido por scikit-image para no compilar nada en Windows).

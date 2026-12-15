@@ -29,11 +29,11 @@ import { unzipSync } from 'fflate';
 import obj2gltf from 'obj2gltf';
 import { NodeIO, Logger } from '@gltf-transform/core';
 import { ALL_EXTENSIONS, KHRMaterialsUnlit } from '@gltf-transform/extensions';
-import { dedup, prune, weld, flatten, join as joinMeshes, simplify, quantize, textureCompress } from '@gltf-transform/functions';
+import { dedup, prune, weld, flatten, join as joinMeshes, simplify, textureCompress } from '@gltf-transform/functions';
 import { MeshoptSimplifier } from 'meshoptimizer';
 import sharp from 'sharp';
 
-const VERSION = '0.4.0';
+const VERSION = '0.5.0';
 const here = dirname(fileURLToPath(import.meta.url));
 const args = new Set(process.argv.slice(2));
 const CHECK = args.has('--prueba');
@@ -62,7 +62,7 @@ const cfg = {
   meshroom: process.env.MESHROOM_BATCH || '',
   meshroomArgs: process.env.MESHROOM_ARGS || '-i {input} -p photogrammetry -o {output} --cache {cache}',
   workDir: process.env.WORK_DIR || join(tmpdir(), 'gastro-iq-worker'),
-  maxTriangles: Number(process.env.MAX_TRIANGLES) || 150_000,
+  maxTriangles: Number(process.env.MAX_TRIANGLES) || 120_000, // igual que el servidor (compatible con AR)
   texture: Number(process.env.TEXTURE_SIZE) || 2048,
   up: process.env.MODEL_UP === 'z' ? 'z' : 'y',
   keepFiles: process.env.KEEP_FILES === '1',
@@ -179,7 +179,8 @@ async function optimize(glb, { unlit = false } = {}) {
   const ratio = Math.min(1, cfg.maxTriangles / Math.max(1, triangles));
   const steps = [dedup(), flatten(), joinMeshes(), weld()];
   if (ratio < 1) steps.push(simplify({ simplifier: MeshoptSimplifier, ratio, error: 0.002 }));
-  steps.push(prune(), quantize(), textureCompress({ encoder: sharp, targetFormat: 'webp', resize: [cfg.texture, cfg.texture] }));
+  // Sin cuantizar y con JPEG: así el modelo funciona en todos los visores de realidad aumentada.
+  steps.push(prune(), textureCompress({ encoder: sharp, targetFormat: 'jpeg', quality: 92, resize: [cfg.texture, cfg.texture] }));
   await doc.transform(...steps);
   if (unlit) {
     // Fotogrametría: la textura ya trae la luz real de las fotos. Sin iluminar se ve con los colores

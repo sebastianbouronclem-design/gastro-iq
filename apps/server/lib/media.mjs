@@ -1,7 +1,7 @@
 // Archivos subidos: se tratan como no confiables. Se valida el contenido real (no la extensión).
 import { createHash, randomUUID } from 'node:crypto';
 import sharp from 'sharp';
-import { q, one, toBuffer } from './db.mjs';
+import { q, one, toBuffer, getSetting, setSetting } from './db.mjs';
 import { prepareModel, ModelError } from './prepare.mjs';
 
 export const LIMITS = {
@@ -105,4 +105,41 @@ export async function deleteOrphanMedia(ids) {
        AND NOT EXISTS (SELECT 1 FROM settings s WHERE s.key = 'logo_id' AND s.value = m.id::text)`,
     [list],
   );
+}
+
+/** ¿El GLB exige extensiones (WebP, vértices cuantizados…) que rompen la realidad aumentada? */
+export function needsArFix(buf) {
+  try {
+    const n = buf.readUInt32LE(12);
+    const json = JSON.parse(buf.subarray(20, 20 + n).toString('utf8'));
+    return Array.isArray(json.extensionsRequired) && json.extensionsRequired.length > 0;
+  } catch { return false; }
+}
+
+/**
+ * Una sola vez: rehace los modelos ya publicados en el formato compatible con la realidad
+ * aumentada (misma escala y posición). Uno a uno, sin bloquear el arranque.
+ */
+export async function migrateModelsForAr() {
+  if (await getSetting('models_ar_v1')) return { done: 0 };
+  const rows = await q('SELECT id, model_id FROM dishes WHERE model_id IS NOT NULL');
+  let done = 0;
+  for (const d of rows) {
+    const media = await getMedia(d.model_id);
+    if (!media) continue;
+    const buf = toBuffer(media.bytes);
+    if (!needsArFix(buf)) continue;
+    try {
+      const result = await serial(() => prepareModel(new Uint8Array(buf), { keepScale: true }));
+      const id = await store('model', 'model/gltf-binary', result.glb);
+      await q('UPDATE dishes SET model_id = $2 WHERE id = $1 AND model_id = $3', [d.id, id, d.model_id]);
+      await deleteOrphanMedia([d.model_id, id]);
+      done += 1;
+    } catch (err) {
+      console.error('[modelo] no se pudo adaptar para AR', d.id, err.message);
+    }
+  }
+  await setSetting('models_ar_v1', new Date().toISOString());
+  if (done) console.log(`[modelo] ${done} modelo(s) adaptados a la realidad aumentada`);
+  return { done };
 }

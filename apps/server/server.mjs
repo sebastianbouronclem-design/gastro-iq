@@ -191,8 +191,10 @@ export async function createApp(env = process.env) {
   const admin = express.Router();
   admin.use(auth.requireAdmin);
   admin.get('/dishes', wrap(async (req, res) => res.json(await adminDishes())));
-  // Foto nueva sin modelo: si el ordenador está conectado, se pide solo el 3D desde la foto.
-  const autoPhoto3d = async (req, id) => (req.files?.photo?.[0] && !req.files?.model?.[0]
+  // Foto nueva sin modelo: antes se pedía solo un 3D con IA. Desde el 14-12-2026 el 3D se hace solo con
+  // el escaneo guiado (decisión del propietario); se puede reactivar con AUTO_FOTO_3D=1.
+  const autoPhoto3dOn = env.AUTO_FOTO_3D === '1';
+  const autoPhoto3d = async (req, id) => (autoPhoto3dOn && req.files?.photo?.[0] && !req.files?.model?.[0]
     ? startPhotoScan(id, {}, { auto: true }).catch(() => null) : null);
   admin.post('/dishes', withUpload, wrap(async (req, res) => {
     const out = await createDish(req.body, req.files);
@@ -310,5 +312,9 @@ export async function createApp(env = process.env) {
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const port = Number(process.env.PORT) || 3000;
   const app = await createApp();
-  app.listen(port, () => console.log(`Gastro IQ escuchando en http://localhost:${port}`));
+  app.listen(port, () => {
+    console.log(`Gastro IQ escuchando en http://localhost:${port}`);
+    // Una vez: los modelos antiguos pasan al formato compatible con la realidad aumentada.
+    import('./lib/media.mjs').then((m) => m.migrateModelsForAr()).catch((err) => console.error('[modelo] migración AR:', err.message));
+  });
 }

@@ -73,19 +73,21 @@ test('con el ordenador conectado: pedir el 3D de un plato, recogerlo con IA y de
   assert.equal(menu.dishes.find((d) => d.id === 'pizza').modelStatus, 'ia', 'la carta sabe que el 3D es de IA');
 });
 
-test('al subir una foto nueva se pide el 3D solo; no si se sube un modelo o el plato ya tiene un escaneo real', async () => {
+test('al subir una foto nueva ya no se pide un 3D con IA (solo escaneo guiado); tampoco con modelo o escaneo real', async () => {
   const created = await (await admin('/api/admin/dishes', { method: 'POST', body: await photoForm({ name: 'Croquetas', priceCents: '800', categoryName: 'Entrantes', widthCm: '20' }) })).json();
-  assert.equal(created.foto3d?.engine, 'ia');
+  assert.equal(created.foto3d, null);
   const withModel = await (await admin('/api/admin/dishes', { method: 'POST', body: await photoForm({ name: 'Flan', priceCents: '500', categoryName: 'Postres', widthCm: '12', modelStatus: 'escaneado' }, { model: glb }) })).json();
   assert.equal(withModel.foto3d, null);
   const noSize = await (await admin('/api/admin/dishes', { method: 'POST', body: await photoForm({ name: 'Pan', priceCents: '200', categoryName: 'Entrantes' }) })).json();
-  assert.equal(noSize.foto3d?.widthCm, 26, 'sin medida se usa un plato normal (26 cm)');
+  assert.equal(noSize.foto3d, null);
   const flan = (await dishes()).find((d) => d.name === 'Flan');
   const upd = await (await admin(`/api/admin/dishes/${flan.id}`, { method: 'PUT', body: await photoForm({ name: 'Flan', priceCents: '500', categoryName: 'Postres', widthCm: '12', modelStatus: 'escaneado' }) })).json();
   assert.equal(upd.foto3d, null, 'no sustituye un escaneo real');
 });
 
 test('si la IA falla, el plato muestra un motivo claro y se borra la foto de la cola', async () => {
+  const croq = (await dishes()).find((d) => d.name === 'Croquetas');
+  await admin(`/api/admin/dishes/${croq.id}/scan-foto`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
   const job = await (await worker('/api/worker/claim', { engines: ['ia', 'local'] })).json();
   assert.equal(job.engine, 'ia');
   const r = await worker(`/api/worker/scans/${job.id}/fail`, { error: 'La IA no encontró un plato claro en la foto.' });

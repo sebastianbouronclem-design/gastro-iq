@@ -389,7 +389,9 @@ function renderDish(menu, root) {
       poster: dish.poster,
       alt: t('model3dOf', { name: dish.name }),
       ar: true,
-      'ar-modes': 'webxr scene-viewer quick-look',
+      // Android: primero el visor nativo de Google (Scene Viewer), el más fiable para colocar en la
+      // mesa; WebXR solo si no está. iPhone: Quick Look.
+      'ar-modes': 'scene-viewer webxr quick-look',
       'ar-scale': 'fixed',           // tamaño real: el modelo está en metros
       'ar-placement': 'floor',       // sobre una superficie horizontal (la mesa)
       'camera-controls': true,
@@ -398,6 +400,10 @@ function renderDish(menu, root) {
       'shadow-intensity': '1',
       'environment-image': 'neutral',
       'camera-orbit': '30deg 62deg auto',
+      // La parte de abajo no se escanea: no se deja girar por debajo del plato.
+      'min-camera-orbit': 'auto 5deg auto',
+      'max-camera-orbit': 'auto 82deg auto',
+      'disable-pan': true,
       loading: 'eager',
     });
     const arButton = el('button', { class: 'btn ar-btn', slot: 'ar-button', type: 'button', text: t('viewOnTable') });

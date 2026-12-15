@@ -351,6 +351,44 @@ def resumen(mesh):
     log(f"plato: {len(mesh.faces):,} triángulos, proporción ancho/alto {max(ext[0], ext[2]) / max(ext[1], 1e-9):.1f}".replace(",", "."))
 
 
+def completar_plato(p, a, n_anillos=32, n_sectores=72):
+    """El plato es redondo: en cada anillo alrededor del centro tiene casi la misma altura. Donde la
+    fotogrametría no sacó puntos (zonas blancas o brillantes del plato, o sin fotos), se añaden puntos
+    a la altura de ese anillo para que la superficie salga completa. Devuelve (puntos nuevos en el
+    marco del plato, índices de los puntos vecinos de los que copiar color)."""
+    R = a["radio"] * 0.97
+    u = a["umbral"]
+    r = np.linalg.norm(p[:, [0, 2]], axis=1)
+    th = np.arctan2(p[:, 2], p[:, 0])
+    sel = (r < R) & (p[:, 1] > u * 0.5) & (p[:, 1] < a["radio"])
+    ri = np.minimum((r[sel] / R * n_anillos).astype(int), n_anillos - 1)
+    ti = ((th[sel] + np.pi) / (2 * np.pi) * n_sectores).astype(int) % n_sectores
+    celda = ri * n_sectores + ti
+    cuenta = np.bincount(celda, minlength=n_anillos * n_sectores).reshape(n_anillos, n_sectores)
+    ys = p[sel, 1]
+    nuevos = []
+    rng = np.random.default_rng(3)
+    for k in range(n_anillos):
+        llenas = cuenta[k] > 0
+        if llenas.mean() < 0.35 or llenas.all():
+            continue  # anillo sin datos suficientes (o ya completo)
+        en_anillo = ri == k
+        altura = float(np.median(ys[en_anillo]))
+        # Solo anillos de plato (alturas parecidas alrededor); en la comida no se inventa nada.
+        medianas = [np.median(ys[en_anillo & (ti == t)]) for t in np.flatnonzero(llenas)]
+        p10, p90 = np.percentile(medianas, [10, 90])
+        if p90 - p10 > 0.25 * altura + 2 * u:
+            continue
+        densidad = int(np.clip(np.median(cuenta[k][llenas]), 4, 200))
+        for t in np.flatnonzero(~llenas):
+            rr = np.sqrt(rng.uniform((k / n_anillos) ** 2, ((k + 1) / n_anillos) ** 2, densidad)) * R
+            tt = (t + rng.uniform(0, 1, densidad)) / n_sectores * 2 * np.pi - np.pi
+            nuevos.append(np.c_[rr * np.cos(tt), np.full(densidad, altura), rr * np.sin(tt)])
+    if not nuevos:
+        return np.empty((0, 3))
+    return np.vstack(nuevos)
+
+
 def modo_puntos(entrada, salida, camaras, ruta_analisis):
     props, vert, _ = leer_ply(entrada)
     xyz = np.c_[vert["x"], vert["y"], vert["z"]].astype(np.float64)
@@ -362,7 +400,27 @@ def modo_puntos(entrada, salida, camaras, ruta_analisis):
     horiz = np.linalg.norm(p[:, [0, 2]], axis=1)
     # El plato y un anillo de mesa alrededor (para que la base de la superficie quede bien asentada).
     quedan = (horiz <= a["radio"] * 1.25) & (p[:, 1] > -4 * a["umbral"]) & (p[:, 1] < a["radio"] * 2.5)
-    escribir_ply_puntos(salida, props, vert[quedan])
+    plato = vert[quedan]
+    extra = completar_plato(p[quedan], a)
+    if len(extra):
+        M = np.array(a["M"])
+        Minv = np.linalg.inv(M)
+        nuevos = np.zeros(len(extra), dtype=vert.dtype)
+        orig = extra @ Minv[:3, :3].T + Minv[:3, 3]
+        nuevos["x"], nuevos["y"], nuevos["z"] = orig[:, 0], orig[:, 1], orig[:, 2]
+        normal = Minv[:3, :3] @ np.array([0.0, 1.0, 0.0])  # hacia arriba, en el marco de COLMAP
+        for nombre, valor in zip(("nx", "ny", "nz"), normal):
+            if nombre in nuevos.dtype.names:
+                nuevos[nombre] = valor
+        # Color: el del punto real más cercano (solo orienta; la textura sale de las fotos)
+        if all(c in vert.dtype.names for c in ("red", "green", "blue")):
+            from scipy.spatial import cKDTree
+            _, idx = cKDTree(p[quedan]).query(extra)
+            for c in ("red", "green", "blue"):
+                nuevos[c] = plato[c][idx]
+        plato = np.concatenate([plato, nuevos])
+        log(f"plato completado: {len(extra):,} puntos añadidos donde faltaba".replace(",", "."))
+    escribir_ply_puntos(salida, props, plato)
     with open(ruta_analisis, "w", encoding="utf-8") as f:
         json.dump(a, f)
     log(f"puntos del plato: {int(quedan.sum()):,} ({quedan.mean():.0%} de la escena)".replace(",", "."))
