@@ -488,7 +488,7 @@ if (REAL_TEST) {
     const glb = useRs ? await realityScan(fotos, work) : await photogrammetry(fotos, work);
     const name = `resultado-${useRs ? 'realityscan' : 'colmap'}.glb`;
     await writeFile(join(base, name), glb);
-    log(`✅ 3D real (${useRs ? 'RealityScan' : 'COLMAP'}) listo en ${Math.round((Date.now() - t0) / 1000)} s: prueba-real\\${name} (${(glb.length / 1e6).toFixed(1)} MB)`);
+    log(`✅ 3D real (${useRs ? 'RealityScan' : 'COLMAP'}) listo en ${Math.round((Date.now() - t0) / 1000)} s: ${carpeta}\\${name} (${(glb.length / 1e6).toFixed(1)} MB)`);
     process.exit(0);
   } catch (err) {
     log(`✗ ${err.message}`);
