@@ -52,8 +52,28 @@ def plano_mesa(v, umbral, iteraciones=400, seed=7):
     return n, -n @ centro, len(pts) / len(v)
 
 
+def camaras_xmp(carpeta):
+    """Cámaras de RealityScan (XMP junto a cada foto): posición y matriz de rotación (mundo → cámara).
+    Devuelve filas [centro, eje de vista]. El sentido del eje no importa para «punto_mirado»."""
+    import re
+    filas = []
+    for f in sorted(Path(carpeta).glob("*.xmp")):
+        t = f.read_text(encoding="utf-8", errors="replace")
+        pos = re.search(r"<xcr:Position>([^<]+)</xcr:Position>", t) or re.search(r'xcr:Position="([^"]+)"', t)
+        rot = re.search(r"<xcr:Rotation>([^<]+)</xcr:Rotation>", t) or re.search(r'xcr:Rotation="([^"]+)"', t)
+        if not pos or not rot:
+            continue
+        C = np.array(pos.group(1).split(), dtype=float)
+        R = np.array(rot.group(1).split(), dtype=float).reshape(3, 3)
+        if C.shape == (3,):
+            filas.append(np.r_[C, R[2]])
+    return np.array(filas).reshape(-1, 6)
+
+
 def centros_camaras(ruta):
-    """Centros de cámara de un images.txt de COLMAP: C = -Rᵀ·t (cuaternión qw qx qy qz)."""
+    """Cámaras: images.txt de COLMAP (C = -Rᵀ·t, cuaternión qw qx qy qz) o carpeta con XMP de RealityScan."""
+    if Path(ruta).is_dir():
+        return camaras_xmp(ruta)
     centros = []
     with open(ruta, encoding="utf-8") as f:
         lineas = [l.rstrip("\n") for l in f if not l.startswith("#")]
@@ -104,12 +124,42 @@ def leer_ply_texturizado(ruta):
     return trimesh.Trimesh(vert, caras, process=False), uv, textura
 
 
+def unir_texturas(escena):
+    """RealityScan puede repartir la textura en varias páginas (una malla por página). Se juntan en
+    un solo atlas en cuadrícula y se ajustan las coordenadas de textura de cada parte."""
+    from PIL import Image
+    partes = [g for g in escena.geometry.values() if isinstance(g, trimesh.Trimesh) and len(g.faces)]
+    con_tex = [g for g in partes if isinstance(g.visual, trimesh.visual.TextureVisuals) and g.visual.uv is not None
+               and getattr(g.visual.material, "image", None) is not None]
+    if len(con_tex) <= 1:
+        return None
+    n = int(np.ceil(np.sqrt(len(con_tex))))
+    lado = min(8192, max(img.size[0] for img in (g.visual.material.image for g in con_tex)) * n)
+    celda = lado // n
+    atlas = Image.new("RGB", (celda * n, celda * n))
+    vs, fs, uvs, base = [], [], [], 0
+    for k, g in enumerate(con_tex):
+        fila, col = divmod(k, n)
+        atlas.paste(g.visual.material.image.convert("RGB").resize((celda, celda)), (col * celda, fila * celda))
+        uv = np.asarray(g.visual.uv, dtype=float)
+        u = (col + np.clip(uv[:, 0], 0, 1)) / n
+        v = (n - 1 - fila + np.clip(uv[:, 1], 0, 1)) / n  # v hacia arriba (convención glTF/trimesh)
+        vs.append(g.vertices)
+        fs.append(g.faces + base)
+        uvs.append(np.c_[u, v])
+        base += len(g.vertices)
+    log(f"{len(con_tex)} páginas de textura unidas en un atlas de {atlas.size[0]} px")
+    material = trimesh.visual.material.SimpleMaterial(image=atlas)
+    return trimesh.Trimesh(np.vstack(vs), np.vstack(fs), visual=trimesh.visual.TextureVisuals(uv=np.vstack(uvs), material=material), process=False)
+
+
 def cargar(entrada):
     if entrada.lower().endswith(".ply"):
         r = leer_ply_texturizado(entrada)
         if r:
             return r
-    mesh = trimesh.load(entrada, force="mesh", process=False)
+    cargado = trimesh.load(entrada, process=False)
+    mesh = (unir_texturas(cargado) if isinstance(cargado, trimesh.Scene) else None) or trimesh.load(entrada, force="mesh", process=False)
     uv = None
     if isinstance(mesh, trimesh.Trimesh) and isinstance(mesh.visual, trimesh.visual.TextureVisuals) and mesh.visual.uv is not None:
         # Las caras unidas conservan su uv por cara; la topología se rehace uniendo vértices por posición.
@@ -270,6 +320,14 @@ def analizar(pts, camaras=None):
     # con más puntos que sobresalen (el plato sobresale de la mesa).
     dist = pts @ n + d
     cams = centros_camaras(camaras) if camaras else np.empty((0, 6))
+    if len(cams):
+        # Coherencia: las cámaras deben estar alrededor de la escena y mirar hacia ella.
+        centro_escena = (lo + hi) / 2
+        lejos = np.median(np.linalg.norm(cams[:, :3] - centro_escena, axis=1))
+        mirado = punto_mirado(cams)
+        if not (0.05 * diag < lejos < 20 * diag) or np.any(mirado < lo - 0.25 * diag) or np.any(mirado > hi + 0.25 * diag):
+            log("cámaras no coherentes con la superficie: se orienta sin ellas")
+            cams = np.empty((0, 6))
     if len(cams):
         arriba = np.median(cams[:, :3] @ n + d) > 0
         log(f"orientación por {len(cams)} cámaras")
@@ -478,6 +536,23 @@ def modo_malla(entrada, salida, ruta_analisis):
     log(f"superficie del plato: {len(mesh.faces):,} triángulos".replace(",", "."))
 
 
+def modo_rs_malla(entrada, salida, camaras, ruta_analisis):
+    """Superficie de toda la escena de RealityScan → solo el plato (con el lateral cerrado), en sus
+    coordenadas, para que RealityScan le ponga la textura. Guarda el análisis para el paso final."""
+    mesh = trimesh.load(entrada, force="mesh", process=False)
+    mesh = trimesh.Trimesh(mesh.vertices, mesh.faces, process=False)
+    log(f"superficie de RealityScan: {len(mesh.faces):,} triángulos".replace(",", "."))
+    muestras, _ = trimesh.sample.sample_surface(mesh, 80000, seed=5)
+    a = analizar(muestras, camaras)
+    mesh.update_faces(caras_del_plato(mesh, a, minimo=0.10))
+    mesh.remove_unreferenced_vertices()
+    mesh = faldon(mesh, a)
+    mesh.export(salida, include_normals=False, include_texture=False)
+    with open(ruta_analisis, "w", encoding="utf-8") as f:
+        json.dump(a, f)
+    log(f"plato: {len(mesh.faces):,} triángulos".replace(",", "."))
+
+
 def modo_final(entrada, salida, ruta_analisis):
     a = json.load(open(ruta_analisis, encoding="utf-8"))
     mesh, uv, textura = cargar(entrada)
@@ -508,7 +583,7 @@ def main():
     p.add_argument("--entrada", required=True)
     p.add_argument("--salida", required=True)
     p.add_argument("--camaras")
-    p.add_argument("--modo", choices=["escena", "puntos", "malla", "final"], default="escena")
+    p.add_argument("--modo", choices=["escena", "puntos", "malla", "final", "rs-malla"], default="escena")
     p.add_argument("--analisis")
     a = p.parse_args()
     try:
@@ -516,6 +591,8 @@ def main():
             modo_puntos(a.entrada, a.salida, a.camaras, a.analisis)
         elif a.modo == "malla":
             modo_malla(a.entrada, a.salida, a.analisis)
+        elif a.modo == "rs-malla":
+            modo_rs_malla(a.entrada, a.salida, a.camaras, a.analisis)
         elif a.modo == "final":
             modo_final(a.entrada, a.salida, a.analisis)
         else:

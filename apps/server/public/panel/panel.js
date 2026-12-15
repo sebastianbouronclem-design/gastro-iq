@@ -844,6 +844,7 @@ async function* guidedCapture(compassOk) {
   let loopCount = 0;
   const recent = [];
   let count = 0; let last = 0; let rejected = 0;
+  const startedAt = performance.now();
 
   const covered = () => perSector.filter((n) => n > 0).length;
   const nextLoop = () => {
@@ -863,7 +864,9 @@ async function* guidedCapture(compassOk) {
     const sector = heading == null ? null : Math.floor(heading / (360 / GUIDE_SECTORS)) % GUIDE_SECTORS;
     // Con brújula: una foto por tramo de 15° en cada vuelta. Sin ella: una cada 0,9 s.
     if (sector != null ? perSector[sector] >= 1 || now - last < 300 : now - last < 900) return;
+    if (now - startedAt < 1200) return; // la cámara aún se está ajustando (la primera imagen suele salir negra)
     const sharp = sharpness(video, work);
+    if (sharp < 4) return; // imagen negra o vacía
     recent.push(sharp); if (recent.length > 15) recent.shift();
     const ref = [...recent].sort((x, y) => x - y)[Math.floor(recent.length / 2)];
     if (recent.length >= 4 && sharp < ref * 0.55) {

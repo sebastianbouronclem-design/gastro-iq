@@ -20,7 +20,7 @@
  *   --modelo-ejemplo                    (desarrollo) no ejecuta la IA ni Meshroom y entrega un modelo de ejemplo
  */
 import { readFile, writeFile, mkdir, rm, readdir } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
+import { existsSync, readdirSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { join, dirname, resolve } from 'node:path';
 import { tmpdir, hostname } from 'node:os';
@@ -33,7 +33,7 @@ import { dedup, prune, weld, flatten, join as joinMeshes, simplify, textureCompr
 import { MeshoptSimplifier } from 'meshoptimizer';
 import sharp from 'sharp';
 
-const VERSION = '0.5.0';
+const VERSION = '0.6.0';
 const here = dirname(fileURLToPath(import.meta.url));
 const args = new Set(process.argv.slice(2));
 const CHECK = args.has('--prueba');
@@ -69,6 +69,8 @@ const cfg = {
   pollSeconds: Number(process.env.POLL_SECONDS) || 5,
   // Fotogrametría: COLMAP 4 (instalar.bat lo deja en la carpeta colmap)
   colmap: process.env.COLMAP || join(here, 'colmap', 'bin', process.platform === 'win32' ? 'colmap.exe' : 'colmap'),
+  rsSceneFaces: Number(process.env.RS_CARAS_ESCENA) || 2_000_000, // superficie de la escena antes de recortar
+  rsDishFaces: Number(process.env.RS_CARAS_PLATO) || 400_000,     // superficie del plato para la textura
   denseSize: Number(process.env.DENSO_MAX) || 1200,      // profundidad (GPU): más grande = más lento
   photoSize: Number(process.env.FOTO_MAX) || 2000,       // fotos para la textura
   poissonDepth: Number(process.env.POISSON_DEPTH) || 10, // detalle de la superficie del plato
@@ -103,8 +105,26 @@ const meshroomOk = Boolean(cfg.meshroom) && existsSync(cfg.meshroom);
 const iaOk = (/[\\/]/.test(cfg.iaPython) ? existsSync(cfg.iaPython) : true) && existsSync(cfg.iaScript);
 // Trabajos que acepta este ordenador: la IA si está instalada; Meshroom solo si está configurado.
 const colmapOk = (/[\\/]/.test(cfg.colmap) ? existsSync(cfg.colmap) : true);
+// RealityScan (Epic Games, gratis con menos de 1 M$ de facturación): motor principal del 3D real si
+// está instalado. Si no, COLMAP.
+function findRealityScan() {
+  if (process.env.REALITYSCAN) return existsSync(process.env.REALITYSCAN) ? process.env.REALITYSCAN : null;
+  if (process.platform !== 'win32') return null;
+  const roots = [join(process.env.ProgramFiles || 'C:\\Program Files', 'Epic Games'), 'D:\\Program Files\\Epic Games', 'D:\\Epic Games'];
+  for (const root of roots) {
+    if (!existsSync(root)) continue;
+    const dirs = readdirSync(root).filter((d) => /^realityscan/i.test(d)).sort().reverse();
+    for (const d of dirs) {
+      const exe = join(root, d, 'RealityScan.exe');
+      if (existsSync(exe)) return exe;
+    }
+  }
+  return null;
+}
+cfg.realityscan = findRealityScan();
+const rsOk = Boolean(cfg.realityscan);
 // «real» necesita COLMAP y el Python de la IA (para quitar la mesa y como respaldo).
-const engines = FAKE ? ['ia', 'local', 'real'] : [iaOk && 'ia', colmapOk && iaOk && 'real', meshroomOk && 'local'].filter(Boolean);
+const engines = FAKE ? ['ia', 'local', 'real'] : [iaOk && 'ia', (rsOk || colmapOk) && iaOk && 'real', meshroomOk && 'local'].filter(Boolean);
 if (!FAKE && !CHECK && !APP && !engines.length) fail('No está instalada la IA. Abre instalar.bat (y, si quieres usar Meshroom, configura MESHROOM_BATCH en .env).');
 
 /* ---------- API de Gastro IQ ---------- */
@@ -134,7 +154,7 @@ async function heartbeat() {
 
 /* ---------- Procesado ---------- */
 
-const engineLabel = () => [engines.includes('real') && '3D real (COLMAP)', engines.includes('ia') && 'IA (TripoSR)', engines.includes('local') && 'Meshroom'].filter(Boolean).join(' + ') || 'sin motor';
+const engineLabel = () => [engines.includes('real') && `3D real (${rsOk ? 'RealityScan' : 'COLMAP'})`, engines.includes('ia') && 'IA (TripoSR)', engines.includes('local') && 'Meshroom'].filter(Boolean).join(' + ') || 'sin motor';
 
 function run(cmd, argv, cwd, label = 'Meshroom', env = process.env) {
   return new Promise((resolveRun, reject) => {
@@ -211,6 +231,64 @@ async function plyFaceCount(path) {
 }
 
 /** Fotogrametría con COLMAP 4: fotos → cámaras → nube densa → malla → textura → solo el plato. */
+/** Quita fotos inservibles (negras al arrancar la cámara, o casi vacías) antes de reconstruir. */
+async function dropBadFrames(imagesDir) {
+  let dropped = 0;
+  for (const f of (await readdir(imagesDir)).sort()) {
+    const path = join(imagesDir, f);
+    try {
+      const { channels } = await sharp(path).stats();
+      const mean = channels.slice(0, 3).reduce((a, c) => a + c.mean, 0) / 3;
+      const spread = channels.slice(0, 3).reduce((a, c) => a + c.stdev, 0) / 3;
+      if (mean < 15 || spread < 6) { await rm(path); dropped += 1; }
+    } catch { await rm(path, { force: true }); dropped += 1; }
+  }
+  if (dropped) log(`  ${dropped} foto${dropped === 1 ? '' : 's'} descartada${dropped === 1 ? '' : 's'} (negra o vacía)`);
+}
+
+/**
+ * 3D real con RealityScan (línea de comandos, sin ventana):
+ *   1) sitúa las fotos, crea la superficie de toda la escena y exporta las cámaras (XMP),
+ *   2) nuestra limpieza deja solo el plato (quita la mesa, cierra el lateral),
+ *   3) RealityScan pone la textura de las fotos solo al plato,
+ *   4) se endereza y se exporta en GLB.
+ */
+async function realityScan(imagesDir, dir) {
+  const rs = join(dir, 'rs');
+  await mkdir(rs, { recursive: true });
+  const proj = join(rs, 'proyecto.rsproj');
+  const quiet = ['-headless', '-silent', rs, '-set', 'appQuitOnError=true'];
+  const started = Date.now();
+  const step = async (title, args) => {
+    const t0 = Date.now();
+    log(`📐 ${title}…`);
+    await run(cfg.realityscan, [...quiet, ...args, '-quit'], rs, 'RealityScan');
+    log(`  ${title}: ${Math.round((Date.now() - t0) / 1000)} s`);
+  };
+  const py = (title, argv) => { log(`✂ ${title}…`); return run(cfg.iaPython, [join(dirname(cfg.iaScript), 'limpiar_escena.py'), ...argv], dirname(cfg.iaScript), 'La limpieza'); };
+  const escena = join(rs, 'escena.obj');
+  const plato = join(rs, 'plato.obj');
+  const texturado = join(rs, 'plato-textura.obj');
+  const analysis = join(rs, 'analisis.json');
+
+  await step('1/3 situando las fotos y creando la superficie (RealityScan)', [
+    '-newScene', '-addFolder', imagesDir, '-align', '-selectMaximalComponent', '-exportXMPForSelectedComponent',
+    '-setReconstructionRegionAuto', '-calculateNormalModel', '-simplify', String(cfg.rsSceneFaces),
+    '-exportSelectedModel', escena, '-save', proj,
+  ]);
+  if (!existsSync(escena)) throw new Error('RealityScan no generó la superficie (¿se situaron las fotos?). Repite el escaneo con más luz y despacio.');
+  await py('dejando solo el plato', ['--modo', 'rs-malla', '--entrada', escena, '--salida', plato, '--camaras', imagesDir, '--analisis', analysis]);
+  await step('2/3 textura con los colores reales (RealityScan)', [
+    '-load', proj, '-importModel', plato, '-simplify', String(cfg.rsDishFaces), '-unwrap', '-calculateTexture',
+    '-exportSelectedModel', texturado,
+  ]);
+  if (!existsSync(texturado)) throw new Error('RealityScan no pudo poner la textura al plato.');
+  const glbPath = join(dir, 'plato-real.glb');
+  await py('3/3 enderezando el plato', ['--modo', 'final', '--entrada', texturado, '--salida', glbPath, '--analisis', analysis]);
+  log(`  RealityScan completo en ${Math.round((Date.now() - started) / 60000)} min`);
+  return optimize(new Uint8Array(await readFile(glbPath)), { unlit: true });
+}
+
 async function photogrammetry(imagesDir, dir) {
   const ws = join(dir, 'colmap');
   const db = join(ws, 'database.db');
@@ -282,8 +360,17 @@ async function reconstruct(scan, dir) {
   }
 
   if (scan.engine === 'real') {
+    await dropBadFrames(imagesDir);
     try {
-      return { glb: await photogrammetry(imagesDir, dir), engineUsed: 'real' };
+      if (rsOk) {
+        try {
+          return { glb: await realityScan(imagesDir, dir), engineUsed: 'real', note: 'RealityScan' };
+        } catch (err) {
+          if (!colmapOk) throw err;
+          log(`⚠ RealityScan no salió (${err.message.split('\n')[0]}). Se prueba con COLMAP.`);
+        }
+      }
+      return { glb: await photogrammetry(imagesDir, dir), engineUsed: 'real', note: 'COLMAP' };
     } catch (err) {
       log(`⚠ la fotogrametría no salió (${err.message.split('\n')[0]}). Se usa la IA con la mejor foto.`);
       const all = (await readdir(imagesDir)).sort().map((f) => join(imagesDir, f));
@@ -384,16 +471,22 @@ console.log(FAKE ? 'Motor: modelo de ejemplo (modo prueba)' : `Motor: ${engineLa
 console.log('Deja esta ventana abierta. Ctrl+C para salir.\n');
 await mkdir(cfg.workDir, { recursive: true });
 if (REAL_TEST) {
-  // Prueba del 3D real sin pasar por el panel: fotos de prueba-real\fotos → prueba-real\resultado.glb
+  // Prueba del 3D real sin pasar por el panel: fotos de prueba-real\fotos → prueba-real\resultado-<motor>.glb
+  // Por defecto RealityScan (si está instalado); con --colmap, COLMAP. Las fotos se copian: no se tocan.
   const base = join(here, 'prueba-real');
-  if (!colmapOk) fail('COLMAP no está instalado: abre instalar.bat.');
+  const useRs = rsOk && !args.has('--colmap');
+  if (!useRs && !colmapOk) fail('No hay motor de 3D real: instala RealityScan o abre instalar.bat (COLMAP).');
   const work = join(cfg.workDir, `prueba-real-${Date.now()}`);
-  await mkdir(work, { recursive: true });
+  const fotos = join(work, 'fotos');
+  await mkdir(fotos, { recursive: true });
+  for (const f of await readdir(join(base, 'fotos'))) if (/\.(jpe?g|png|webp)$/i.test(f)) await writeFile(join(fotos, f), await readFile(join(base, 'fotos', f)));
   const t0 = Date.now();
   try {
-    const glb = await photogrammetry(join(base, 'fotos'), work);
-    await writeFile(join(base, 'resultado.glb'), glb);
-    log(`✅ 3D real listo en ${Math.round((Date.now() - t0) / 1000)} s: prueba-real\\resultado.glb (${(glb.length / 1e6).toFixed(1)} MB)`);
+    await dropBadFrames(fotos);
+    const glb = useRs ? await realityScan(fotos, work) : await photogrammetry(fotos, work);
+    const name = `resultado-${useRs ? 'realityscan' : 'colmap'}.glb`;
+    await writeFile(join(base, name), glb);
+    log(`✅ 3D real (${useRs ? 'RealityScan' : 'COLMAP'}) listo en ${Math.round((Date.now() - t0) / 1000)} s: prueba-real\\${name} (${(glb.length / 1e6).toFixed(1)} MB)`);
     process.exit(0);
   } catch (err) {
     log(`✗ ${err.message}`);
@@ -416,6 +509,7 @@ if (CHECK) {
     console.log(info.modelo && info.quitar_fondo ? '✓ Modelos de IA descargados' : '✗ Faltan los modelos de IA: vuelve a abrir instalar.bat.');
     ready = Boolean(info.torch && info.modelo && info.quitar_fondo);
   }
+  console.log(rsOk ? `✓ RealityScan instalado: ${cfg.realityscan}` : '· RealityScan no instalado (opcional, mejor calidad): instálalo desde el Epic Games Launcher.');
   console.log(colmapOk ? '✓ COLMAP instalado: 3D real desde vídeo' : '⚠ COLMAP no instalado: solo IA desde la foto. Abre instalar.bat para el 3D real.');
   if (meshroomOk) console.log(`✓ Meshroom (opcional) encontrado: ${cfg.meshroom}`);
   console.log(`  Trabajos esperando en cola: ${w.waiting}`);
