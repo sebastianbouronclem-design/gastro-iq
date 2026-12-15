@@ -464,6 +464,22 @@ def analizar(pts, camaras=None, colores=None):
     return out
 
 
+def sanear(mesh):
+    """RealityScan se cae al desplegar la textura si la malla tiene aristas compartidas por más de
+    dos caras o caras degeneradas: se quitan (dejan agujeros minúsculos)."""
+    for _ in range(4):
+        malas = mesh.area_faces <= 1e-12
+        aristas = np.sort(mesh.edges, axis=1)
+        _, inv, cuenta = np.unique(aristas, axis=0, return_inverse=True, return_counts=True)
+        por_cara = cuenta[inv.reshape(-1)].reshape(-1, 3)
+        malas |= (por_cara > 2).any(axis=1)
+        if not malas.any():
+            break
+        mesh.update_faces(~malas)
+        mesh.remove_unreferenced_vertices()
+    return mesh
+
+
 def borde_plato_llano(p, centro, umbral, diag, desde):
     r = np.linalg.norm(p[:, [0, 2]] - centro, axis=1)
     y = p[:, 1]
@@ -709,7 +725,7 @@ def modo_rs_malla(entrada, salida, camaras, ruta_analisis):
     a = analizar(muestras, camaras, col_m)
     mesh.update_faces(caras_del_plato(mesh, a, minimo=0.10, colores=colores))
     mesh.remove_unreferenced_vertices()
-    mesh = faldon(mesh, a)
+    mesh = sanear(faldon(mesh, a))
     mesh.export(salida, include_normals=False, include_texture=False)
     with open(ruta_analisis, "w", encoding="utf-8") as f:
         json.dump(a, f)
