@@ -473,7 +473,9 @@ await mkdir(cfg.workDir, { recursive: true });
 if (REAL_TEST) {
   // Prueba del 3D real sin pasar por el panel: fotos de prueba-real\fotos → prueba-real\resultado-<motor>.glb
   // Por defecto RealityScan (si está instalado); con --colmap, COLMAP. Las fotos se copian: no se tocan.
-  const base = join(here, 'prueba-real');
+  // --carpeta=otra: usa otra carpeta de prueba (con su subcarpeta «fotos») junto a este programa.
+  const carpeta = process.argv.find((x) => x.startsWith('--carpeta='))?.split('=')[1] || 'prueba-real';
+  const base = join(here, carpeta.replace(/[^\w.-]/g, ''));
   const useRs = rsOk && !args.has('--colmap');
   if (!useRs && !colmapOk) fail('No hay motor de 3D real: instala RealityScan o abre instalar.bat (COLMAP).');
   const work = join(cfg.workDir, `prueba-real-${Date.now()}`);
