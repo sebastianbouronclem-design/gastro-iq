@@ -1,6 +1,6 @@
 # Estado del proyecto
 
-**Versión:** v0.02 (en curso) · **Fase actual:** 0 — Laboratorio 3D y AR · **Coste acumulado:** 0 €
+**Versión:** v0.02 (en curso, 15-12-2026) · **Fase actual:** 0 — Laboratorio 3D y AR · **Coste acumulado:** 0 €
 
 ## Enlaces
 
@@ -44,7 +44,7 @@ Variables en Render: `DATABASE_URL`, `SESSION_SECRET`, `PUBLIC_URL`, `NODE_VERSI
 | Guía de escaneo en la web | Implementada | `guia.html` |
 | QR por mesa desde el panel | Implementada | Prueba automática |
 | Escaneo 3D desde el panel con KIRI Engine (cámara o vídeo → fotos → API → GLB a tamaño real en el plato) | Implementada, sin validar con KIRI real | 8 pruebas contra un KIRI simulado (clave cifrada, mínimo 20 fotos, ciclo completo, fallo, límite mensual, sin saldo, webhook) y prueba en navegador con cámara simulada (23 fotos → modelo en el plato). Falta la clave real del propietario y un escaneo de verdad |
-| Motor 3D gratis en el ordenador del propietario (Meshroom): cola, clave del ordenador, programa para Windows, elección de motor en el panel, cancelar, corregir orientación | Implementada, sin validar con Meshroom real | 8 pruebas de API (clave, cola, descarga de fotos, entrega, fallo, recuperación a las 3 h, cancelar, reorientar). Programa probado contra un servidor local con Meshroom simulado (OBJ texturizado de 304.200 triángulos → ~150.000, 2,6 MB) y modelo comprobado en la carta. Falta la prueba en la laptop con GPU NVIDIA |
+| Motor 3D gratis en el ordenador del propietario: cola, clave del ordenador, programa para Windows, cancelar, corregir orientación | Validado en la laptop | Base del motor actual (RealityScan → COLMAP → IA). Meshroom queda solo como opción avanzada |
 | Carta multilingüe (es, en, fr, de, it, pt) y precio aproximado en la moneda del visitante | Implementada | 7 pruebas (idiomas activos y respaldo, alérgenos, traducción automática, no pisar lo manual, descartar al cambiar el español, límite diario, categorías, tipos del BCE) y prueba en navegador con móviles en-US y es-ES. Traductor (MyMemory) y BCE reales sin probar desde aquí |
 | Diseño de la carta: 6 estilos listos, letra (12 fuentes propias con licencia OFL), colores con control de contraste, esquinas, movimiento al cargar y logo, con vista previa en vivo en el panel | Implementado | 8 pruebas automáticas (contraste de los estilos y de cualquier color de botón, validación, archivos de fuentes, theme.css estático, guardar y servir /theme.css, rechazo de diseños ilegibles y de visitantes, logo con transparencia). Prueba en navegador (escritorio y móvil 390 px): estilos, colores con ajuste automático, letras, logo, vista previa de carta y ficha, carta del visitante, giro del 3D, «reducir movimiento» y esqueleto de carga; sin errores. Falta verlo en un móvil real |
 | Acceso con correo y equipo: cuentas por persona, invitaciones por enlace (7 días), propietario/equipo, restablecer y quitar acceso con cierre de sesiones, paso automático desde la contraseña única | Implementado | 10 pruebas automáticas (activación, paso desde la contraseña única, invitación de un solo uso, permisos, cambio de contraseña que cierra otras sesiones, restablecer y quitar acceso, último propietario, cookie manipulada, límite solo de fallos). Prueba en navegador con dos móviles (propietario e invitada): crear cuenta, invitar, aceptar, salir y volver a entrar, quitar acceso con la sesión abierta; sin errores |
@@ -59,10 +59,10 @@ Variables en Render: `DATABASE_URL`, `SESSION_SECRET`, `PUBLIC_URL`, `NODE_VERSI
 | Notebook TripoSR para Colab | Implementado, sin validar | No se ha ejecutado: requiere Colab. Comandos según el `run.py` oficial |
 | AR en iPhone (AR Quick Look) | Pendiente — prueba física | |
 | AR en Android (WebXR / Scene Viewer) | Pendiente — prueba física | |
-| Vía 2: escaneo con app de los 5 platos | Pendiente | Requiere platos reales y móvil |
-| Vía 3: TripoSR desde una foto | Pendiente | Requiere fotos de los platos |
-| Vía 1: fotogrametría con GPU propia | Bloqueada | Sin PC con GPU NVIDIA disponible por ahora |
-| Tabla comparativa de vías | Pendiente | Plantilla en `docs/3D_ENGINE.md` |
+| Escanear los 5 platos reales con el escaneo guiado | Pendiente | Solo hay uno real (plátano, 14-12) |
+| 3D con IA desde una foto (TripoSR) con un plato real de punta a punta | Pendiente | Instalado y validado en la laptop; falta un plato real |
+| 3D real con la laptop (GPU NVIDIA) | Validado con un plato | RealityScan: 61 s; COLMAP: ~9 min. Ver fila del motor RealityScan |
+| Tabla comparativa de motores (RealityScan, COLMAP, IA) | Pendiente | Plantilla en `docs/3D_ENGINE.md`; falta rellenarla con 3–5 platos |
 
 ## Decisiones
 
@@ -84,17 +84,28 @@ Variables en Render: `DATABASE_URL`, `SESSION_SECRET`, `PUBLIC_URL`, `NODE_VERSI
 
 ## Pruebas ejecutadas
 
-- Automáticas: `apps/server/test/*.test.mjs`, 56/56 correctas (carta desde la base de datos, sesión, subida y escala, validación de archivos, edición/ocultar/borrar con limpieza de archivos, CSRF, eventos, cuestionario, QR y ajustes).
-- Navegador local (Chrome headless, 390×844): panel completo, carta con el plato nuevo, cuestionario, estadísticas, QR; sin errores de consola.
-- Producción: despliegue en Render correcto; `/api/menu` devuelve los 5 platos desde Neon.
-- Físicas: ninguna todavía.
+- Automáticas: `apps/server/test/*.test.mjs`, 59/59 correctas (15-12-2026).
+- Navegador local (Chrome headless, 390×844): panel, escaneo guiado con cámara simulada, carta, diseño, equipo; sin errores de consola.
+- Producción: despliegues en Render correctos; los 7 modelos publicados se migraron a formato compatible con AR (sin extensiones obligatorias).
+- Físicas: motor en la laptop (TripoSR, COLMAP y RealityScan) con el escaneo real del plátano; RealityScan da el mejor resultado (plato y plátanos con su color, mesa fuera). AR en móviles: sin probar.
 
-## Próximos pasos
+## Qué falta (15-12-2026)
 
-1. Propietario: abrir el enlace de activación, crear la contraseña y probar el modo edición desde el móvil.
-2. Propietario: instalar el motor 3D en la laptop con NVIDIA (`workers/reconstruction/LEEME.md`), ejecutar `probar.bat` y escanear un plato real eligiendo «Mi ordenador».
-3. Opcional: conectar KIRI Engine (de pago) si se quiere comparar calidad.
-2. Abrir la carta en un iPhone y un Android y probar «Ver en mi mesa».
-3. Escanear platos reales y subirlos desde el panel.
-4. Probar el notebook de TripoSR con una foto.
-5. Enseñar `restaurantes.html` a 5–10 restaurantes (Fase 1) y revisar las respuestas en el panel.
+**Propietario (pruebas físicas)**
+1. Escanear un plato nuevo con el escaneo guiado (dos vueltas) y procesarlo con la app «Gastro IQ Motor» (RealityScan).
+2. Abrir ese plato en la carta desde el móvil y probar «Ver en mi mesa»: iPhone (AR Quick Look) y Android (Scene Viewer / WebXR). Si falla, anotar modelo de móvil y mensaje.
+3. Escanear los 5 platos de la carta demo y sustituir los modelos provisionales.
+4. Probar desde el móvil: modo edición, cámara de fotos, diseño de la carta y la invitación a un miembro del equipo.
+
+**Desarrollo**
+5. Calidad del 3D real: tapar los huecos bajo la comida y recortar la franja de mesa en el borde del plato.
+6. Comprobar que el modelo de RealityScan sale a tamaño real (en metros) al publicarse en la carta.
+7. Rellenar la tabla comparativa de motores (`docs/3D_ENGINE.md`) con los platos escaneados.
+8. Comprobar con datos reales el traductor (MyMemory) y los tipos del BCE.
+
+**Fase 1 — validación comercial**
+9. Enseñar `restaurantes.html` a 5–10 restaurantes y revisar las respuestas del cuestionario en el panel.
+10. Con esa validación, cerrar la Fase 0 y planificar la migración a la arquitectura del plan (Next.js, Drizzle, multiempresa).
+
+**Opcional**
+- KIRI Engine (de pago): solo con autorización expresa del propietario.
