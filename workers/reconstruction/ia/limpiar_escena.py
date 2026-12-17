@@ -21,6 +21,7 @@ from pathlib import Path
 
 import numpy as np
 import trimesh
+from calidad_3d import proteger_atlas, suavizar
 from reparar_plato import parches, radio_sin_mesa
 
 
@@ -220,31 +221,6 @@ def cargar(entrada):
     return mesh, None, None
 
 
-def rellenar_atlas(img):
-    """El atlas de textura tiene fondo negro entre trozos; al reducirlo para el móvil ese negro se
-    cuela en los bordes (puntos y líneas oscuras). Se rellena con el color de los vecinos."""
-    import cv2
-    a = np.asarray(img.convert("RGB"), dtype=np.float32)
-    vacio = a.max(axis=2) < 4
-    if not vacio.any():
-        return img
-    lleno = (~vacio).astype(np.float32)
-    suma = a * lleno[..., None]
-    for _ in range(48):
-        if lleno.min() > 0:
-            break
-        s2 = cv2.blur(suma, (3, 3))
-        p2 = cv2.blur(lleno, (3, 3))
-        nuevo = (lleno == 0) & (p2 > 0)
-        suma[nuevo] = s2[nuevo] / p2[nuevo][:, None]
-        lleno[nuevo] = 1.0
-    resto = lleno == 0
-    if resto.any():
-        suma[resto] = suma[~resto].mean(axis=0)
-    from PIL import Image
-    return Image.fromarray(np.clip(suma, 0, 255).astype(np.uint8))
-
-
 def exportar(mesh, uv, textura, salida):
     if uv is None:
         mesh.export(salida)
@@ -252,7 +228,7 @@ def exportar(mesh, uv, textura, salida):
     # Se desdobla cada cara para llevar su propia coordenada de textura.
     from PIL import Image
     img = Image.open(textura).convert("RGB") if isinstance(textura, str) else textura
-    img = rellenar_atlas(img)
+    img = proteger_atlas(img, uv)
     v = mesh.vertices[mesh.faces].reshape(-1, 3)
     f = np.arange(len(v)).reshape(-1, 3)
     material = trimesh.visual.material.PBRMaterial(baseColorTexture=img, metallicFactor=0.0, roughnessFactor=0.9)
@@ -639,6 +615,12 @@ def faldon(mesh, a):
     M = np.array(a["M"])
     Minv = np.linalg.inv(M)
     v = en_marco(a, mesh.vertices)
+    filtrado = suavizar(v, np.asarray(mesh.faces), a["radio"], a["umbral"])
+    cambios = np.count_nonzero(filtrado[:, 1] != v[:, 1])
+    if cambios:
+        v = filtrado
+        mesh.vertices = v @ Minv[:3, :3].T + Minv[:3, 3]
+        log(f"superficie suavizada: {cambios} vértices")
     centros, tapas = parches(v, np.asarray(mesh.faces), a["radio"], a["umbral"])
     if len(centros):
         orig = centros @ Minv[:3, :3].T + Minv[:3, 3]
