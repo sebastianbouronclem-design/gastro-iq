@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 const source = await readFile(new URL('./visor.js', import.meta.url),'utf8');
 const { montarVisor, compararCm } = await import('data:text/javascript;base64,'+Buffer.from(source).toString('base64'));
-function setup(gpu=()=>true) {
-  globalThis.document=new EventTarget();globalThis.window=new EventTarget();
+function setup(gpu=()=>true,mobileModel) {
+  globalThis.document=new EventTarget();globalThis.window=new EventTarget();window.matchMedia=()=>({matches:true});
   function el(tag, attrs={}) {
     return Object.assign(new EventTarget(), attrs, {
       tag, children:[], append(...nodes){this.children.push(...nodes)},
@@ -13,7 +13,7 @@ function setup(gpu=()=>true) {
     });
   }
   const box=el('div'), note=el('p');
-  montarVisor({box,note,el,gpu,dish:{id:1,poster:'foto',model:'modelo'},track(){},t:k=>k,spinModel(){}});
+  montarVisor({box,note,el,gpu,dish:{id:1,poster:'foto',model:'modelo',mobileModel},track(){},t:k=>k,spinModel(){}});
   return {box,note,nodes:box.children};
 }
 test('sin WebGL queda foto, aviso y reintento',()=>{
@@ -42,11 +42,14 @@ test('la foto permanece hasta la carga, se puede recuperar y hay respaldo al fal
 });
 test('AR fallida devuelve el control al comensal',async()=>{
   globalThis.document=new EventTarget();
-  globalThis.window=new EventTarget();
+  globalThis.window=new EventTarget();window.matchMedia=()=>({matches:true});
   const {nodes,note}=setup();
   const v=nodes.at(-1),button=v.children[0];
   v.canActivateAR=true;
-  v.emit('load');button.emit('click');await Promise.resolve();
+  let calls=0;
+  v.activateAR=()=>{calls++};
+  v.emit('load');button.emit('click');button.emit('click');await Promise.resolve();
+  assert.equal(calls,1);
   assert.ok(button.disabled);
   v.emit('ar-status',{status:'failed'});
   assert.ok(!button.disabled && !note.hidden);
@@ -62,4 +65,22 @@ test('la escala AR permanece fija y solo permite superficies horizontales',()=>{
   assert.equal(v['ar-scale'],'fixed');
   assert.equal(v['ar-placement'],'floor');
   v.emit('load');
+});
+test('en móvil carga solo la copia y vuelve al original si falla',()=>{
+  const {nodes}=setup(()=>true,'ligero');
+  assert.equal(nodes.at(-1).src,'ligero');
+  nodes.at(-1).emit('error');
+  assert.equal(nodes.at(-1).src,'modelo');
+  nodes.at(-1).emit('load');
+});
+test('si la conversión AR rechaza la apertura se puede reintentar sin esperar',async()=>{
+  const {nodes,note}=setup();
+  const v=nodes.at(-1),button=v.children[0];
+  v.canActivateAR=true;
+  v.activateAR=async()=>{throw Error('export')};
+  v.emit('load');
+  button.emit('click');
+  await Promise.resolve();
+  assert.equal(note.textContent,'arFailed');
+  assert.equal(button.disabled,false);
 });
