@@ -32,6 +32,7 @@ import { ALL_EXTENSIONS, KHRMaterialsUnlit } from '@gltf-transform/extensions';
 import { dedup, prune, weld, flatten, join as joinMeshes, simplify, textureCompress } from '@gltf-transform/functions';
 import { MeshoptSimplifier } from 'meshoptimizer';
 import sharp from 'sharp';
+import { seleccionar, prepararFotos, generarIA } from './seleccion-fotos.mjs';
 
 const VERSION = '0.6.0';
 const here = dirname(fileURLToPath(import.meta.url));
@@ -230,22 +231,6 @@ async function plyFaceCount(path) {
   return Number(/element face (\d+)/.exec(head)?.[1] || 0);
 }
 
-/** Fotogrametría con COLMAP 4: fotos → cámaras → nube densa → malla → textura → solo el plato. */
-/** Quita fotos inservibles (negras al arrancar la cámara, o casi vacías) antes de reconstruir. */
-async function dropBadFrames(imagesDir) {
-  let dropped = 0;
-  for (const f of (await readdir(imagesDir)).sort()) {
-    const path = join(imagesDir, f);
-    try {
-      const { channels } = await sharp(path).stats();
-      const mean = channels.slice(0, 3).reduce((a, c) => a + c.mean, 0) / 3;
-      const spread = channels.slice(0, 3).reduce((a, c) => a + c.stdev, 0) / 3;
-      if (mean < 15 || spread < 6) { await rm(path); dropped += 1; }
-    } catch { await rm(path, { force: true }); dropped += 1; }
-  }
-  if (dropped) log(`  ${dropped} foto${dropped === 1 ? '' : 's'} descartada${dropped === 1 ? '' : 's'} (negra o vacía)`);
-}
-
 /**
  * 3D real con RealityScan (línea de comandos, sin ventana):
  *   1) sitúa las fotos, crea la superficie de toda la escena y exporta las cámaras (XMP),
@@ -365,29 +350,27 @@ async function reconstruct(scan, dir) {
   }
 
   if (scan.engine === 'real') {
-    await dropBadFrames(imagesDir);
+    const selection = await seleccionar(imagesDir);
+    const selected = await prepararFotos(selection, dir);
+    log(`Fotos para reconstruir: ${selection.real.length}/${selection.total}`);
     try {
       if (rsOk) {
         try {
-          return { glb: await realityScan(imagesDir, dir), engineUsed: 'real', note: 'RealityScan' };
+          return { glb: await realityScan(selected, dir), engineUsed: 'real', note: 'RealityScan' };
         } catch (err) {
           if (!colmapOk) throw err;
           log(`⚠ RealityScan no salió (${err.message.split('\n')[0]}). Se prueba con COLMAP.`);
         }
       }
-      return { glb: await photogrammetry(imagesDir, dir), engineUsed: 'real', note: 'COLMAP' };
+      return { glb: await photogrammetry(selected, dir), engineUsed: 'real', note: 'COLMAP' };
     } catch (err) {
       log(`⚠ la fotogrametría no salió (${err.message.split('\n')[0]}). Se usa la IA con la mejor foto.`);
-      const all = (await readdir(imagesDir)).sort().map((f) => join(imagesDir, f));
-      const pick = all.length <= 12 ? all : Array.from({ length: 12 }, (_, i) => all[Math.floor(((i + 0.5) * all.length) / 12)]);
-      const out = await aiFromPhotos(pick, outDir);
-      return { ...out, bestFrame: all.indexOf(pick[out.bestFrame]), engineUsed: 'ia', note: 'fotogrametría fallida' };
+      return { ...await generarIA(selection, outDir, aiFromPhotos), note: 'fotogrametría fallida' };
     }
   }
 
   if (scan.engine === 'ia') {
-    const photos = (await readdir(imagesDir)).sort().map((f) => join(imagesDir, f));
-    return { ...await aiFromPhotos(photos, outDir), engineUsed: 'ia' };
+    return generarIA(await seleccionar(imagesDir), outDir, aiFromPhotos);
   }
 
   const argv = cfg.meshroomArgs.split(/\s+/).filter(Boolean)
@@ -426,11 +409,9 @@ async function buildResult(scan, dir) {
 async function aiFromJob(dir) {
   const imagesDir = join(dir, 'fotos');
   if (!existsSync(imagesDir)) throw new Error('Ya no están las fotos de este trabajo en el ordenador.');
-  const all = (await readdir(imagesDir)).sort().map((f) => join(imagesDir, f));
-  const pick = all.length <= 12 ? all : Array.from({ length: 12 }, (_, i) => all[Math.floor(((i + 0.5) * all.length) / 12)]);
-  await mkdir(join(dir, 'salida-ia'), { recursive: true });
-  const out = await aiFromPhotos(pick, join(dir, 'salida-ia'));
-  return { ...out, bestFrame: all.indexOf(pick[out.bestFrame]), engineUsed: 'ia' };
+  const target = join(dir, 'salida-ia');
+  await mkdir(target, { recursive: true });
+  return generarIA(await seleccionar(imagesDir), target, aiFromPhotos);
 }
 
 /** Sube el modelo a Gastro IQ: aparece en la carta. */
@@ -489,8 +470,8 @@ if (REAL_TEST) {
   for (const f of await readdir(join(base, 'fotos'))) if (/\.(jpe?g|png|webp)$/i.test(f)) await writeFile(join(fotos, f), await readFile(join(base, 'fotos', f)));
   const t0 = Date.now();
   try {
-    await dropBadFrames(fotos);
-    const glb = useRs ? await realityScan(fotos, work) : await photogrammetry(fotos, work);
+    const selected = await prepararFotos(await seleccionar(fotos), work);
+    const glb = useRs ? await realityScan(selected, work) : await photogrammetry(selected, work);
     const name = `resultado-${useRs ? 'realityscan' : 'colmap'}.glb`;
     await writeFile(join(base, name), glb);
     log(`✅ 3D real (${useRs ? 'RealityScan' : 'COLMAP'}) listo en ${Math.round((Date.now() - t0) / 1000)} s: ${carpeta}\\${name} (${(glb.length / 1e6).toFixed(1)} MB)`);
