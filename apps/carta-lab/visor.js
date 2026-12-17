@@ -20,6 +20,7 @@ export function montarVisor({ box, dish, note, el, t, track, spinModel, gpu = ad
     estado.hidden = false;
     estado.textContent = t('loading3d');
     let timer, arTimer, done = false;
+    const inicio = performance.now();
     const viewer = el('model-viewer', {
       alt: t('model3dOf', { name: dish.name }), ar: true,
       'ar-modes': 'webxr scene-viewer quick-look', 'ar-scale': 'fixed', 'ar-placement': 'floor',
@@ -83,6 +84,7 @@ export function montarVisor({ box, dish, note, el, t, track, spinModel, gpu = ad
       }
       ar.disabled = false;
       spinModel(viewer);
+      diagnostico(viewer, note, el, inicio);
       if (!viewer.canActivateAR) aviso('noAR');
     });
     ar.addEventListener('click', () => {
@@ -127,4 +129,49 @@ function admiteWebGL() {
     disponible = true;
     return true;
   } catch { return false; }
+}
+
+// Control manual de laboratorio. No se envían medidas ni se cambia la escala del cliente.
+export function compararCm(valor, referencia) {
+  const cm = Number(String(referencia).trim().replace(',', '.'));
+  if (!Number.isFinite(cm) || cm <= 0 || !Number.isFinite(valor) || valor <= 0) return null;
+  return { cm, diferencia: valor - cm, porcentaje: 100 * (valor / cm - 1) };
+}
+
+function diagnostico(viewer, nota, el, inicio) {
+  if (new URLSearchParams(window.location?.search).get('validarAR') !== '1') return;
+  const d = viewer.getDimensions();
+  const centro = viewer.getBoundingBoxCenter();
+  const ancho = 100 * Math.max(d.x, d.z);
+  const base = 1000 * (centro.y - d.y / 2);
+  const espera = ((performance.now() - inicio) / 1000).toFixed(2);
+  const panel = el('section', { class: 'block ar-check', lang: 'es' });
+  panel.append(el('h2', { text: 'Validación de escala' }),
+    el('p', { text: 'Modelo en cm (ancho × fondo × alto) · ' +
+      [d.x,d.z,d.y].map(n => (n*100).toFixed(2)).join(' × ') }),
+    el('p', { text: 'Base respecto a cero · ' + base.toFixed(2) + ' mm. Carga del visor · ' + espera + ' s.' }),
+    el('p', { text: 'Mide el lado mayor del conjunto completo, incluida la base. En AR coloca el modelo junto a una regla plana sin cambiar el zoom. Repite desde dos ángulos.' }));
+  const campo = nombre => {
+    const input = el('input', { type:'text', inputmode:'decimal', placeholder:'cm', autocomplete:'off' });
+    panel.append(el('label', {}, nombre, input));
+    return input;
+  };
+  const real = campo('Plato físico (cm)');
+  const mesa = campo('Medición en AR (cm)');
+  const salida = el('output', { 'aria-live':'polite' });
+  function calcular() {
+    const format = (titulo, valor) => {
+      const dato = compararCm(valor, real.value);
+      return dato ? titulo + ' frente al plato físico · ' + dato.diferencia.toFixed(2) +
+        ' cm (' + dato.porcentaje.toFixed(1) + ' %)' : '';
+    };
+    salida.textContent = [format('GLB', ancho), format('AR', Number(mesa.value.replace(',','.')))]
+      .filter(Boolean).join(' · ') || 'Introduce la medida real para comparar.';
+  }
+  real.addEventListener('input', calcular);
+  mesa.addEventListener('input', calcular);
+  calcular();
+  panel.append(salida);
+  nota.after(panel);
+  viewer.addEventListener('error', () => panel.remove(), {once:true});
 }
