@@ -21,6 +21,7 @@ from pathlib import Path
 
 import numpy as np
 import trimesh
+from reparar_plato import parches, radio_sin_mesa
 
 
 def log(msg):
@@ -514,7 +515,10 @@ def caras_del_plato(mesh, a, minimo=0.03, colores=None):
     horiz = np.linalg.norm(v[:, [0, 2]], axis=1)
     y = v[:, 1]
     u = a["umbral"]
-    dentro = (horiz[caras] <= a["radio"]).all(axis=1)
+    radio = radio_sin_mesa(v, a["radio"], u)
+    if radio < a["radio"]:
+        log(f"franja de mesa descartada: {1-radio/a['radio']:.1%} del radio")
+    dentro = (horiz[caras] <= radio).all(axis=1)
     sobre_mesa = y[caras].max(axis=1) > u   # quita la mesa (caras planas a la altura 0)
     if a.get("llano"):
         sobre_mesa[:] = True                 # dentro del borde de un plato llano todo es plato o comida
@@ -635,6 +639,13 @@ def faldon(mesh, a):
     M = np.array(a["M"])
     Minv = np.linalg.inv(M)
     v = en_marco(a, mesh.vertices)
+    centros, tapas = parches(v, np.asarray(mesh.faces), a["radio"], a["umbral"])
+    if len(centros):
+        orig = centros @ Minv[:3, :3].T + Minv[:3, 3]
+        mesh = trimesh.Trimesh(np.vstack([mesh.vertices, orig]),
+                               np.vstack([mesh.faces, tapas]), process=False)
+        v = np.vstack([v, centros])
+        log(f"huecos interiores reparados: {len(centros)} ({len(tapas)} caras)")
     # Aristas de borde con su sentido dentro de su cara (i → j): la cara nueva las recorre al revés
     # (j → i), así queda orientada igual que la malla.
     _, inv, cuenta = np.unique(mesh.edges_sorted, axis=0, return_inverse=True, return_counts=True)
