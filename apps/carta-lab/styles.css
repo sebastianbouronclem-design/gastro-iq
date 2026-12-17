@@ -188,3 +188,6 @@ body:has(.owner-bar) .chips { top: 54px; }
 .viewer-box [hidden] { display: none; }
 model-viewer:not(:defined) { visibility: hidden; }
 .viewer-box .photo-toggle { position: absolute; top: 10px; right: 10px; z-index: 3; background: #211d19dd; color: white; border: 0; border-radius: 22px; min-height: 44px; padding: 0 16px; cursor: pointer; }
+.ar-check label { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-block: 10px; }
+.ar-check input { width: 7em; max-width: 40%; font: inherit; padding: 10px; border: 1px solid var(--line); border-radius: 8px; }
+.ar-check output { display: block; font-weight: 600; line-height: 1.5; }
