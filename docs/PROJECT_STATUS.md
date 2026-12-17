@@ -129,3 +129,9 @@ los colores de los rellenos y verificar las dimensiones físicas. Sin despliegue
 - IA directa, respaldo y repetición: hasta 12 candidatas por tramos y selección final con la máscara existente. Mantiene el índice original del ZIP incluso con huecos. Los tramos estiman cobertura temporal, no miden el ángulo real.
 - Sin dependencias nuevas. Actualizar todos los archivos del motor juntos. Desde workers/reconstruction ejecutar python -m unittest discover -s ia y node --test seleccion-fotos.test.mjs.
 - Evidencia local: 14 pruebas Python y 5 Node. La foto de parrilla obtuvo mayor puntuación que dos variantes artificiales (borrosa y sobreexpuesta). Pendiente comparar tiempo, malla, texturas, alineación y tamaño final con las mismas dos vueltas en la laptop. Sin validación física, despliegue ni cambios de servidor.
+
+## 17-12-2026 · Perfil lateral y carga de la ficha
+
+- Se conservan vistas diferentes de bajo contraste entre las fotos válidas. El cierre lateral usa el contorno exterior completo y dos niveles hacia la base, sin desplazar la silueta capturada. Un contorno abierto se deja intacto para no generar paredes internas. La base sigue siendo una estimación.
+- Precarga de foto y GLB, precio aproximado en segundo plano, visor asíncrono. Respaldo con foto y reintento, selector Foto/3D, progreso, control de doble toque y aviso tras 15 s al abrir AR. WebXR primero donde esté disponible. Quick Look sigue convirtiendo en el dispositivo.
+- En la ficha Prueba previa al cambio, Chrome remoto registró un fallo al crear WebGL. No demuestra el origen del problema en iPhone. Pruebas locales con geometría sintética y eventos de visor simulados. Falta cronometrar Quick Look y Android y escanear de nuevo con vistas bajas para comparar el perfil.
