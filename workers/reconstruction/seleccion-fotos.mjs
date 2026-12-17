@@ -40,7 +40,7 @@ export function elegir(frames) {
     const top=best(group);
     keep.add(top);
     for(const frame of group) {
-      if(frame.score>=.35*top.score && !similar(frame,top)) keep.add(frame);
+      if(!similar(frame,top)) keep.add(frame);
     }
   }
   // No bajar de 20 tomas válidas si las había, ni descartar más del 25%.
