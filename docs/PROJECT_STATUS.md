@@ -109,3 +109,23 @@ Variables en Render: `DATABASE_URL`, `SESSION_SECRET`, `PUBLIC_URL`, `NODE_VERSI
 
 **Opcional**
 - KIRI Engine (de pago): solo con autorización expresa del propietario.
+
+## 17-12-2026 · Laboratorio local de reparación de malla
+
+Avance parcial del punto 5 para RealityScan y COLMAP antes de texturizar.
+Se recorta una corona de mesa si hay un cambio de altura sostenido en el perímetro.
+Se cierran huecos interiores pequeños y casi planos orientados hacia arriba.
+Ocho pruebas sintéticas con NumPy superadas. Control de regresión sobre los 21
+componentes del GLB de parrilla de una foto sin cambios propuestos. Ese GLB
+es una aproximación y no valida la calidad de la fotogrametría.
+Pendiente ejecutar el flujo completo en la laptop con un escaneo real, revisar
+los colores de los rellenos y verificar las dimensiones físicas. Sin despliegue.
+
+## 17-12-2026 · Calidad de textura, superficie y captura · PR 1
+
+- RealityScan y COLMAP: el relleno de fondo del atlas usa la cobertura de los triángulos UV. Copia el color más próximo hasta 24 píxeles fuera de las islas sobre fondo negro, por bloques. Conserva los negros dentro de la textura y omite UV repetidas. Mantiene el material sin iluminación adicional. No sintetiza detalle faltante.
+- Antes de texturizar, una pasada atenúa pequeñas variaciones de altura en caras casi horizontales. Excluye bordes abiertos, aristas no manifold, pendientes y la corona exterior. El desplazamiento vertical máximo es el menor entre 0,15 % del radio y 40 % del umbral de ruido.
+- El motor evalúa miniaturas en escala de grises, nitidez central, contraste y exposición. Compara tomas consecutivas y limita descartes entre las válidas. Conserva al menos 20 si existen y al menos el 75 % de las válidas. Separa las copias para fotogrametría de las fotos de trabajo. La limpieza habitual al terminar sigue activa.
+- IA directa, respaldo y repetición: hasta 12 candidatas por tramos y selección final con la máscara existente. Mantiene el índice original del ZIP incluso con huecos. Los tramos estiman cobertura temporal, no miden el ángulo real.
+- Sin dependencias nuevas. Actualizar todos los archivos del motor juntos. Desde workers/reconstruction ejecutar python -m unittest discover -s ia y node --test seleccion-fotos.test.mjs.
+- Evidencia local: 14 pruebas Python y 5 Node. La foto de parrilla obtuvo mayor puntuación que dos variantes artificiales (borrosa y sobreexpuesta). Pendiente comparar tiempo, malla, texturas, alineación y tamaño final con las mismas dos vueltas en la laptop. Sin validación física, despliegue ni cambios de servidor.
