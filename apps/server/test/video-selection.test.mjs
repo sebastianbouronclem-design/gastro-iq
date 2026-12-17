@@ -80,3 +80,29 @@ test('60 fotogramas por tandas llegan ordenados a la cola de fotogrametría', as
     }
   } finally { await closeDb(); }
 });
+
+test('botella exige medidas y motor compatible y entrega altura y diámetro sin heredar el plato', async () => {
+  const {createApp} = await import('../server.mjs');
+  const {closeDb,q} = await import('../lib/db.mjs');
+  const w = await import('../lib/worker.mjs');
+  const {default:sharp} = await import('sharp');
+  await createApp({DATABASE_URL:'pglite:memory', ADMIN_PASSWORD:'test', SESSION_SECRET:'test'});
+  try {
+    await w.createWorkerToken();
+    const [dish]=await q('SELECT id FROM dishes LIMIT 1');
+    const {id}=await w.startCapture(dish.id);
+    const buffer=await sharp({create:{width:40,height:40,channels:3,background:'orange'}}).jpeg().toBuffer();
+    await w.addCaptureFrames(id,Array(20).fill({buffer}));
+    const dims={bottle:true,widthCm:7,heightCm:21};
+    await assert.rejects(w.finishCapture(id,{bottle:true}),/diámetro/);
+    await w.heartbeat({engines:['real']});
+    await assert.rejects(w.finishCapture(id,dims),/Actualiza/);
+    await w.heartbeat({engines:['real'],bottle:true});
+    await w.finishCapture(id,dims);
+    const job=await w.claimScan(['real'],id);
+    assert.equal(job.bottle,true);
+    assert.equal(job.widthCm,7);
+    assert.equal(job.heightCm,21);
+    await assert.rejects(w.submitResult(id,{buffer},{engineUsed:'ia'}),/fotogrametría/);
+  } finally {await closeDb();}
+});
