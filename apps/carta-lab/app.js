@@ -1,4 +1,4 @@
-import { montarVisor } from './visor.js';
+import { montarVisor, modeloInicial } from './visor.js';
 // Gastro IQ · Carta de laboratorio (Fase 0)
 // Sin dependencias ni build: lee menu.json (estático o desde el servidor) y pinta la carta o la ficha.
 // Todo el texto se inserta con textContent (nunca innerHTML) para evitar XSS.
@@ -124,7 +124,7 @@ async function loadMenu() {
   if (document.body.dataset.page === 'dish') {
     const dish = menu.dishes.find(d => d.id === params.get('id'));
     if (dish?.poster) document.head.append(el('link', { rel: 'preload', as: 'image', href: dish.poster }));
-    if (dish?.model) document.head.append(el('link', { rel: 'preload', as: 'fetch', crossorigin: 'anonymous', href: dish.model }));
+    if (dish?.model) document.head.append(el('link', { rel: 'preload', as: 'fetch', crossorigin: 'anonymous', href: modeloInicial(dish) }));
   }
   return menu;
 }
