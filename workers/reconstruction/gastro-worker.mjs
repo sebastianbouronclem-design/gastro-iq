@@ -30,7 +30,7 @@ import obj2gltf from 'obj2gltf';
 import { optimizar } from './movil.mjs';
 import { seleccionar, prepararFotos, generarIA } from './seleccion-fotos.mjs';
 
-const VERSION = '0.6.0';
+const VERSION = '0.7.0';
 const here = dirname(fileURLToPath(import.meta.url));
 const args = new Set(process.argv.slice(2));
 const CHECK = args.has('--prueba');
@@ -146,7 +146,7 @@ async function api(path, { method = 'GET', body, json } = {}) {
 }
 
 async function heartbeat() {
-  await api('/api/worker/heartbeat', { method: 'POST', json: { name: hostname(), engine: FAKE ? 'prueba' : engineLabel(), engines, version: VERSION } }).catch(() => {});
+  await api('/api/worker/heartbeat', { method: 'POST', json: { name: hostname(), engine: FAKE ? 'prueba' : engineLabel(), engines, bottle: engines.includes('real') && !FAKE, version: VERSION } }).catch(() => {});
 }
 
 /* ---------- Procesado ---------- */
@@ -213,7 +213,7 @@ async function plyFaceCount(path) {
  *   3) RealityScan pone la textura de las fotos solo al plato,
  *   4) se endereza y se exporta en GLB.
  */
-async function realityScan(imagesDir, dir) {
+async function realityScan(imagesDir, dir, bottle = null) {
   const rs = join(dir, 'rs');
   await mkdir(rs, { recursive: true });
   const proj = join(rs, 'proyecto.rsproj');
@@ -242,9 +242,9 @@ async function realityScan(imagesDir, dir) {
     '-exportSelectedModel', escena, '-save', proj,
   ]);
   if (!existsSync(escena)) throw new Error('RealityScan no generó la superficie (¿se situaron las fotos?). Repite el escaneo con más luz y despacio.');
-  await py('dejando solo el plato', ['--modo', 'rs-malla', '--entrada', escena, '--salida', plato, '--camaras', imagesDir, '--analisis', analysis]);
+  await py(bottle ? 'ajustando el perfil de la botella' : 'dejando solo el plato', ['--modo', 'rs-malla', '--entrada', escena, '--salida', plato, '--camaras', imagesDir, '--analisis', analysis, ...(bottle ? ['--botella', String(bottle)] : [])]);
   await step('2/3 textura con los colores reales (RealityScan)', [
-    '-load', proj, '-importModel', plato, '-simplify', String(cfg.rsDishFaces), '-unwrap', '-calculateTexture',
+    '-load', proj, '-importModel', plato, ...(bottle ? [] : ['-simplify', String(cfg.rsDishFaces)]), '-unwrap', '-calculateTexture',
     '-exportSelectedModel', texturado,
   ]);
   if (!existsSync(texturado)) throw new Error('RealityScan no pudo poner la textura al plato.');
@@ -254,7 +254,7 @@ async function realityScan(imagesDir, dir) {
   return optimize(new Uint8Array(await readFile(glbPath)), { unlit: true });
 }
 
-async function photogrammetry(imagesDir, dir) {
+async function photogrammetry(imagesDir, dir, bottle = null) {
   const ws = join(dir, 'colmap');
   const db = join(ws, 'database.db');
   const sparse = join(ws, 'sparse');
@@ -287,9 +287,15 @@ async function photogrammetry(imagesDir, dir) {
   const py = (title, argv) => { log(`✂ ${title}…`); return run(cfg.iaPython, [join(dirname(cfg.iaScript), 'limpiar_escena.py'), ...argv], dirname(cfg.iaScript), 'La limpieza'); };
   const analysis = join(ws, 'analisis.json');
   // Solo el plato (y un anillo de mesa): toda la resolución de la superficie va al plato.
-  await py('buscando el plato en la escena', ['--modo', 'puntos', '--entrada', join(dense, 'fused.ply'), '--salida', join(dense, 'fused-plato.ply'), '--camaras', join(ws, 'images.txt'), '--analisis', analysis]);
-  await colmap('7/8 superficie del plato', ['poisson_mesher', '--input_path', join(dense, 'fused-plato.ply'), '--output_path', join(dense, 'meshed.ply'), '--PoissonMeshing.depth', String(cfg.poissonDepth), '--PoissonMeshing.trim', '5']);
-  await py('quitando la mesa', ['--modo', 'malla', '--entrada', join(dense, 'meshed.ply'), '--salida', join(dense, 'plato.ply'), '--analisis', analysis]);
+  if (bottle) {
+    await py('ajustando la botella a la nube de puntos', ['--modo', 'puntos', '--botella', String(bottle),
+      '--entrada', join(dense, 'fused.ply'), '--salida', join(dense, 'plato.ply'),
+      '--camaras', join(ws, 'images.txt'), '--analisis', analysis]);
+  } else {
+    await py('buscando el plato en la escena', ['--modo', 'puntos', '--entrada', join(dense, 'fused.ply'), '--salida', join(dense, 'fused-plato.ply'), '--camaras', join(ws, 'images.txt'), '--analisis', analysis]);
+    await colmap('7/8 superficie del plato', ['poisson_mesher', '--input_path', join(dense, 'fused-plato.ply'), '--output_path', join(dense, 'meshed.ply'), '--PoissonMeshing.depth', String(cfg.poissonDepth), '--PoissonMeshing.trim', '5']);
+    await py('quitando la mesa', ['--modo', 'malla', '--entrada', join(dense, 'meshed.ply'), '--salida', join(dense, 'plato.ply'), '--analisis', analysis]);
+  }
   const faces = await plyFaceCount(join(dense, 'plato.ply'));
   let toTexture = join(dense, 'plato.ply');
   if (faces > cfg.textureFaces) {
@@ -325,20 +331,22 @@ async function reconstruct(scan, dir) {
   }
 
   if (scan.engine === 'real') {
+    const bottle = scan.bottle ? scan.heightCm / scan.widthCm : null;
     const selection = await seleccionar(imagesDir);
     const selected = await prepararFotos(selection, dir);
     log(`Fotos para reconstruir: ${selection.real.length}/${selection.total}`);
     try {
       if (rsOk) {
         try {
-          return { glb: await realityScan(selected, dir), engineUsed: 'real', note: 'RealityScan' };
+          return { glb: await realityScan(selected, dir, bottle), engineUsed: 'real', note: 'RealityScan' };
         } catch (err) {
           if (!colmapOk) throw err;
           log(`⚠ RealityScan no salió (${err.message.split('\n')[0]}). Se prueba con COLMAP.`);
         }
       }
-      return { glb: await photogrammetry(selected, dir), engineUsed: 'real', note: 'COLMAP' };
+      return { glb: await photogrammetry(selected, dir, bottle), engineUsed: 'real', note: 'COLMAP' };
     } catch (err) {
+      if (bottle) throw err;
       log(`⚠ la fotogrametría no salió (${err.message.split('\n')[0]}). Se usa la IA con la mejor foto.`);
       return { ...await generarIA(selection, outDir, aiFromPhotos), note: 'fotogrametría fallida' };
     }
@@ -457,7 +465,7 @@ if (REAL_TEST) {
   }
 }
 if (CHECK) {
-  const res = await api('/api/worker/heartbeat', { method: 'POST', json: { name: hostname(), engine: engineLabel(), engines, version: VERSION } });
+  const res = await api('/api/worker/heartbeat', { method: 'POST', json: { name: hostname(), engine: engineLabel(), engines, bottle: engines.includes('real') && !FAKE, version: VERSION } });
   if (!res.ok) fail(`Gastro IQ respondió ${res.status}`);
   const w = await res.json();
   console.log('✓ Conexión con Gastro IQ correcta. En el panel verás «Conectado ahora».');
