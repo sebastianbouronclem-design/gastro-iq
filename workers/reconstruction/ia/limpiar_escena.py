@@ -355,7 +355,7 @@ def escribir_ply_malla(ruta, v, caras):
         f.write(rec.tobytes())
 
 
-def analizar(pts, camaras=None, colores=None):
+def analizar(pts, camaras=None, colores=None, botella=None):
     """Analiza la escena con puntos repartidos por ella. Devuelve la transformación M (escena →
     marco del plato: mesa en y = 0, +Y arriba, plato centrado en x = z = 0), el margen de la mesa,
     el radio del plato y el tamaño de la escena."""
@@ -403,6 +403,15 @@ def analizar(pts, camaras=None, colores=None):
     # Centro: el punto al que miran las cámaras (se graba dando la vuelta al plato); si no se
     # conocen, la mediana de lo que sobresale. Borde: donde la altura mediana vuelve a la mesa.
     centro = (R[:3, :3] @ punto_mirado(cams))[[0, 2]] if len(cams) else np.median(alto[:, [0, 2]], axis=0)
+    if botella is not None:
+        if frac < .10:
+            raise ValueError("No se ve suficiente mesa. Incluye la base y parte de la mesa en toda la vuelta.")
+        from botella import perfil_botella
+        centro, h, radios = perfil_botella(p, centro, umbral, botella)
+        T = np.eye(4)
+        T[:3, 3] = [-centro[0], -y0, -centro[1]]
+        return {"M": (T @ R).tolist(), "umbral": umbral, "radio": float(radios.max()),
+                "altura": float(h), "botella": radios.tolist()}
     # Color: un plato llano queda casi a ras de mesa (solo por altura no se distingue); su color sí.
     es_plato = None
     color = None
@@ -573,13 +582,25 @@ def completar_plato(p, a, n_anillos=32, n_sectores=72):
     return np.vstack(nuevos)
 
 
-def modo_puntos(entrada, salida, camaras, ruta_analisis):
+def malla_botella(a):
+    from botella import superficie
+    v, f = superficie(a["altura"], a["botella"])
+    inv = np.linalg.inv(np.array(a["M"]))
+    return trimesh.Trimesh(v @ inv[:3, :3].T + inv[:3, 3], f, process=False)
+
+
+def modo_puntos(entrada, salida, camaras, ruta_analisis, botella=None):
     props, vert, _ = leer_ply(entrada)
     xyz = np.c_[vert["x"], vert["y"], vert["z"]].astype(np.float64)
     log(f"nube densa: {len(xyz):,} puntos".replace(",", "."))
     rng = np.random.default_rng(11)
     muestra = xyz if len(xyz) <= 200000 else xyz[rng.choice(len(xyz), 200000, replace=False)]
-    a = analizar(muestra, camaras)
+    a = analizar(muestra, camaras, botella=botella)
+    if botella is not None:
+        mesh = malla_botella(a)
+        escribir_ply_malla(salida, mesh.vertices, mesh.faces)
+        Path(ruta_analisis).write_text(json.dumps(a), encoding="utf-8")
+        return
     p = en_marco(a, xyz)
     horiz = np.linalg.norm(p[:, [0, 2]], axis=1)
     # El plato y un anillo de mesa alrededor (para que la base de la superficie quede bien asentada).
@@ -658,7 +679,7 @@ def modo_malla(entrada, salida, ruta_analisis):
     log(f"superficie del plato: {len(mesh.faces):,} triángulos".replace(",", "."))
 
 
-def modo_rs_malla(entrada, salida, camaras, ruta_analisis):
+def modo_rs_malla(entrada, salida, camaras, ruta_analisis, botella=None):
     """Superficie de toda la escena de RealityScan → solo el plato (con el lateral cerrado), en sus
     coordenadas, para que RealityScan le ponga la textura. Guarda el análisis para el paso final."""
     colores = None
@@ -699,10 +720,13 @@ def modo_rs_malla(entrada, salida, camaras, ruta_analisis):
             muestras = muestras[cerca]
             col_m = col_m[cerca] if col_m is not None else None
             log(f"análisis en el entorno del plato ({cerca.mean():.0%} de la escena)")
-    a = analizar(muestras, camaras, col_m)
-    mesh.update_faces(caras_del_plato(mesh, a, minimo=0.10, colores=colores))
-    mesh.remove_unreferenced_vertices()
-    mesh = sanear(faldon(mesh, a))
+    a = analizar(muestras, camaras, col_m, botella)
+    if botella is not None:
+        mesh = malla_botella(a)
+    else:
+        mesh.update_faces(caras_del_plato(mesh, a, minimo=0.10, colores=colores))
+        mesh.remove_unreferenced_vertices()
+        mesh = sanear(faldon(mesh, a))
     mesh.export(salida, include_normals=False, include_texture=False)
     with open(ruta_analisis, "w", encoding="utf-8") as f:
         json.dump(a, f)
@@ -712,6 +736,8 @@ def modo_rs_malla(entrada, salida, camaras, ruta_analisis):
 def modo_final(entrada, salida, ruta_analisis):
     a = json.load(open(ruta_analisis, encoding="utf-8"))
     mesh, uv, textura = cargar(entrada)
+    if "botella" in a and (uv is None or textura is None):
+        raise ValueError("La botella no tiene textura. Revisa la iluminación y la visibilidad de la etiqueta.")
     a_marco_final(mesh, a)
     exportar(mesh, uv, textura, salida)
     resumen(mesh)
@@ -741,14 +767,15 @@ def main():
     p.add_argument("--camaras")
     p.add_argument("--modo", choices=["escena", "puntos", "malla", "final", "rs-malla"], default="escena")
     p.add_argument("--analisis")
+    p.add_argument("--botella", type=float, help="altura / diámetro medidos")
     a = p.parse_args()
     try:
         if a.modo == "puntos":
-            modo_puntos(a.entrada, a.salida, a.camaras, a.analisis)
+            modo_puntos(a.entrada, a.salida, a.camaras, a.analisis, a.botella)
         elif a.modo == "malla":
             modo_malla(a.entrada, a.salida, a.analisis)
         elif a.modo == "rs-malla":
-            modo_rs_malla(a.entrada, a.salida, a.camaras, a.analisis)
+            modo_rs_malla(a.entrada, a.salida, a.camaras, a.analisis, a.botella)
         elif a.modo == "final":
             modo_final(a.entrada, a.salida, a.analisis)
         else:
