@@ -5,13 +5,14 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#ffffff">
   <title>Plato</title>
+  <link rel="preload" href="i18n.json" as="fetch" crossorigin="anonymous">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Ccircle cx=%2216%22 cy=%2216%22 r=%2214%22 fill=%22%23a8482a%22/%3E%3C/svg%3E">
   <link rel="stylesheet" href="styles.css">
   <link rel="stylesheet" href="theme.css">
   <!-- Model Viewer (Google, código abierto) servido desde el propio sitio: visor 3D + AR
        (WebXR / Scene Viewer en Android, AR Quick Look en iOS con USDZ generado al vuelo).
        Solo se carga en la ficha, no en la carta, para que la carta inicial sea ligera. -->
-  <script type="module" src="vendor/model-viewer.min.js"></script>
+  <script type="module" async src="vendor/model-viewer.min.js"></script>
 </head>
 <body data-page="dish">
   <main id="app" class="wrap" aria-live="polite"></main>
