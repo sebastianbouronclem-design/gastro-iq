@@ -1,3 +1,9 @@
+export function modeloInicial(dish) {
+  const detalle = new URLSearchParams(window.location?.search).get('detalle') === '1';
+  const tactil = window.matchMedia?.('(any-pointer: coarse)')?.matches;
+  return !detalle && tactil && dish.mobileModel ? dish.mobileModel : dish.model;
+}
+
 // La foto funciona incluso si el módulo 3D no se registra o falla la GPU.
 export function montarVisor({ box, dish, note, el, t, track, spinModel, gpu = admiteWebGL }) {
   const foto = dish.poster && el('img', { class: 'dish-photo', src: dish.poster,
@@ -15,6 +21,7 @@ export function montarVisor({ box, dish, note, el, t, track, spinModel, gpu = ad
   });
   box.append(estado, retry, toggle);
   let current;
+  let src = modeloInicial(dish);
   function iniciar() {
     retry.hidden = note.hidden = true;
     estado.hidden = false;
@@ -56,6 +63,11 @@ export function montarVisor({ box, dish, note, el, t, track, spinModel, gpu = ad
       estado.hidden = true;
       if (foto && (!foto.complete || foto.naturalWidth)) foto.hidden = false;
       toggle.hidden = true;
+      if (src !== dish.model) {
+        src = dish.model;
+        iniciar();
+        return;
+      }
       retry.hidden = false;
       aviso('viewerError');
       track('model_error', dish.id);
@@ -87,19 +99,29 @@ export function montarVisor({ box, dish, note, el, t, track, spinModel, gpu = ad
       diagnostico(viewer, note, el, inicio);
       if (!viewer.canActivateAR) aviso('noAR');
     });
-    ar.addEventListener('click', () => {
-      if (!done || ar.disabled) return;
+    function falloAR() {
+      if (current !== viewer || !arTimer) return;
+      finalizarAR();
+      aviso('arFailed');
+      track('model_error', dish.id);
+    }
+    ar.addEventListener('click', event => {
+      // Una sola apertura desde el gesto del usuario, sin reenviar al botón del visor.
+      event.stopPropagation();
+      if (!done || ar.disabled || arTimer) return;
       track('ar_click', dish.id);
       note.hidden = true;
       ar.textContent = t('openingAR');
-      // El botón nativo recibe el gesto antes de bloquear dobles pulsaciones.
-      queueMicrotask(() => { if (arTimer) ar.disabled = true; });
+      ar.disabled = true;
       document.addEventListener('visibilitychange', visibilidad);
       window.addEventListener('pagehide', finalizarAR);
       arTimer = setTimeout(() => {
         finalizarAR();
         if (!document.hidden && current === viewer) aviso('arHelp');
       }, 15000);
+      try {
+        Promise.resolve(viewer.activateAR()).catch(falloAR);
+      } catch { falloAR(); }
     });
     viewer.addEventListener('ar-status', e => {
       if (current !== viewer) return;
@@ -113,7 +135,7 @@ export function montarVisor({ box, dish, note, el, t, track, spinModel, gpu = ad
     viewer.addEventListener('error', fallo);
     timer = setTimeout(fallo, 30000);
     box.append(viewer);
-    viewer.setAttribute('src', dish.model);
+    viewer.setAttribute('src', src);
   }
   retry.addEventListener('click', iniciar);
   iniciar();
