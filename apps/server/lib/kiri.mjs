@@ -223,6 +223,10 @@ async function finishScan(scan) {
 /** Prepara el GLB de un escaneo (escala real con el diámetro medido) y lo pone en el plato. */
 export async function attachScanModel(scan, glb, { up = 'y', flip = false, status = null } = {}) {
   const model = await saveModel(glb, { diameterCm: scan.width_cm, up, flip });
+  if (scan.bottle && Math.abs(model.heightCm - scan.height_cm) > Math.max(.15, scan.height_cm*.025)) {
+    await deleteOrphanMedia([model.id]);
+    throw new UploadError('El modelo no coincide con la altura medida. Revisa la captura y el motor de la laptop.');
+  }
   const dish = await one('SELECT model_id, height_cm FROM dishes WHERE id = $1', [scan.dish_id]);
   if (!dish) { await deleteOrphanMedia([model.id]); return null; }
   await q(
