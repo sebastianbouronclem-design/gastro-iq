@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 const source = await readFile(new URL('./visor.js', import.meta.url),'utf8');
-const { montarVisor } = await import('data:text/javascript;base64,'+Buffer.from(source).toString('base64'));
+const { montarVisor, compararCm } = await import('data:text/javascript;base64,'+Buffer.from(source).toString('base64'));
 function setup(gpu=()=>true) {
   globalThis.document=new EventTarget();globalThis.window=new EventTarget();
   function el(tag, attrs={}) {
@@ -51,4 +51,15 @@ test('AR fallida devuelve el control al comensal',async()=>{
   v.emit('ar-status',{status:'failed'});
   assert.ok(!button.disabled && !note.hidden);
   assert.equal(note.textContent,'arFailed');
+});
+test('comparación con regla física y coma decimal',()=>{
+  assert.equal(compararCm(26.5,'26,5').porcentaje,0);
+  assert.equal(compararCm(25,26).diferencia,-1);
+  for(const v of ['',0,-3,'sin medir','Infinity']) assert.equal(compararCm(26,v),null);
+});
+test('la escala AR permanece fija y solo permite superficies horizontales',()=>{
+  const v=setup().nodes.at(-1);
+  assert.equal(v['ar-scale'],'fixed');
+  assert.equal(v['ar-placement'],'floor');
+  v.emit('load');
 });
