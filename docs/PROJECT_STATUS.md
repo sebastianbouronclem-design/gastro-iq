@@ -109,3 +109,14 @@ Variables en Render: `DATABASE_URL`, `SESSION_SECRET`, `PUBLIC_URL`, `NODE_VERSI
 
 **Opcional**
 - KIRI Engine (de pago): solo con autorización expresa del propietario.
+
+## 17-12-2026 · Laboratorio local de reparación de malla
+
+Avance parcial del punto 5 para RealityScan y COLMAP antes de texturizar.
+Se recorta una corona de mesa si hay un cambio de altura sostenido en el perímetro.
+Se cierran huecos interiores pequeños y casi planos orientados hacia arriba.
+Ocho pruebas sintéticas con NumPy superadas. Control de regresión sobre los 21
+componentes del GLB de parrilla de una foto sin cambios propuestos. Ese GLB
+es una aproximación y no valida la calidad de la fotogrametría.
+Pendiente ejecutar el flujo completo en la laptop con un escaneo real, revisar
+los colores de los rellenos y verificar las dimensiones físicas. Sin despliegue.
