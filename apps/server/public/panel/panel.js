@@ -1,3 +1,4 @@
+import { Selector, medirVideo } from './video-selection.mjs';
 import { inclinacion, cobertura } from './angles.mjs';
 // Gastro IQ · Panel del restaurante (laboratorio)
 // Sin build ni dependencias. Todo el texto entra con textContent (nunca innerHTML).
@@ -747,13 +748,10 @@ async function* videoFrames(file, n, onCount) {
 const pickEvenly = (list, n) => (list.length <= n ? list : Array.from({ length: n }, (_, i) => list[Math.floor(((i + 0.5) * list.length) / n)]));
 
 /**
- * Escaneo guiado con la cámara en vivo: sin grabar vídeo. Mientras se da la vuelta al plato se
- * guardan solo fotos nítidas (las movidas se descartan) repartidas por todo el giro, y cada una se
- * puede subir en cuanto se hace. Con la brújula del móvil se ve qué parte de la vuelta falta.
- * Es un generador de JPEG: termina al pulsar «Listo» (o al llegar al máximo).
+ * Vídeo continuo en dos vueltas. Solo se suben los mejores fotogramas.
  */
-const GUIDE_TARGET = 48;     // máximo de fotos entre ambas vueltas
-const GUIDE_SECTORS = 24;    // tramos de 15° del giro
+const GUIDE_TARGET = CAPTURE_MAX;
+const GUIDE_SECTORS = GUIDE_TARGET / 2;
 const canGuide = () => !!navigator.mediaDevices?.getUserMedia && window.isSecureContext;
 
 async function askCompass() {
@@ -764,30 +762,10 @@ async function askCompass() {
   return 'DeviceOrientationEvent' in window;
 }
 
-/** Nitidez: varianza del laplaciano sobre una miniatura en grises (las fotos movidas dan poco). */
-function sharpness(video, work) {
-  const w = 160; const h = Math.max(1, Math.round((w * video.videoHeight) / Math.max(video.videoWidth, 1)));
-  work.width = w; work.height = h;
-  const g = work.getContext('2d', { willReadFrequently: true });
-  g.drawImage(video, 0, 0, w, h);
-  const d = g.getImageData(0, 0, w, h).data;
-  const y = new Float32Array(w * h);
-  for (let i = 0; i < w * h; i++) y[i] = 0.299 * d[i * 4] + 0.587 * d[i * 4 + 1] + 0.114 * d[i * 4 + 2];
-  let sum = 0; let sum2 = 0; let n = 0;
-  for (let r = 1; r < h - 1; r++) {
-    for (let c = 1; c < w - 1; c++) {
-      const k = r * w + c;
-      const l = 4 * y[k] - y[k - 1] - y[k + 1] - y[k - w] - y[k + w];
-      sum += l; sum2 += l * l; n++;
-    }
-  }
-  return n ? sum2 / n - (sum / n) ** 2 : 0;
-}
-
 async function* guidedCapture(compassOk) {
   const stream = await navigator.mediaDevices.getUserMedia({
     audio: false,
-    video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } },
+    video: { facingMode: { ideal: 'environment' }, width: { ideal: 3840 }, height: { ideal: 2160 }, frameRate: { ideal: 30 } },
   }).catch((err) => {
     throw new Error(err?.name === 'NotAllowedError'
       ? 'Sin permiso para la cámara. Actívalo en los ajustes del navegador para esta web y vuelve a intentarlo.'
@@ -811,7 +789,7 @@ async function* guidedCapture(compassOk) {
   const manual = el('button', { class: 'btn ghost', type: 'button', text: 'Seguir sin sensores', hidden: true });
   const overlay = el('div', { class: 'guide', role: 'dialog', 'aria-label': 'Escaneo guiado del plato' },
     video, el('div', { class: 'guide-target' }), ring,
-    el('div', { class: 'guide-top' }, loopTag, el('div', {}, counter, el('span', { text: ` / ${GUIDE_TARGET} fotos nítidas` }))),
+    el('div', { class: 'guide-top' }, loopTag, el('div', {}, counter, el('span', { text: ` / ${GUIDE_TARGET} fotogramas elegidos` }))),
     el('div', { class: 'guide-bottom' }, tip, el('div', { class: 'row' }, cancel, manual, done)));
   document.body.append(overlay);
   document.body.classList.add('guide-open');
@@ -836,7 +814,6 @@ async function* guidedCapture(compassOk) {
 
   // Dos vueltas: la de arriba ve la comida; la baja, el borde y los laterales del plato.
   const PER_LOOP = GUIDE_TARGET / 2;
-  const LOOP_DONE = GUIDE_SECTORS - 1; // tramos cubiertos para dar la vuelta por hecha
   const LOOPS = [
     { label: 'Vuelta 1 de 2 · desde arriba', tip: 'Da una vuelta despacio mirando el plato desde arriba.', tilt: [10, 48], low: 'Sube el móvil para ver más superficie del plato.', high: 'Aléjate un poco de la vertical y apunta al centro.' },
     { label: 'Vuelta 2 de 2 · más baja', tip: 'Ahora otra vuelta más baja, viendo el borde y el lateral del plato.', tilt: [55, 82], low: 'Sube un poco el móvil para ver también la comida.', high: 'Baja el móvil hasta ver el borde de perfil.' },
@@ -844,8 +821,8 @@ async function* guidedCapture(compassOk) {
   let loop = 0;
   let perSector = new Array(GUIDE_SECTORS).fill(0);
   let loopCount = 0;
-  const recent = [];
-  let count = 0; let last = 0; let rejected = 0;
+  const selector = new Selector();
+  let count = 0; let last = 0;
   const startedAt = performance.now();
 
   let busy = false;
@@ -853,65 +830,107 @@ async function* guidedCapture(compassOk) {
   manual.onclick = () => {
     window.removeEventListener('deviceorientation', onOrient);
     tilt = heading = null;
+    selector.best = null;
     manual.hidden = ring.hidden = true;
     tip.textContent = LOOPS[loop].tip;
   };
   const nextLoop = () => {
     resumeAt = performance.now() + 2500;
-    recent.length = 0;
+    selector.reset();
     loop = 1; loopCount = 0; perSector = new Array(GUIDE_SECTORS).fill(0);
     sectors.forEach((s) => delete s.dataset.n);
     loopTag.textContent = LOOPS[1].label; tip.textContent = LOOPS[1].tip;
     navigator.vibrate?.(120);
   };
-  const timer = setInterval(async () => {
+  // Se analiza el flujo local sin crear un archivo de vídeo ni capturar audio.
+  const winnerCanvas = document.createElement('canvas');
+  const side = work.width = work.height = 160;
+  const ctx = work.getContext('2d', { willReadFrequently:true });
+  let lastTime = -1;
+  const tick = async () => {
     if (finished || busy || !video.videoWidth || count >= GUIDE_TARGET) return;
     const now = performance.now();
+    if (now < resumeAt || video.readyState < 2 || lastTime === video.currentTime) return;
+    lastTime = video.currentTime;
     const conf = LOOPS[loop];
-    if (now < resumeAt) return;
     if ((tilt != null || heading != null) && now - (last || startedAt) > 6500) manual.hidden = false;
-    if (tilt != null) {
-      if (tilt < conf.tilt[0] && conf.high) tip.textContent = conf.high;
-      else if (tilt > conf.tilt[1] && conf.low) tip.textContent = conf.low;
-      if (tilt < conf.tilt[0] || tilt > conf.tilt[1]) return;
-      tip.textContent = conf.tip;
-    }
+    const valid = tilt == null || (tilt >= conf.tilt[0] && tilt <= conf.tilt[1]);
     const sector = heading == null ? null : Math.floor(heading / (360 / GUIDE_SECTORS)) % GUIDE_SECTORS;
-    // Con brújula: una foto por tramo de 15° en cada vuelta. Sin ella: una cada 0,9 s.
-    if (sector != null ? perSector[sector] >= 1 || now - last < 300 : now - last < 900) return;
-    const sharp = sharpness(video, work);
-    if (sharp < 4) return; // imagen negra o vacía
-    recent.push(sharp); if (recent.length > 15) recent.shift();
-    const ref = [...recent].sort((x, y) => x - y)[Math.floor(recent.length / 2)];
-    if (recent.length >= 4 && sharp < ref * 0.55) {
-      rejected += 1;
-      if (rejected % 3 === 0) tip.textContent = 'Más despacio: algunas fotos salen movidas.';
+    const winner = selector.cerrar(now, valid ? sector : -1);
+    if (winner) {
+      busy = true;
+      let blob;
+      try { blob = await toJpeg(winnerCanvas, .92); }
+      finally { busy = false; }
+      if (finished) return;
+      if (!blob?.size) throw new Error('No se pudo guardar el fotograma. Repite el escaneo.');
+      selector.confirmar(winner);
+      push(blob);
+      last = now;
+      count++; loopCount++;
+      if (winner.sector != null) {
+        perSector[winner.sector] = 1;
+        sectors[winner.sector].dataset.n = '2';
+      }
+      counter.textContent = String(count);
+      if (loopCount >= PER_LOOP) {
+        if (loop === 0) nextLoop();
+        else { finished = true; wake?.(); }
+      } else if (loop === 1) {
+        done.disabled = heading == null ? loopCount < 27 : !cobertura(perSector, 27);
+      }
       return;
     }
-    const k = Math.min(1, CAPTURE_SIDE / Math.max(video.videoWidth, video.videoHeight));
-    const c = document.createElement('canvas');
-    c.width = Math.round(video.videoWidth * k); c.height = Math.round(video.videoHeight * k);
-    c.getContext('2d').drawImage(video, 0, 0, c.width, c.height);
-    busy = true;
-    let blob;
-    try { blob = await toJpeg(c, 0.9); }
-    catch { tip.textContent = 'No se pudo guardar la foto. Vuelve a intentarlo.'; }
-    finally { busy = false; }
-    if (finished || !blob?.size) return;
-    push(blob);
-    last = now; count += 1; loopCount += 1;
-    if (sector != null) { perSector[sector] += 1; sectors[sector].dataset.n = '2'; }
-    counter.textContent = String(count);
-
-    const loopDone = loopCount >= PER_LOOP || (sector != null && cobertura(perSector, LOOP_DONE));
-    if (loop === 0 && loopDone) {
-      nextLoop();
-    } else if (loop === 1 && (loopDone || count >= GUIDE_TARGET)) {
-      finished = true; wake?.();
-    } else if (loop === 1) {
-      done.disabled = sector == null ? loopCount < 20 : !cobertura(perSector, 20);
+    if (!valid) {
+      tip.textContent = tilt < conf.tilt[0] ? conf.high : conf.low;
+      return;
     }
-  }, 120);
+    if (sector != null && perSector[sector]) {
+      tip.textContent = 'Sigue hacia los tramos sin marcar del círculo.';
+      return;
+    }
+    const w = video.videoWidth, h = video.videoHeight;
+    const crop = Math.min(w,h)*.82;
+    ctx.drawImage(video,(w-crop)/2,(h-crop)/2,crop,crop,0,0,side,side);
+    const frame = medirVideo(ctx.getImageData(0,0,side,side).data,side);
+    const result = selector.evaluar(frame,sector,now);
+    if (result === 'calidad') {
+      tip.textContent = 'Muévete más despacio y comprueba la luz y el enfoque.';
+      return;
+    }
+    if (result === 'repetido') {
+      tip.textContent = 'Avanza un poco alrededor del plato para cambiar de vista.';
+      return;
+    }
+    tip.textContent = conf.tip;
+    if (result !== 'guardar') return;
+    const k = Math.min(1, CAPTURE_SIDE / Math.max(w,h));
+    const width = Math.round(w*k), height = Math.round(h*k);
+    if (winnerCanvas.width !== width || winnerCanvas.height !== height) {
+      winnerCanvas.width = width;
+      winnerCanvas.height = height;
+    }
+    winnerCanvas.getContext('2d').drawImage(video,0,0,width,height);
+  };
+  const fail = err => {
+    if (finished) return;
+    failure = err;
+    finished = true;
+    wake?.();
+  };
+  const interrupted = () => fail(new Error('Se interrumpió la cámara. Abre de nuevo el escaneo.'));
+  stream.getVideoTracks()[0]?.addEventListener('ended', interrupted);
+  video.addEventListener('error', interrupted);
+  video.play().catch(interrupted);
+  let callback;
+  const sample = () => {
+    if (finished) return;
+    tick().catch(fail);
+    callback = video.requestVideoFrameCallback(sample);
+  };
+  let timer;
+  if (video.requestVideoFrameCallback) sample();
+  else timer = setInterval(() => tick().catch(fail), 70);
 
   try {
     while (true) {
@@ -922,7 +941,11 @@ async function* guidedCapture(compassOk) {
     }
     if (failure) throw failure;
   } finally {
+    finished = true;
     clearInterval(timer);
+    if (callback != null) video.cancelVideoFrameCallback?.(callback);
+    video.removeEventListener('error', interrupted);
+    stream.getVideoTracks()[0]?.removeEventListener('ended', interrupted);
     window.removeEventListener('deviceorientation', onOrient);
     stream.getTracks().forEach((t) => t.stop());
     lock?.release?.().catch?.(() => {});
@@ -946,9 +969,10 @@ async function renderScan(dish) {
 
   // Un solo camino: el escaneo guiado con la cámara del móvil (el que da el 3D más realista).
   const guideBtn = canGuide()
-    ? el('button', { class: 'btn accent big-choice wide', type: 'button' }, el('span', { class: 'big-ico', text: '🎯' }), el('span', { text: 'Empezar escaneo guiado' }))
+    ? el('button', { class: 'btn accent big-choice wide', type: 'button' }, el('span', { class: 'big-ico', text: '🎯' }), el('span', { text: 'Escanear con vídeo' }))
     : null;
   guideBtn?.addEventListener('click', async () => {
+    guideBtn.disabled = true;
     const compassOk = await askCompass();
     prepare([], guidedCapture(compassOk));
   });
@@ -1005,7 +1029,11 @@ async function renderScan(dish) {
       let pending = [];
       for await (const blob of (live || frameSource(list))) {
         made += 1;
-        if (thumbs.children.length < 12) thumbs.append(el('img', { src: URL.createObjectURL(blob), alt: '' }));
+        if (thumbs.children.length < 12) {
+          const url = URL.createObjectURL(blob);
+          const release = () => URL.revokeObjectURL(url);
+          thumbs.append(el('img', { src: url, alt: '', onload: release, onerror: release }));
+        }
         pending.push(blob);
         if (pending.length >= BATCH) { upload(pending); pending = []; }
         show();
@@ -1052,7 +1080,7 @@ async function renderScan(dish) {
       el('h1', { text: `3D de «${dish.name}»` }),
       el('button', { class: 'btn ghost small', type: 'button', text: 'Cancelar', onclick: leaveForm })),
     el('div', { class: 'card grid' },
-      el('p', { class: 'lead', text: 'Escaneo guiado: das dos vueltas alrededor del plato (una desde arriba y otra más baja) y solo se guardan las fotos nítidas. Tu ordenador crea el 3D real.' }),
+      el('p', { class: 'lead', text: 'Da dos vueltas al plato en unos 60 segundos, primero desde arriba y luego más abajo. El móvil elige hasta 60 fotogramas para crear el modelo 3D.' }),
       guideBtn || notice('warn', 'El escaneo se hace con la cámara del móvil. Abre este panel en el móvil (gastro-iq.onrender.com/panel) y pulsa «3D» en el plato.'),
       thumbs, progress, status, msg,
       el('div', { class: 'grid' },
@@ -1061,7 +1089,7 @@ async function renderScan(dish) {
       el('ul', { class: 'tips' },
         el('li', { text: 'Plato quieto sobre una mesa que no sea blanca ni brillante, con buena luz y sin flash.' }),
         el('li', { text: 'Que el plato quede siempre dentro del círculo, entero y sin taparlo con la mano. No uses zoom.' }),
-        el('li', { text: 'Camina despacio: si una foto sale movida, se descarta y te avisa. Completa las dos vueltas; la segunda saca el borde del plato.' }),
+        el('li', { text: 'Dedica unos 30 segundos a cada vuelta. Mantén el plato centrado y cubre los tramos sin marcar. Solo se suben los fotogramas elegidos, sin audio.' }),
         el('li', { text: worker?.online ? `Tu ordenador: conectado (${worker.machine?.engine || 'IA'}). El 3D tarda unos 15 minutos.` : 'Tu ordenador no está conectado ahora: se hará cuando abras «Gastro IQ Motor» en él.' }))),
     advanced ? el('button', { class: 'btn ghost small', type: 'button', text: 'Grabar una vuelta con Meshroom o KIRI (avanzado)', onclick: () => renderRecording(dish) }) : null,
   ));
