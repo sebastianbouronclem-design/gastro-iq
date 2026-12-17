@@ -239,6 +239,7 @@ function dishOut(d) {
     sizeLabel: d.size_label,
     dimensions: { widthCm: d.width_cm, depthCm: d.depth_cm, heightCm: d.height_cm },
     model: mediaUrl(d.model_id, 'glb'),
+    mobileModel: d.mobile_ready ? `mobile/${d.model_id}.glb` : undefined,
     poster: mediaUrl(d.photo_id, 'webp'),
     modelStatus: d.model_status,
     featured: d.featured,
@@ -256,7 +257,7 @@ export async function publicMenu(requestedLang) {
       WHERE EXISTS (SELECT 1 FROM dishes d WHERE d.category_id = c.id AND d.published)
       ORDER BY c.sort, c.name`,
   );
-  const dishes = await q('SELECT * FROM dishes WHERE published ORDER BY sort, name');
+  const dishes = await q('SELECT d.*, EXISTS (SELECT 1 FROM mobile_models a WHERE a.model_id=d.model_id) AS mobile_ready FROM dishes d WHERE published ORDER BY sort, name');
   const tagline = await taglineFor(lang);
   return {
     api: true,

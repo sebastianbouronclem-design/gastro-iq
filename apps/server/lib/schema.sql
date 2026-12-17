@@ -113,3 +113,10 @@ CREATE TABLE IF NOT EXISTS users (
 
 -- 3D desde fotos/vídeo: si la mejor foto elegida por la IA debe pasar a ser la foto del plato.
 ALTER TABLE scans ADD COLUMN IF NOT EXISTS set_photo boolean NOT NULL DEFAULT false;
+
+-- Solo derivados móviles. La baja del original elimina también su copia.
+CREATE TABLE IF NOT EXISTS mobile_models (
+  model_id uuid PRIMARY KEY REFERENCES media(id) ON DELETE CASCADE,
+  bytes bytea NOT NULL,
+  sha256 text NOT NULL
+);

@@ -1,3 +1,4 @@
+import { compactModel } from './mobile.mjs';
 // Archivos subidos: se tratan como no confiables. Se valida el contenido real (no la extensión).
 import { createHash, randomUUID } from 'node:crypto';
 import sharp from 'sharp';
@@ -83,6 +84,7 @@ export async function saveModel(buffer, { diameterCm, heightCm, up, flip }) {
       throw new UploadError('El modelo sigue pesando más de 8 MB tras optimizarlo. Expórtalo con menos calidad.', 413);
     }
     const id = await store('model', 'model/gltf-binary', result.glb);
+    if (result.glb.length >= 300000) await makeMobile(id, result.glb);
     return { id, ...result, sizeBytes: result.glb.length };
   });
 }
@@ -142,4 +144,30 @@ export async function migrateModelsForAr() {
   await setSetting('models_ar_v1', new Date().toISOString());
   if (done) console.log(`[modelo] ${done} modelo(s) adaptados a la realidad aumentada`);
   return { done };
+}
+
+export function getMobile(id) {
+  return one("SELECT bytes, sha256, 'model/gltf-binary' AS mime FROM mobile_models WHERE model_id = $1", [id]);
+}
+
+async function makeMobile(id, bytes) {
+  try {
+    const result = await compactModel(bytes);
+    if (!result) return;
+    await q('INSERT INTO mobile_models(model_id, bytes, sha256) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING',
+      [id, result.data, sha256(result.data)]);
+  } catch (err) {
+    console.warn('[modelo] se conserva el original', id, err.message);
+  }
+}
+
+// Arranque independiente de las visitas. No se recalculan las copias ya guardadas.
+export async function backfillMobile() {
+  const rows = await q(`SELECT DISTINCT m.id FROM dishes d JOIN media m ON m.id=d.model_id
+    LEFT JOIN mobile_models a ON a.model_id=m.id
+    WHERE a.model_id IS NULL AND m.size_bytes >= 300000 AND d.model_status='escaneado'`);
+  for (const { id } of rows) await serial(async () => {
+    const media = await getMedia(id);
+    if (media) await makeMobile(id, toBuffer(media.bytes));
+  });
 }

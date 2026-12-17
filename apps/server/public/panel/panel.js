@@ -1,3 +1,4 @@
+import { inclinacion, cobertura } from './angles.mjs';
 // Gastro IQ · Panel del restaurante (laboratorio)
 // Sin build ni dependencias. Todo el texto entra con textContent (nunca innerHTML).
 
@@ -656,7 +657,7 @@ function scaledCanvas(source, w, h, maxSide = FRAME_MAX_SIDE) {
   c.getContext('2d').drawImage(source, 0, 0, c.width, c.height);
   return c;
 }
-const toJpeg = (canvas) => new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.82));
+const toJpeg = (canvas, quality = 0.82) => new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', quality));
 
 async function workerStatus() {
   try { return await api('/api/admin/worker'); } catch { return null; }
@@ -751,7 +752,7 @@ const pickEvenly = (list, n) => (list.length <= n ? list : Array.from({ length: 
  * puede subir en cuanto se hace. Con la brújula del móvil se ve qué parte de la vuelta falta.
  * Es un generador de JPEG: termina al pulsar «Listo» (o al llegar al máximo).
  */
-const GUIDE_TARGET = 48;     // fotos de una vuelta completa
+const GUIDE_TARGET = 48;     // máximo de fotos entre ambas vueltas
 const GUIDE_SECTORS = 24;    // tramos de 15° del giro
 const canGuide = () => !!navigator.mediaDevices?.getUserMedia && window.isSecureContext;
 
@@ -807,10 +808,11 @@ async function* guidedCapture(compassOk) {
   const tip = el('p', { class: 'guide-tip', text: 'Plato quieto en el centro del círculo. Da una vuelta despacio, con el móvil inclinado mirando el plato desde arriba.' });
   const done = el('button', { class: 'btn accent', type: 'button', text: 'Listo', disabled: true });
   const cancel = el('button', { class: 'btn ghost', type: 'button', text: 'Cancelar' });
+  const manual = el('button', { class: 'btn ghost', type: 'button', text: 'Seguir sin sensores', hidden: true });
   const overlay = el('div', { class: 'guide', role: 'dialog', 'aria-label': 'Escaneo guiado del plato' },
     video, el('div', { class: 'guide-target' }), ring,
     el('div', { class: 'guide-top' }, loopTag, el('div', {}, counter, el('span', { text: ` / ${GUIDE_TARGET} fotos nítidas` }))),
-    el('div', { class: 'guide-bottom' }, tip, el('div', { class: 'row' }, cancel, done)));
+    el('div', { class: 'guide-bottom' }, tip, el('div', { class: 'row' }, cancel, manual, done)));
   document.body.append(overlay);
   document.body.classList.add('guide-open');
   let lock = null;
@@ -819,9 +821,9 @@ async function* guidedCapture(compassOk) {
   // Brújula (giro alrededor del plato) e inclinación del móvil (altura de la vuelta).
   let heading = null; let start = null; let tilt = null;
   const onOrient = (e) => {
-    if (typeof e.beta === 'number') tilt = Math.abs(e.beta);
+    tilt = inclinacion(e.beta, e.gamma);
     const a = typeof e.webkitCompassHeading === 'number' ? e.webkitCompassHeading : (e.alpha == null ? null : 360 - e.alpha);
-    if (a == null) return;
+    if (!Number.isFinite(a) || a < 0) return;
     if (start == null) start = a;
     heading = (a - start + 360) % 360;
   };
@@ -834,10 +836,10 @@ async function* guidedCapture(compassOk) {
 
   // Dos vueltas: la de arriba ve la comida; la baja, el borde y los laterales del plato.
   const PER_LOOP = GUIDE_TARGET / 2;
-  const LOOP_DONE = Math.ceil(GUIDE_SECTORS * 0.85); // tramos cubiertos para dar la vuelta por hecha
+  const LOOP_DONE = GUIDE_SECTORS - 1; // tramos cubiertos para dar la vuelta por hecha
   const LOOPS = [
-    { label: 'Vuelta 1 de 2 · desde arriba', tip: 'Da una vuelta despacio mirando el plato desde arriba.', tilt: [15, 55], low: 'Inclina más el móvil: mira el plato desde más arriba.', high: null },
-    { label: 'Vuelta 2 de 2 · más baja', tip: 'Ahora otra vuelta más baja, viendo el borde y el lateral del plato.', tilt: [50, 85], low: null, high: 'Baja el móvil: casi a la altura del borde del plato.' },
+    { label: 'Vuelta 1 de 2 · desde arriba', tip: 'Da una vuelta despacio mirando el plato desde arriba.', tilt: [10, 48], low: 'Sube el móvil para ver más superficie del plato.', high: 'Aléjate un poco de la vertical y apunta al centro.' },
+    { label: 'Vuelta 2 de 2 · más baja', tip: 'Ahora otra vuelta más baja, viendo el borde y el lateral del plato.', tilt: [55, 82], low: 'Sube un poco el móvil para ver también la comida.', high: 'Baja el móvil hasta ver el borde de perfil.' },
   ];
   let loop = 0;
   let perSector = new Array(GUIDE_SECTORS).fill(0);
@@ -846,25 +848,37 @@ async function* guidedCapture(compassOk) {
   let count = 0; let last = 0; let rejected = 0;
   const startedAt = performance.now();
 
-  const covered = () => perSector.filter((n) => n > 0).length;
+  let busy = false;
+  let resumeAt = startedAt + 1200;
+  manual.onclick = () => {
+    window.removeEventListener('deviceorientation', onOrient);
+    tilt = heading = null;
+    manual.hidden = ring.hidden = true;
+    tip.textContent = LOOPS[loop].tip;
+  };
   const nextLoop = () => {
+    resumeAt = performance.now() + 2500;
+    recent.length = 0;
     loop = 1; loopCount = 0; perSector = new Array(GUIDE_SECTORS).fill(0);
     sectors.forEach((s) => delete s.dataset.n);
     loopTag.textContent = LOOPS[1].label; tip.textContent = LOOPS[1].tip;
     navigator.vibrate?.(120);
   };
   const timer = setInterval(async () => {
-    if (finished || !video.videoWidth || count >= GUIDE_TARGET) return;
+    if (finished || busy || !video.videoWidth || count >= GUIDE_TARGET) return;
     const now = performance.now();
     const conf = LOOPS[loop];
+    if (now < resumeAt) return;
+    if ((tilt != null || heading != null) && now - (last || startedAt) > 6500) manual.hidden = false;
     if (tilt != null) {
       if (tilt < conf.tilt[0] && conf.high) tip.textContent = conf.high;
       else if (tilt > conf.tilt[1] && conf.low) tip.textContent = conf.low;
+      if (tilt < conf.tilt[0] || tilt > conf.tilt[1]) return;
+      tip.textContent = conf.tip;
     }
     const sector = heading == null ? null : Math.floor(heading / (360 / GUIDE_SECTORS)) % GUIDE_SECTORS;
     // Con brújula: una foto por tramo de 15° en cada vuelta. Sin ella: una cada 0,9 s.
     if (sector != null ? perSector[sector] >= 1 || now - last < 300 : now - last < 900) return;
-    if (now - startedAt < 1200) return; // la cámara aún se está ajustando (la primera imagen suele salir negra)
     const sharp = sharpness(video, work);
     if (sharp < 4) return; // imagen negra o vacía
     recent.push(sharp); if (recent.length > 15) recent.shift();
@@ -874,20 +888,28 @@ async function* guidedCapture(compassOk) {
       if (rejected % 3 === 0) tip.textContent = 'Más despacio: algunas fotos salen movidas.';
       return;
     }
-    last = now; count += 1; loopCount += 1;
-    if (sector != null) { perSector[sector] += 1; sectors[sector].dataset.n = '2'; }
-    counter.textContent = String(count);
     const k = Math.min(1, CAPTURE_SIDE / Math.max(video.videoWidth, video.videoHeight));
     const c = document.createElement('canvas');
     c.width = Math.round(video.videoWidth * k); c.height = Math.round(video.videoHeight * k);
     c.getContext('2d').drawImage(video, 0, 0, c.width, c.height);
-    push(await toJpeg(c));
-    const loopDone = sector != null ? covered() >= LOOP_DONE : loopCount >= PER_LOOP;
+    busy = true;
+    let blob;
+    try { blob = await toJpeg(c, 0.9); }
+    catch { tip.textContent = 'No se pudo guardar la foto. Vuelve a intentarlo.'; }
+    finally { busy = false; }
+    if (finished || !blob?.size) return;
+    push(blob);
+    last = now; count += 1; loopCount += 1;
+    if (sector != null) { perSector[sector] += 1; sectors[sector].dataset.n = '2'; }
+    counter.textContent = String(count);
+
+    const loopDone = loopCount >= PER_LOOP || (sector != null && cobertura(perSector, LOOP_DONE));
     if (loop === 0 && loopDone) {
       nextLoop();
-      done.disabled = false; // con una vuelta completa ya se puede terminar; la segunda mejora el borde
     } else if (loop === 1 && (loopDone || count >= GUIDE_TARGET)) {
       finished = true; wake?.();
+    } else if (loop === 1) {
+      done.disabled = sector == null ? loopCount < 20 : !cobertura(perSector, 20);
     }
   }, 120);
 

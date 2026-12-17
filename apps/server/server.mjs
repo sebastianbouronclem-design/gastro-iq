@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { initDb, q } from './lib/db.mjs';
 import { createAuth, rateLimit, sameOrigin, AuthError, userOut } from './lib/auth.mjs';
-import { UploadError, LIMITS, getMedia } from './lib/media.mjs';
+import { UploadError, LIMITS, getMedia, getMobile, backfillMobile } from './lib/media.mjs';
 import {
   publicMenu, adminDishes, createDish, updateDish, deleteDish, setPublished, getSettings, saveSettings, seedIfEmpty,
 } from './lib/dishes.mjs';
@@ -87,10 +87,12 @@ export async function createApp(env = process.env) {
   app.get('/api/menu', sendMenu);
   app.get('/menu.json', sendMenu); // la carta lee menu.json: aquí sale de la base de datos
 
-  app.get('/media/:file', wrap(async (req, res) => {
+  app.get(['/media/:file', '/mobile/:file'], wrap(async (req, res) => {
     const m = /^([0-9a-f-]{36})\.(glb|webp)$/.exec(req.params.file);
     if (!m) return res.status(404).end();
-    const media = await getMedia(m[1]);
+    const mobile = req.path.startsWith('/mobile/');
+    if (mobile && m[2] !== 'glb') return res.status(404).end();
+    const media = await (mobile ? getMobile : getMedia)(m[1]);
     if (!media) return res.status(404).end();
     const etag = `"${media.sha256}"`;
     res.set({ 'Content-Type': media.mime, 'Cache-Control': 'public, max-age=31536000, immutable', ETag: etag });
@@ -315,6 +317,6 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   app.listen(port, () => {
     console.log(`Gastro IQ escuchando en http://localhost:${port}`);
     // Una vez: los modelos antiguos pasan al formato compatible con la realidad aumentada.
-    import('./lib/media.mjs').then((m) => m.migrateModelsForAr()).catch((err) => console.error('[modelo] migración AR:', err.message));
+    import('./lib/media.mjs').then((m) => m.migrateModelsForAr()).then(backfillMobile).catch((err) => console.error('[modelo] migración AR:', err.message));
   });
 }
