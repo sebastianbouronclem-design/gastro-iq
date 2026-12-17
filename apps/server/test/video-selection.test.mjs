@@ -1,0 +1,82 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { medirVideo, Selector } from '../public/panel/video-selection.mjs';
+
+function image(fn) {
+  const rgba = new Uint8ClampedArray(160*160*4);
+  for (let i=0;i<160*160;i++) rgba.fill(fn(i%160,Math.floor(i/160)), i*4, i*4+3);
+  return medirVideo(rgba,160);
+}
+const view = image((x,y) => ((x>>3)+(y>>3))%2 ? 185 : 70);
+
+test('rechaza negro, blanco y una imagen plana',()=>{
+  for (const n of [0,255,140]) assert.equal(image(()=>n),null);
+  assert.ok(view.score > 2);
+});
+
+test('compara candidatos y conserva el mejor antes de cambiar de sector',()=>{
+  const s=new Selector();
+  assert.equal(s.evaluar(view,1,100),'guardar');
+  assert.equal(s.evaluar({...view,score:view.score*1.2},1,180),'guardar');
+  assert.equal(s.evaluar(view,1,225),'esperar');
+  assert.equal(s.cerrar(230,1),null);
+  const win=s.cerrar(260,2);
+  assert.equal(win.sector,1);
+  assert.equal(win.score,view.score*1.2);
+  s.confirmar(win);
+  assert.equal(s.evaluar(view,2,300),'repetido');
+  s.reset();
+  assert.equal(s.evaluar(view,2,400),'guardar');
+});
+
+test('una vista fugaz o borrosa no completa un sector',()=>{
+  const s=new Selector();
+  s.evaluar(view,5,0);
+  assert.equal(s.evaluar({...view,score:1},5,50),'calidad');
+  assert.equal(s.cerrar(150,6),null);
+  assert.equal(s.best,null);
+});
+
+test('sin brújula selecciona por tiempo y rechaza duplicados incluso con cambios de luz',()=>{
+  const s=new Selector();
+  s.evaluar(view,null,0);
+  s.evaluar(view,null,500);
+  assert.equal(s.cerrar(780,null),null);
+  s.confirmar(s.cerrar(880,null));
+  const brighter=image((x,y)=>((x>>3)+(y>>3))%2 ? 205 : 90);
+  assert.equal(s.evaluar(brighter,null,920),'repetido');
+});
+
+test('60 fotogramas por tandas llegan ordenados a la cola de fotogrametría', async () => {
+  const { createApp } = await import('../server.mjs');
+  const { closeDb, q } = await import('../lib/db.mjs');
+  const { createWorkerToken, heartbeat, startCapture, addCaptureFrames, finishCapture } = await import('../lib/worker.mjs');
+  const { default: sharp } = await import('sharp');
+  await createApp({ DATABASE_URL:'pglite:memory', ADMIN_PASSWORD:'test', SESSION_SECRET:'test' });
+  try {
+    await createWorkerToken();
+    await heartbeat({engines:['real','ia']});
+    const [dish]=await q('SELECT id FROM dishes LIMIT 1');
+    const capture=await startCapture(dish.id);
+    for (let i=0;i<60;i+=8) {
+      const batch=[];
+      for(let j=i;j<Math.min(i+8,60);j++) {
+        const buffer=await sharp({create:{width:64,height:64,channels:3,background:{r:j*4,g:50,b:70}}}).jpeg().toBuffer();
+        batch.push({buffer});
+      }
+      await addCaptureFrames(capture.id,batch);
+    }
+    await assert.rejects(addCaptureFrames(capture.id,[{buffer:Buffer.from('x')}]),/Máximo/);
+    const result=await finishCapture(capture.id,{widthCm:26});
+    assert.equal(result.engine,'real');
+    assert.equal(result.frames,60);
+    assert.equal(result.status,'en_cola');
+    const frames=await q('SELECT idx,bytes FROM scan_frames WHERE scan_id=$1 ORDER BY idx',[capture.id]);
+    assert.equal(frames.length,60);
+    for (const [i,row] of frames.entries()) {
+      assert.equal(row.idx,i);
+      const data=await sharp(Buffer.from(row.bytes)).raw().toBuffer();
+      assert.ok(Math.abs(data[0]-i*4)<5);
+    }
+  } finally { await closeDb(); }
+});
