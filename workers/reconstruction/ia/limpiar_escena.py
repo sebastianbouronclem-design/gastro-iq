@@ -21,6 +21,7 @@ from pathlib import Path
 
 import numpy as np
 import trimesh
+from perfil import contorno, lateral
 from calidad_3d import proteger_atlas, suavizar
 from reparar_plato import parches, radio_sin_mesa
 
@@ -634,30 +635,13 @@ def faldon(mesh, a):
     borde = mesh.edges[cuenta[inv.reshape(-1)] == 1]
     if not len(borde):
         return mesh
-    r = np.linalg.norm(v[:, [0, 2]], axis=1)
-    exterior = borde[(r[borde] >= 0.75 * r.max()).all(axis=1)]
+    exterior = contorno(v, borde, a["radio"])
     if not len(exterior):
+        log("perfil exterior incompleto: se conserva la geometría observada")
         return mesh
-    ids = np.unique(exterior)
-    # Contorno suavizado (en planta): el borde de la superficie sale en diente de sierra.
-    vecinos = {int(i): [] for i in ids}
-    for i, j in exterior:
-        vecinos[int(i)].append(int(j))
-        vecinos[int(j)].append(int(i))
-    v = v.copy()
-    for _ in range(6):
-        nuevo_xz = {i: v[[i] + vs][:, [0, 2]].mean(axis=0) for i, vs in vecinos.items() if vs}
-        for i, xz in nuevo_xz.items():
-            v[i, [0, 2]] = xz
-    abajo = v[ids].copy()
-    abajo[:, 1] = 0.0
-    nuevo = {int(i): len(v) + k for k, i in enumerate(ids)}
-    caras = []
-    for i, j in exterior:
-        i2, j2 = nuevo[int(i)], nuevo[int(j)]
-        caras += [[j, i, i2], [j, i2, j2]]
-    caras = np.array(caras)
-    todos = np.vstack([v, abajo])
+    todos, caras = lateral(v, exterior, a["radio"])
+    if not len(caras):
+        return mesh
     todos_orig = todos @ Minv[:3, :3].T + Minv[:3, 3]
     log(f"lateral del plato cerrado hasta la mesa ({len(exterior):,} aristas)".replace(",", "."))
     return trimesh.Trimesh(todos_orig, np.vstack([mesh.faces, caras]), process=False)

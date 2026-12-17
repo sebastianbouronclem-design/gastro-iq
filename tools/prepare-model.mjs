@@ -6,7 +6,7 @@
  *  2. Lo escala a su TAMAÑO REAL usando la medida del plato (diámetro o lado mayor).
  *  3. Lo centra y apoya la base en el suelo (y = 0), para que en AR quede sobre la mesa.
  *  4. Lo optimiza para móvil: limpia duplicados, une mallas, simplifica (opcional),
- *     cuantiza la geometría y pasa las texturas a WebP con un tamaño máximo.
+ *     usa JPEG para texturas opacas y PNG para transparencias, sin cuantizar posiciones.
  *
  * Uso:
  *   node prepare-model.mjs --in escaneo.glb --out ../apps/carta-lab/models/pizza.glb --diameter-cm 32
@@ -25,7 +25,7 @@
 import { NodeIO, getBounds, Logger } from '@gltf-transform/core';
 import { ALL_EXTENSIONS } from '@gltf-transform/extensions';
 import {
-  dedup, prune, weld, flatten, join, simplify, quantize, textureCompress,
+  dedup, prune, weld, flatten, join, simplify, dequantize, textureCompress,
 } from '@gltf-transform/functions';
 import { MeshoptSimplifier } from 'meshoptimizer';
 import sharp from 'sharp';
@@ -80,7 +80,8 @@ async function main() {
     console.log('Uso: node prepare-model.mjs --in escaneo.glb --out salida.glb --diameter-cm 27 [--up z] [--simplify 0.5]');
     process.exit(args.help ? 0 : 1);
   }
-  if (!args.diameterCm && !args.heightCm) fail('Indica la medida real: --diameter-cm o --height-cm');
+  if ([args.diameterCm, args.heightCm].filter(x=>x !== undefined).length !== 1 ||
+      !Number.isFinite(args.diameterCm ?? args.heightCm) || (args.diameterCm ?? args.heightCm) <= 0) fail('Indica la medida real: --diameter-cm o --height-cm');
   if (!['y', 'z'].includes(args.up)) fail('--up debe ser y o z');
 
   await MeshoptSimplifier.ready;
@@ -112,6 +113,7 @@ async function main() {
   const factor = args.diameterCm
     ? (args.diameterCm / 100) / footprint
     : (args.heightCm / 100) / size[1];
+  if (!Number.isFinite(factor) || factor <= 0) fail("Dimensión de referencia vacía");
   wrapper.setScale([factor, factor, factor]);
 
   // 3) Centrar en planta y apoyar la base en y = 0.
@@ -123,18 +125,40 @@ async function main() {
   ]);
 
   // 4) Optimización para móvil.
-  const steps = [dedup(), flatten(), join(), weld()];
+  const steps = [dequantize(), dedup(), flatten(), join(), weld()];
   if (args.simplify && args.simplify > 0 && args.simplify < 1) {
     steps.push(simplify({ simplifier: MeshoptSimplifier, ratio: args.simplify, error: 0.001 }));
   }
   steps.push(
     prune(),
-    quantize(),
-    textureCompress({ encoder: sharp, targetFormat: 'webp', resize: [args.texture, args.texture] }),
+    textureCompress({ encoder: sharp, targetFormat: root.listMaterials().some(m => m.getAlphaMode() !== 'OPAQUE') ? 'png' : 'jpeg', quality: 89, resize: [args.texture, args.texture] }),
   );
   await doc.transform(...steps);
 
-  await io.write(args.out, doc);
+  // La simplificación puede modificar extremos: corregir después y verificar el binario.
+  const finalScene = root.getDefaultScene() || root.listScenes()[0];
+  const anchor = doc.createNode('Base_AR');
+  for (const child of [...finalScene.listChildren()]) {
+    finalScene.removeChild(child);
+    anchor.addChild(child);
+  }
+  finalScene.addChild(anchor);
+  const objetivo = (args.diameterCm ?? args.heightCm) / 100;
+  const medida = b => args.diameterCm ? Math.max(b.max[0]-b.min[0], b.max[2]-b.min[2]) : b.max[1]-b.min[1];
+  const antes = getBounds(finalScene);
+  const ajuste = objetivo / medida(antes);
+  if (!Number.isFinite(ajuste) || ajuste <= 0) fail('Escala de salida inválida');
+  anchor.setScale([ajuste, ajuste, ajuste]);
+  const apoyo = getBounds(finalScene);
+  anchor.setTranslation([-(apoyo.min[0]+apoyo.max[0])/2,-apoyo.min[1],-(apoyo.min[2]+apoyo.max[2])/2]);
+  const binary = await io.writeBinary(doc);
+  const copia = (await io.readBinary(binary)).getRoot();
+  const ver = getBounds(copia.getDefaultScene() || copia.listScenes()[0]);
+  const errores = [medida(ver)-objetivo, ver.min[1], (ver.min[0]+ver.max[0])/2, (ver.min[2]+ver.max[2])/2];
+  if (errores.some(e => !Number.isFinite(e) || Math.abs(e) > .0005)) fail('Escala o apoyo fuera de tolerancia (0,5 mm)');
+  if (copia.listExtensionsRequired().length) fail('El GLB requiere extensiones adicionales para AR');
+  const { writeFile } = await import('node:fs/promises');
+  await writeFile(args.out, binary);
 
   // Informe.
   b = getBounds(doc.getRoot().getDefaultScene() || doc.getRoot().listScenes()[0]);

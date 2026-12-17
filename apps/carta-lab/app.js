@@ -1,3 +1,4 @@
+import { montarVisor } from './visor.js';
 // Gastro IQ · Carta de laboratorio (Fase 0)
 // Sin dependencias ni build: lee menu.json (estático o desde el servidor) y pinta la carta o la ficha.
 // Todo el texto se inserta con textContent (nunca innerHTML) para evitar XSS.
@@ -53,7 +54,7 @@ async function loadFx(menu) {
   const cur = visitorCurrency();
   if (!cur || cur === (menu.restaurant.currency || 'EUR')) return;
   try {
-    const r = await fetch('api/rates').then((x) => x.json());
+    const r = await fetch('api/rates', { signal: AbortSignal.timeout(2500) }).then((x) => x.json());
     if (r.rates?.[cur]) fx = { currency: cur, rate: r.rates[cur] };
   } catch { /* sin tipo de cambio: solo precio oficial */ }
 }
@@ -120,7 +121,11 @@ async function loadMenu() {
   if (!apiAvailable) lang = 'es';
   T = dict.languages?.[lang] || {};
   document.documentElement.lang = lang;
-  await loadFx(menu);
+  if (document.body.dataset.page === 'dish') {
+    const dish = menu.dishes.find(d => d.id === params.get('id'));
+    if (dish?.poster) document.head.append(el('link', { rel: 'preload', as: 'image', href: dish.poster }));
+    if (dish?.model) document.head.append(el('link', { rel: 'preload', as: 'fetch', crossorigin: 'anonymous', href: dish.model }));
+  }
   return menu;
 }
 
@@ -384,60 +389,7 @@ function renderDish(menu, root) {
     } else if (dish.modelStatus === 'ia') {
       box.append(el('span', { class: 'provisional', text: t('aiModel') }));
     }
-    const viewer = el('model-viewer', {
-      src: dish.model,
-      poster: dish.poster,
-      alt: t('model3dOf', { name: dish.name }),
-      ar: true,
-      // Android: primero el visor nativo de Google (Scene Viewer), el más fiable para colocar en la
-      // mesa; WebXR solo si no está. iPhone: Quick Look.
-      'ar-modes': 'scene-viewer webxr quick-look',
-      'ar-scale': 'fixed',           // tamaño real: el modelo está en metros
-      'ar-placement': 'floor',       // sobre una superficie horizontal (la mesa)
-      'camera-controls': true,
-      'touch-action': 'pan-y',
-      'interaction-prompt': 'auto',
-      'shadow-intensity': '1',
-      'environment-image': 'neutral',
-      'camera-orbit': '30deg 62deg auto',
-      // La parte de abajo no se escanea: no se deja girar por debajo del plato.
-      'min-camera-orbit': 'auto 5deg auto',
-      'max-camera-orbit': 'auto 82deg auto',
-      'disable-pan': true,
-      loading: 'eager',
-    });
-    const arButton = el('button', { class: 'btn ar-btn', slot: 'ar-button', type: 'button', text: t('viewOnTable') });
-    viewer.append(arButton);
-
-    viewer.addEventListener('camera-change', (e) => {
-      if (e.detail?.source === 'user-interaction') { clearTimeout(viewer._spinTimer); viewer.removeAttribute('auto-rotate'); }
-    });
-    viewer.addEventListener('load', () => {
-      spinModel(viewer); // gira cuando ya se ve, no mientras carga
-      if (!viewer.canActivateAR) {
-        note.textContent = t('noAR');
-        note.hidden = false;
-      }
-    });
-    arButton.addEventListener('click', () => track('ar_click', dish.id));
-    viewer.addEventListener('ar-status', (e) => {
-      if (e.detail.status === 'session-started') track('ar_session', dish.id);
-      if (e.detail.status === 'failed') {
-        track('model_error', dish.id);
-        note.textContent = t('arFailed');
-        note.hidden = false;
-      }
-    });
-    viewer.addEventListener('error', () => {
-      // Degradación: si el 3D no carga, se muestra la foto. La carta nunca deja de funcionar.
-      viewer.remove();
-      arButton.remove();
-      track('model_error', dish.id);
-      if (dish.poster) box.append(el('img', { class: 'fallback', src: dish.poster, alt: dish.name }));
-      note.textContent = t('modelFailed');
-      note.hidden = false;
-    });
-    box.append(viewer);
+    montarVisor({ box, dish, note, el, t, track, spinModel });
   } else if (dish.poster) {
     box.append(el('img', { class: 'fallback', src: dish.poster, alt: dish.name }));
   }
@@ -483,8 +435,17 @@ syncThemeColor();
 skeleton(root);
 loadMenu()
   .then(async (menu) => {
+    const rates = loadFx(menu);
     owner = await checkOwner();
-    (document.body.dataset.page === 'dish' ? renderDish : renderMenu)(menu, root);
+    if (document.body.dataset.page !== 'dish') {
+      await rates;
+      renderMenu(menu, root);
+      return;
+    }
+    renderDish(menu, root);
+    await rates;
+    const dish = menu.dishes.find(d => d.id === params.get('id'));
+    if (fx && dish) root.querySelector('.dish-head .price')?.replaceWith(priceNode(priceFormatter(menu), dish.priceCents));
   })
   .catch((err) => {
     console.error(err);

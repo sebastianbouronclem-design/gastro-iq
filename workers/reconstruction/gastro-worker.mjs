@@ -27,11 +27,7 @@ import { tmpdir, hostname } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { unzipSync } from 'fflate';
 import obj2gltf from 'obj2gltf';
-import { NodeIO, Logger } from '@gltf-transform/core';
-import { ALL_EXTENSIONS, KHRMaterialsUnlit } from '@gltf-transform/extensions';
-import { dedup, prune, weld, flatten, join as joinMeshes, simplify, textureCompress } from '@gltf-transform/functions';
-import { MeshoptSimplifier } from 'meshoptimizer';
-import sharp from 'sharp';
+import { optimizar } from './movil.mjs';
 import { seleccionar, prepararFotos, generarIA } from './seleccion-fotos.mjs';
 
 const VERSION = '0.6.0';
@@ -190,29 +186,8 @@ async function findFile(dir, pattern) {
 }
 
 /** Aligera el GLB en el ordenador (con potencia de sobra) antes de subirlo. */
-async function optimize(glb, { unlit = false } = {}) {
-  await MeshoptSimplifier.ready;
-  const io = new NodeIO().registerExtensions(ALL_EXTENSIONS);
-  const doc = await io.readBinary(glb);
-  doc.setLogger(new Logger(Logger.Verbosity.ERROR));
-  let triangles = 0;
-  for (const mesh of doc.getRoot().listMeshes()) for (const p of mesh.listPrimitives()) triangles += (p.getIndices()?.getCount() ?? p.getAttribute('POSITION').getCount()) / 3;
-  const ratio = Math.min(1, cfg.maxTriangles / Math.max(1, triangles));
-  const steps = [dedup(), flatten(), joinMeshes(), weld()];
-  if (ratio < 1) steps.push(simplify({ simplifier: MeshoptSimplifier, ratio, error: 0.002 }));
-  // Sin cuantizar y con JPEG: así el modelo funciona en todos los visores de realidad aumentada.
-  steps.push(prune(), textureCompress({ encoder: sharp, targetFormat: 'jpeg', quality: 92, resize: [cfg.texture, cfg.texture] }));
-  await doc.transform(...steps);
-  if (unlit) {
-    // Fotogrametría: la textura ya trae la luz real de las fotos. Sin iluminar se ve con los colores
-    // fotografiados; iluminada otra vez se apaga y se ve de plástico.
-    const u = doc.createExtension(KHRMaterialsUnlit).createUnlit();
-    for (const m of doc.getRoot().listMaterials()) {
-      m.setExtension('KHR_materials_unlit', u).setBaseColorFactor([1, 1, 1, 1]).setMetallicFactor(0).setRoughnessFactor(1);
-    }
-  }
-  log(`  malla: ${Math.round(triangles).toLocaleString('es-ES')} → ~${Math.round(triangles * ratio).toLocaleString('es-ES')} triángulos`);
-  return io.writeBinary(doc);
+function optimize(glb, { unlit = false } = {}) {
+  return optimizar(glb, { unlit, maxTriangles: cfg.maxTriangles, texture: cfg.texture, log });
 }
 
 async function aiFromPhotos(photos, outDir) {

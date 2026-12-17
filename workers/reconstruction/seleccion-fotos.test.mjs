@@ -45,3 +45,9 @@ test('trabajo histórico con huecos en la numeración del servidor',async t=>{
   const sel=await seleccionar(dir);
   assert.equal(sel.ai[0].index,7);
 });
+test('conserva una vista lateral diferente aunque tenga bajo contraste',()=>{
+  const tomas=frames(48);
+  tomas[15].data=Buffer.alloc(10,55);
+  tomas[15].score=.01;
+  assert.ok(elegir(tomas).real.includes(tomas[15]));
+});
