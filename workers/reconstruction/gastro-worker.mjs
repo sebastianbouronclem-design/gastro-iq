@@ -33,6 +33,7 @@ import { seleccionar, prepararFotos, generarIA } from './seleccion-fotos.mjs';
 const VERSION = '0.7.0';
 const here = dirname(fileURLToPath(import.meta.url));
 const args = new Set(process.argv.slice(2));
+const RECALC = args.has('--revisar-botella');
 const CHECK = args.has('--prueba');
 const FAKE = args.has('--modelo-ejemplo');
 const ONCE = args.has('--una-vez');
@@ -93,7 +94,7 @@ const fail = (msg) => {
   console.error(`\n✗ ${msg}\n`); process.exit(1);
 };
 
-if (!cfg.token) {
+if (!cfg.token && !RECALC) {
   const msg = 'Falta GASTRO_WORKER_TOKEN en el archivo .env. Genera la clave en Panel → Ajustes y QR → Mi ordenador.';
   if (APP) problem = msg; else fail(msg);
 }
@@ -439,6 +440,26 @@ console.log(`Servidor: ${cfg.url}`);
 console.log(FAKE ? 'Motor: modelo de ejemplo (modo prueba)' : `Motor: ${engineLabel()}`);
 console.log('Deja esta ventana abierta. Ctrl+C para salir.\n');
 await mkdir(cfg.workDir, { recursive: true });
+if (RECALC) {
+  if (!iaOk || (!rsOk && !colmapOk)) fail('Se necesita RealityScan o COLMAP y el entorno Python del motor.');
+  const { reprocesar } = await import('./historial-botella.mjs');
+  const params = process.argv.slice(process.argv.indexOf('--revisar-botella')+1);
+  try {
+    const out = await reprocesar(cfg.workDir, params[0], params[1], params[2], async (fotos,dir,ratio)=>{
+      if (rsOk && !args.has('--colmap')) {
+        try { return await realityScan(fotos,dir,ratio); }
+        catch (err) {
+          if (!colmapOk) throw err;
+          log('RealityScan falló. Se probará con COLMAP. '+err.message);
+        }
+      }
+      if (!colmapOk) throw Error('COLMAP no está instalado.');
+      return photogrammetry(fotos,dir,ratio);
+    });
+    log('Modelo local para revisar, sin publicar: '+out);
+    process.exit(0);
+  } catch (err) { fail(err.message); }
+}
 if (REAL_TEST) {
   // Prueba del 3D real sin pasar por el panel: fotos de prueba-real\fotos → prueba-real\resultado-<motor>.glb
   // Por defecto RealityScan (si está instalado); con --colmap, COLMAP. Las fotos se copian: no se tocan.
