@@ -66,7 +66,7 @@ def perfil_botella(p, centro, margen, proporcion, niveles=96):
     suave[-2:] = [suave[-3], .98*suave[-3]]
     if not .8 < np.median(suave[niveles//8:niveles//3])/radio < 1.16:
         raise ValueError("El perfil no coincide con las medidas. Revisa el diámetro y la altura.")
-    return centro, h, suave * (radio/suave.max())
+    return centro, h, afinar_perfil(suave * (radio/suave.max()))
 
 
 def superficie(h, radios, lados=128):
@@ -83,3 +83,66 @@ def superficie(h, radios, lados=128):
     f = np.vstack([np.c_[i,i+lados,j], np.c_[j,i+lados,j+lados],
                    np.c_[a,b,np.full(lados,n)], np.c_[b+n-lados,a+n-lados,np.full(lados,n+1)]])
     return np.vstack([v, [0,0,0], [0,h,0]]), f
+
+
+def afinar_perfil(radios):
+    """Reduce ondulaciones de la captura conservando cambios de sección y diámetro."""
+    r = np.array(radios, dtype=float)
+    peak = r.max()
+    n = len(r)
+    # Filtro bilateral en altura. Las discontinuidades no se promedian con el cuerpo.
+    w = np.lib.stride_tricks.sliding_window_view(np.pad(r, 4, mode="edge"), 9)
+    pesos = np.exp(-.5*((np.arange(-4, 5)/2.4)**2 + ((w-r[:, None])/(.036*peak))**2))
+    limpio = (w*pesos).sum(axis=1)/pesos.sum(axis=1)
+    # Detectar el escalón del tapón, sin imponerlo a los envases lisos.
+    lo, hi = int(n*.78), n-5
+    if hi > lo:
+        salto = r[lo+2:hi+2]-r[lo-2:hi-2]
+        k = lo+int(np.argmax(salto))
+        tapa = np.median(r[k+2:-1])
+        if salto.max() > .044*peak and np.ptp(r[k+2:-1]) < .15*tapa:
+            cuello = np.median(r[k-4:k-1])
+            limpio[k-1:k+2] = [cuello, cuello*.8+tapa*.2, tapa]
+            limpio[k+2:-1] = .84*tapa + .16*r[k+2:-1]
+            limpio[-1] = .973*tapa
+    limpio[0] = min(limpio[0], .975*limpio[1])
+    return limpio*(peak/limpio.max())
+
+
+def detalle_textura(img):
+    """Contraste local limitado a luminancia. Evita amplificar ruido y brillos saturados."""
+    from PIL import Image, ImageFilter
+    src = img.convert("RGB")
+    out = src.copy()
+    sigma = min(3.5, max(1.0, max(src.size)/1152))
+    # Solape para evitar cortes y limitar memoria al tratar atlas grandes.
+    for start in range(0, src.height, 256):
+        end = min(start+256, src.height)
+        y = max(0, start-18)
+        crop = src.crop((0, y, src.width, min(end+18, src.height)))
+        gray = crop.convert("L")
+        lum = np.asarray(gray, dtype=np.float32)
+        diff = lum - np.asarray(gray.filter(ImageFilter.GaussianBlur(sigma)))
+        boost = np.sign(diff)*np.clip((np.abs(diff)-2)*.85, 0, 11)
+        boost *= np.clip(np.minimum(lum, 255-lum)/35, 0, 1)
+        rgb = np.asarray(crop, dtype=np.float32)
+        rgb += boost[..., None]
+        out.paste(Image.fromarray(np.rint(np.clip(rgb[start-y:end-y], 0, 255)).astype('uint8')), (0, start))
+    return out
+
+
+def normales_botella(v, f):
+    """Promedia normales por posición incluso en las costuras UV. Mantiene planas las tapas."""
+    a,b,c = v[f].transpose(1,0,2)
+    cruz = np.cross(b-a, c-a)
+    cruz /= np.maximum(np.linalg.norm(cruz,axis=1,keepdims=True), 1e-20)
+    _, ids = np.unique(v, axis=0, return_inverse=True)
+    indices = ids.reshape(-1)[f]
+    tapa = np.abs(cruz[:,1]) > .9995
+    acumulado = np.zeros_like(v, dtype=float)
+    for col in range(3):
+        np.add.at(acumulado, indices[~tapa,col], cruz[~tapa])
+    norm = acumulado[indices]
+    norm[tapa] = cruz[tapa,None,:]
+    norm /= np.maximum(np.linalg.norm(norm,axis=2,keepdims=True), 1e-20)
+    return norm.reshape(-1,3)
