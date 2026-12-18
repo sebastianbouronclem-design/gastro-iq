@@ -35,3 +35,38 @@ class Botella(unittest.TestCase):
     def test_no_admite_plato(self):
         with self.assertRaises(ValueError):
             perfil_botella(ejemplo(), [0,0], .002, .3)
+
+    def test_acabado_conserva_diametro_y_reduce_ondulacion(self):
+        from botella import afinar_perfil
+        r = .5 + .004*(-1.)**np.arange(97)
+        r[65:85] = .2
+        r[85:] = .25
+        limpio = afinar_perfil(r)
+        self.assertAlmostEqual(limpio.max(),r.max())
+        self.assertLess(np.std(limpio[10:50]),.001)
+        self.assertGreater(limpio[88]-limpio[81],.035)
+
+    def test_textura_no_amplifica_ruido_ni_quema_blancos(self):
+        from botella import detalle_textura
+        from PIL import Image
+        src = np.full((520,128,3),90,dtype=np.uint8)
+        src[:,64:] = 160
+        src[:,110:] = 255
+        out = np.asarray(detalle_textura(Image.fromarray(src)))
+        self.assertGreater(int(out[0,64,0])-int(out[0,63,0]),70)
+        self.assertLessEqual(np.abs(out.astype(int)-src).max(),11)
+        np.testing.assert_array_equal(out[0],out[256])
+        np.testing.assert_array_equal(out[:,110:],src[:,110:])
+
+    def test_normales_sin_costuras_y_tapas_planas(self):
+        from botella import normales_botella
+        v,f = superficie(3,np.full(8,.5),32)
+        t = v[f].reshape(-1,3)
+        n = normales_botella(t,np.arange(len(t)).reshape(-1,3))
+        np.testing.assert_allclose(np.linalg.norm(n,axis=1),1,atol=1e-6)
+        np.testing.assert_allclose(n[-96:,1],1)
+        np.testing.assert_allclose(n[-192:-96,1],-1)
+        side = t[:-192]
+        for i in [0,23,62]:
+            mask = (side==side[i]).all(axis=1)
+            self.assertLess(np.ptp(n[:-192][mask],axis=0).max(),1e-6)
