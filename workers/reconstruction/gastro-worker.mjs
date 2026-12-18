@@ -252,7 +252,7 @@ async function realityScan(imagesDir, dir, bottle = null) {
   const glbPath = join(dir, 'plato-real.glb');
   await py('3/3 enderezando el plato', ['--modo', 'final', '--entrada', texturado, '--salida', glbPath, '--analisis', analysis]);
   log(`  RealityScan completo en ${Math.round((Date.now() - started) / 60000)} min`);
-  return optimize(new Uint8Array(await readFile(glbPath)), { unlit: true });
+  return optimize(new Uint8Array(await readFile(glbPath)), { unlit: !bottle });
 }
 
 async function photogrammetry(imagesDir, dir, bottle = null) {
@@ -310,7 +310,7 @@ async function photogrammetry(imagesDir, dir, bottle = null) {
   const glbPath = join(dir, 'plato-real.glb');
   await py('enderezando el plato', ['--modo', 'final', '--entrada', mesh, '--salida', glbPath, '--analisis', analysis]);
   log(`  fotogrametría completa en ${Math.round((Date.now() - started) / 60000)} min`);
-  return optimize(new Uint8Array(await readFile(glbPath)), { unlit: true });
+  return optimize(new Uint8Array(await readFile(glbPath)), { unlit: !bottle });
 }
 
 async function reconstruct(scan, dir) {
