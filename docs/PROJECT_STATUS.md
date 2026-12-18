@@ -159,3 +159,23 @@ El panel analiza el flujo de cámara en vivo, sin audio ni fichero de vídeo. So
 Se envían como máximo 60 JPEG de hasta 1920 px por el lado largo, en tandas de ocho. Se mantiene la interfaz del motor y la revisión manual del modelo. No se requiere actualizar la aplicación de escritorio para recibirlos. No se ha añadido importación de vídeos de la galería.
 
 Validación local con 16 pruebas del servidor, 16 del visor y motor JS y 19 de Python. Chromium con flujo sintético y reloj acelerado produjo 60 JPEG y liberó la cámara tanto con orientación simulada como sin sensores ni requestVideoFrameCallback. Una prueba independiente en PGlite confirmó los 60 índices y el orden en la cola real con un motor simulado. Falta comparar un plato físico en móvil con la versión anterior, revisar los laterales y comprobar tiempos y escala en AR.
+
+## 17-12-2026 · Perfil experimental de botella redonda
+
+Activación explícita desde 3D en el panel para envases verticales de sección circular. Medir diámetro máximo y altura hasta el tapón en centímetros. El modo requiere que el ordenador haya comunicado soporte de botella y fotogrametría. Las dos vueltas cubren primero el tapón y los hombros y después la etiqueta y la base. El modelo se ajusta por secciones antes de aplicar la textura de las fotos. No usar para asas, botellas planas o asimétricas. Los reflejos y la transparencia dificultan recuperar la textura.
+
+Actualizar juntos gastro-worker.mjs, ia/limpiar_escena.py e ia/botella.py en workers/reconstruction y reiniciar la aplicación de Windows. Motor 0.7.0. El servidor añade scans.bottle al arranque y comprueba la altura antes de asociar el GLB. No hay publicación automática de alternativas de IA en modo botella.
+
+El GLB publicado de Prueba medía 26 × 74,6 cm (diámetro y altura), la ficha indicaba 26 × 6,8 cm. Ninguna de estas medidas se ha tomado como medida física confirmada. Ensayo de geometría aislada a partir del GLB existente, 24.832 triángulos y volumen cerrado. No se modificó el plato publicado. Sin fotogramas de la última captura en el servidor. Pruebas locales de servidor (17), JS de motor y visor (16), Python (22). Los adaptadores de limpieza se probaron con PLY y OBJ sintéticos. Sin mesa suficiente se rechaza el ajuste. Pendientes una reconstrucción con los programas de Windows y fotos originales o una nueva grabación, revisar etiqueta y tapón y medir en AR.
+
+## 18-12-2026 · Reprocesar una botella del historial sin publicar
+
+Con el motor actualizado y la GPU libre, abrir workers/reconstruction/revisar-botella.bat. Introducir el número del escaneo, diámetro máximo y altura con tapón en centímetros. También se puede ejecutar desde workers/reconstruction con node gastro-worker.mjs --revisar-botella ID DIAMETRO ALTURA. El módulo historial-botella.mjs usa la carpeta app/historial del directorio de trabajo. Requiere una copia única con al menos 20 imágenes válidas. El historial conserva como máximo ocho trabajos y el sistema puede limpiar la carpeta temporal. Si no queda copia será necesaria otra captura.
+
+Se trabaja en una copia temporal. El motor intenta RealityScan y después COLMAP si está instalado. El resultado queda en revisiones dentro del directorio de trabajo. No se publica, no se sustituye el original y no se modifica la cola. Prueba con reconstrucción simulada, validación de escala, conservación de originales y limpieza tras error. 17 pruebas JS del motor y visor, 17 del servidor y 22 de Python. Sin validación del lanzador en Windows ni acceso al historial físico de la laptop.
+
+## 18-12-2026 · Acabado del perfil de botella
+
+Se filtra el radio preservando el diámetro y los escalones detectados en el tapón. Se calculan normales comunes donde las caras comparten posición y se mantienen planas las tapas. El atlas recibe contraste local limitado a 11 niveles por canal en los bordes. Las botellas usan material PBR opaco no metálico con rugosidad 0,42, estimada y no medida. Los demás platos mantienen su configuración de iluminación. No se eliminan reflejos ya presentes en las fotos ni se simula refracción.
+
+Ensayo local sobre la geometría ajustada y textura recuperada de Prueba, en escala normalizada. El GLB del motor dio 24.832 triángulos y 705.140 bytes. Al pasar por la preparación del servidor y la variante móvil quedaron 702.748 y 478.108 bytes respectivamente, en ambos con normales, textura y rugosidad conservadas. El visor de comparación usa una simulación propia de luz. 25 pruebas Python, 17 JS de motor y visor y 17 de servidor. Pendiente nueva captura, evaluación de letra pequeña, iluminación real en los visores AR y calibración física.

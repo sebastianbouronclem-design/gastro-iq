@@ -62,6 +62,7 @@ export async function heartbeat(body) {
   const info = {
     name: typeof body?.name === 'string' ? body.name.slice(0, 60) : null,
     engine: typeof body?.engine === 'string' ? body.engine.slice(0, 60) : null,
+    bottle: body?.bottle === true,
     version: typeof body?.version === 'string' ? body.version.slice(0, 20) : null,
     engines: Array.isArray(body?.engines) ? body.engines.filter((e) => WORKER_ENGINES.includes(e)) : [],
   };
@@ -89,14 +90,14 @@ export async function claimScan(engines, scanId = null) {
            AND ($3::bigint IS NULL OR id = $3::bigint)
          ORDER BY id LIMIT 1
          FOR UPDATE SKIP LOCKED)
-      RETURNING id, dish_id, engine, frames, width_cm, depth_cm, height_cm`,
+      RETURNING id, dish_id, engine, frames, width_cm, depth_cm, height_cm, bottle`,
     [STALE, list, only],
   );
   const scan = rows[0];
   if (!scan) return null;
   const dish = await one('SELECT name FROM dishes WHERE id = $1', [scan.dish_id]);
   return {
-    id: Number(scan.id), dishId: scan.dish_id, dishName: dish?.name || scan.dish_id, engine: scan.engine,
+    bottle: scan.bottle, id: Number(scan.id), dishId: scan.dish_id, dishName: dish?.name || scan.dish_id, engine: scan.engine,
     frames: scan.frames, widthCm: scan.width_cm, heightCm: scan.height_cm,
   };
 }
@@ -234,6 +235,15 @@ export async function finishCapture(id, body = {}) {
   if (!scan.frames) throw new UploadError('No ha llegado ninguna foto. Vuelve a intentarlo.');
   const dish = await one('SELECT photo_id, width_cm, depth_cm, height_cm FROM dishes WHERE id = $1', [scan.dish_id]);
   const n = Number(String(body.widthCm ?? '').replace(',', '.'));
+  const bottle = body.bottle === true;
+  const height = Number(String(body.heightCm ?? '').replace(',', '.'));
+  if (bottle) {
+    if (!(n >= 1 && n <= 50 && height <= 150 && height/n >= 1.4 && height/n <= 9))
+      throw new UploadError('Comprueba el diámetro y la altura de la botella en cm.');
+    const {machine} = await workerInfo();
+    if (!machine?.bottle || !machine.engines.includes('real') || scan.frames < REAL_MIN_FRAMES)
+      throw new UploadError('Actualiza Gastro IQ Motor y usa el escaneo completo de la botella.');
+  }
   const widthCm = Number.isFinite(n) && n > 0 && n <= 200 ? n : dish?.width_cm || DEFAULT_PLATE_CM;
   if (dish && !dish.photo_id) {
     const first = await one('SELECT bytes FROM scan_frames WHERE scan_id = $1 ORDER BY idx LIMIT 1', [scan.id]);
@@ -242,10 +252,10 @@ export async function finishCapture(id, body = {}) {
   }
   if (dish && !dish.width_cm) await q('UPDATE dishes SET width_cm = $2 WHERE id = $1', [scan.dish_id, widthCm]);
   const engine = await engineFor(scan.frames);
-  const same = widthCm === dish?.width_cm;
+  const same = !bottle && widthCm === dish?.width_cm;
   await q(
-    `UPDATE scans SET status = 'en_cola', engine = $2, width_cm = $3, depth_cm = $4, height_cm = $5, updated_at = now() WHERE id = $1`,
-    [scan.id, engine, widthCm, same ? dish.depth_cm : null, same ? dish.height_cm : null],
+    `UPDATE scans SET status = 'en_cola', engine = $2, width_cm = $3, depth_cm = $4, height_cm = $5, bottle = $6, updated_at = now() WHERE id = $1`,
+    [scan.id, engine, widthCm, bottle ? widthCm : same ? dish.depth_cm : null, bottle ? height : same ? dish.height_cm : null, bottle],
   );
   return { id: Number(scan.id), status: 'en_cola', engine, frames: scan.frames, widthCm };
 }
@@ -290,6 +300,7 @@ export async function framesZip(id) {
 export async function submitResult(id, file, body) {
   const scan = await lockedScan(id);
   if (!file?.buffer?.length) throw new UploadError('Falta el modelo GLB');
+  if (scan.bottle && body?.engineUsed !== 'real') throw new UploadError('Esta botella requiere fotogrametría.');
   // La IA indica qué foto usó (la mejor): pasa a ser la foto del plato si se subieron fotos nuevas.
   const best = Number(body?.bestFrame);
   if (scan.set_photo && Number.isInteger(best) && best >= 0 && best < scan.frames) {

@@ -120,3 +120,5 @@ CREATE TABLE IF NOT EXISTS mobile_models (
   bytes bytea NOT NULL,
   sha256 text NOT NULL
 );
+
+ALTER TABLE scans ADD COLUMN IF NOT EXISTS bottle boolean NOT NULL DEFAULT false;

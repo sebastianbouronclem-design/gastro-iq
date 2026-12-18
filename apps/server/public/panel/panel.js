@@ -762,7 +762,7 @@ async function askCompass() {
   return 'DeviceOrientationEvent' in window;
 }
 
-async function* guidedCapture(compassOk) {
+async function* guidedCapture(compassOk, bottle = false) {
   const stream = await navigator.mediaDevices.getUserMedia({
     audio: false,
     video: { facingMode: { ideal: 'environment' }, width: { ideal: 3840 }, height: { ideal: 2160 }, frameRate: { ideal: 30 } },
@@ -814,10 +814,21 @@ async function* guidedCapture(compassOk) {
 
   // Dos vueltas: la de arriba ve la comida; la baja, el borde y los laterales del plato.
   const PER_LOOP = GUIDE_TARGET / 2;
-  const LOOPS = [
+  const LOOPS = bottle ? [
+    { label: 'Vuelta 1 de 2 · tapón y cuello', tip: 'Rodea la botella desde arriba. Mantén visibles el tapón y la base.', tilt: [36, 61], low: 'Sube el móvil hasta ver el tapón.', high: 'Baja un poco para ver el cuello y la etiqueta.' },
+    { label: 'Vuelta 2 de 2 · etiqueta y base', tip: 'Baja hasta la etiqueta y rodea la botella sin cortar la base ni el tapón.', tilt: [67, 94], low: 'Apunta al centro de la etiqueta.', high: 'Baja la cámara hasta la altura de la etiqueta.' },
+  ] : [
     { label: 'Vuelta 1 de 2 · desde arriba', tip: 'Da una vuelta despacio mirando el plato desde arriba.', tilt: [10, 48], low: 'Sube el móvil para ver más superficie del plato.', high: 'Aléjate un poco de la vertical y apunta al centro.' },
     { label: 'Vuelta 2 de 2 · más baja', tip: 'Ahora otra vuelta más baja, viendo el borde y el lateral del plato.', tilt: [55, 82], low: 'Sube un poco el móvil para ver también la comida.', high: 'Baja el móvil hasta ver el borde de perfil.' },
   ];
+  if (bottle) {
+    loopTag.textContent = LOOPS[0].label;
+    tip.textContent = LOOPS[0].tip;
+    const target = overlay.querySelector('.guide-target');
+    target.style.borderRadius = '18%';
+    target.style.width = 'min(41vw, 29vh)';
+    target.style.height = '62vh';
+  }
   let loop = 0;
   let perSector = new Array(GUIDE_SECTORS).fill(0);
   let loopCount = 0;
@@ -890,7 +901,7 @@ async function* guidedCapture(compassOk) {
       return;
     }
     const w = video.videoWidth, h = video.videoHeight;
-    const crop = Math.min(w,h)*.82;
+    const crop = Math.min(w,h)*(bottle ? .54 : .82);
     ctx.drawImage(video,(w-crop)/2,(h-crop)/2,crop,crop,0,0,side,side);
     const frame = medirVideo(ctx.getImageData(0,0,side,side).data,side);
     const result = selector.evaluar(frame,sector,now);
@@ -967,20 +978,59 @@ async function renderScan(dish) {
     onclick: (e) => { widthCm = cm; sizeBtns.forEach((b) => b.setAttribute('aria-pressed', String(b === e.currentTarget))); },
   }));
 
+  const bottle = el('input', { type:'checkbox' });
+  const measure = () => el('input', { type:'number', inputmode:'decimal', min:1, step:'any', placeholder:'cm' });
+  const diameter = measure(), height = measure();
+  const plateSize = el('div', { class:'grid' },
+    el('span', { class:'hint', text:'Tamaño del plato (para la realidad aumentada)' }),
+    el('div', { class:'seg' }, sizeBtns));
+  const bottleSize = el('div', { class:'grid', hidden:true },
+    el('label', {}, 'Diámetro máximo del cuerpo (cm)', diameter),
+    el('label', {}, 'Altura hasta el tapón (cm)', height),
+    el('p', { class:'hint', text:'Solo envases redondos de pie. Usa luz difusa y evita reflejos. En vidrio transparente pueden faltar detalles.' }));
+  const lead = el('p', { class:'lead' });
+  const tips = el('ul', { class:'tips' });
+  const updateGuide = () => {
+    const active = bottle.checked;
+    plateSize.hidden = active;
+    bottleSize.hidden = !active;
+    lead.textContent = active
+      ? 'Da dos vueltas a la botella quieta. Primero enfoca el tapón y el cuello desde arriba. Luego baja a la altura de la etiqueta.'
+      : 'Da dos vueltas al plato en unos 60 segundos, primero desde arriba y luego más abajo. El móvil elige hasta 60 fotogramas para crear el modelo 3D.';
+    tips.replaceChildren(...[
+      active ? 'Mantén la botella entera en vertical, del tapón a la base. No la gires.' : 'Mantén el plato entero dentro del círculo, quieto y bien iluminado.',
+      'Dedica unos 30 segundos a cada vuelta. Evita el zoom y el flash. Solo se suben los fotogramas elegidos, sin audio.',
+      worker?.online ? `Ordenador conectado (${worker.machine?.engine || 'IA'}).` : 'Abre Gastro IQ Motor en tu ordenador para procesar la cola.',
+    ].map(text => el('li', {text})));
+    msg.replaceChildren();
+    if (active && !worker?.machine?.bottle) msg.append(notice('warn', 'Actualiza y abre Gastro IQ Motor 0.7 o posterior con fotogrametría y vuelve a entrar en esta pantalla.'));
+  };
+  let dimensions;
   // Un solo camino: el escaneo guiado con la cámara del móvil (el que da el 3D más realista).
   const guideBtn = canGuide()
     ? el('button', { class: 'btn accent big-choice wide', type: 'button' }, el('span', { class: 'big-ico', text: '🎯' }), el('span', { text: 'Escanear con vídeo' }))
     : null;
   guideBtn?.addEventListener('click', async () => {
+    if (bottle.checked) {
+      if (!worker?.machine?.bottle) { updateGuide(); return; }
+      const d = diameter.valueAsNumber, h = height.valueAsNumber;
+      if (!(d >= 1 && d <= 50 && h <= 150 && h/d >= 1.4 && h/d <= 9)) {
+        msg.replaceChildren(notice('error', 'Comprueba el diámetro y la altura en centímetros. La altura debe ser entre 1,4 y 9 veces el diámetro.'));
+        return;
+      }
+      dimensions = { bottle:true, widthCm:d, heightCm:h };
+    } else dimensions = { widthCm };
     guideBtn.disabled = true;
     const compassOk = await askCompass();
-    prepare([], guidedCapture(compassOk));
+    prepare([], guidedCapture(compassOk, dimensions.bottle));
   });
   const thumbs = el('div', { class: 'thumbs' });
   const status = el('p', { class: 'scan-count' });
   const bar = el('span');
   const progress = el('div', { class: 'progress', hidden: true }, bar);
   const msg = el('div');
+  bottle.addEventListener('change', updateGuide);
+  updateGuide();
   const busy = (on) => { guideBtn?.classList.toggle('disabled', on); if (guideBtn) guideBtn.disabled = on; };
 
   let expected = 0; // imágenes que se esperan (se ajusta al conocer la duración del vídeo)
@@ -1041,7 +1091,7 @@ async function renderScan(dish) {
       if (pending.length) upload(pending);
       await inflight;
       status.textContent = 'Enviando a tu ordenador…';
-      const r = await api(`/api/admin/capturas/${captureId}/listo`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ widthCm }) });
+      const r = await api(`/api/admin/capturas/${captureId}/listo`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(dimensions || { widthCm }) });
       await finished(r);
     } catch (err) {
       if (captureId) api(`/api/admin/capturas/${captureId}`, { method: 'DELETE' }).catch(() => {});
@@ -1080,17 +1130,10 @@ async function renderScan(dish) {
       el('h1', { text: `3D de «${dish.name}»` }),
       el('button', { class: 'btn ghost small', type: 'button', text: 'Cancelar', onclick: leaveForm })),
     el('div', { class: 'card grid' },
-      el('p', { class: 'lead', text: 'Da dos vueltas al plato en unos 60 segundos, primero desde arriba y luego más abajo. El móvil elige hasta 60 fotogramas para crear el modelo 3D.' }),
-      guideBtn || notice('warn', 'El escaneo se hace con la cámara del móvil. Abre este panel en el móvil (gastro-iq.onrender.com/panel) y pulsa «3D» en el plato.'),
-      thumbs, progress, status, msg,
-      el('div', { class: 'grid' },
-        el('span', { class: 'hint', text: 'Tamaño del plato (para la realidad aumentada)' }),
-        el('div', { class: 'seg' }, sizeBtns)),
-      el('ul', { class: 'tips' },
-        el('li', { text: 'Plato quieto sobre una mesa que no sea blanca ni brillante, con buena luz y sin flash.' }),
-        el('li', { text: 'Que el plato quede siempre dentro del círculo, entero y sin taparlo con la mano. No uses zoom.' }),
-        el('li', { text: 'Dedica unos 30 segundos a cada vuelta. Mantén el plato centrado y cubre los tramos sin marcar. Solo se suben los fotogramas elegidos, sin audio.' }),
-        el('li', { text: worker?.online ? `Tu ordenador: conectado (${worker.machine?.engine || 'IA'}). El 3D tarda unos 15 minutos.` : 'Tu ordenador no está conectado ahora: se hará cuando abras «Gastro IQ Motor» en él.' }))),
+      el('label', {}, bottle, ' Botella redonda'),
+      lead, plateSize, bottleSize,
+      guideBtn || notice('warn', 'Abre el panel en el móvil para usar la cámara.'),
+      thumbs, progress, status, msg, tips),
     advanced ? el('button', { class: 'btn ghost small', type: 'button', text: 'Grabar una vuelta con Meshroom o KIRI (avanzado)', onclick: () => renderRecording(dish) }) : null,
   ));
 }
