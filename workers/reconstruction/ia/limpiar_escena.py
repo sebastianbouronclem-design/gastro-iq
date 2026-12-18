@@ -222,7 +222,7 @@ def cargar(entrada):
     return mesh, None, None
 
 
-def exportar(mesh, uv, textura, salida):
+def exportar(mesh, uv, textura, salida, botella=False):
     if uv is None:
         mesh.export(salida)
         return
@@ -230,11 +230,16 @@ def exportar(mesh, uv, textura, salida):
     from PIL import Image
     img = Image.open(textura).convert("RGB") if isinstance(textura, str) else textura
     img = proteger_atlas(img, uv)
+    normales = None
+    if botella:
+        from botella import detalle_textura, normales_botella
+        img = detalle_textura(img)
+        normales = normales_botella(np.asarray(mesh.vertices), np.asarray(mesh.faces))
     v = mesh.vertices[mesh.faces].reshape(-1, 3)
     f = np.arange(len(v)).reshape(-1, 3)
-    material = trimesh.visual.material.PBRMaterial(baseColorTexture=img, metallicFactor=0.0, roughnessFactor=0.9)
+    material = trimesh.visual.material.PBRMaterial(baseColorTexture=img, metallicFactor=0.0, roughnessFactor=.42 if botella else .9)
     visual = trimesh.visual.TextureVisuals(uv=uv.reshape(-1, 2), material=material)
-    trimesh.Trimesh(v, f, visual=visual, process=False).export(salida)
+    trimesh.Trimesh(v, f, visual=visual, vertex_normals=normales, process=False).export(salida)
 
 
 def quedarse(mesh, uv, mascara):
@@ -739,7 +744,7 @@ def modo_final(entrada, salida, ruta_analisis):
     if "botella" in a and (uv is None or textura is None):
         raise ValueError("La botella no tiene textura. Revisa la iluminación y la visibilidad de la etiqueta.")
     a_marco_final(mesh, a)
-    exportar(mesh, uv, textura, salida)
+    exportar(mesh, uv, textura, salida, botella="botella" in a)
     resumen(mesh)
 
 
