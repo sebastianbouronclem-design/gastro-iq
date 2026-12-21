@@ -179,3 +179,22 @@ Se trabaja en una copia temporal. El motor intenta RealityScan y después COLMAP
 Se filtra el radio preservando el diámetro y los escalones detectados en el tapón. Se calculan normales comunes donde las caras comparten posición y se mantienen planas las tapas. El atlas recibe contraste local limitado a 11 niveles por canal en los bordes. Las botellas usan material PBR opaco no metálico con rugosidad 0,42, estimada y no medida. Los demás platos mantienen su configuración de iluminación. No se eliminan reflejos ya presentes en las fotos ni se simula refracción.
 
 Ensayo local sobre la geometría ajustada y textura recuperada de Prueba, en escala normalizada. El GLB del motor dio 24.832 triángulos y 705.140 bytes. Al pasar por la preparación del servidor y la variante móvil quedaron 702.748 y 478.108 bytes respectivamente, en ambos con normales, textura y rugosidad conservadas. El visor de comparación usa una simulación propia de luz. 25 pruebas Python, 17 JS de motor y visor y 17 de servidor. Pendiente nueva captura, evaluación de letra pequeña, iluminación real en los visores AR y calibración física.
+
+## 21-12-2026 · Motor 0.7.1 y actualizaciones de escritorio
+
+La instalación inicial desde 0.6.0 o 0.7.0 se hace una vez con el ZIP de 0.7.1 para Windows, con el motor apagado. El acceso directo sigue usando gastro-worker.mjs --app. El lanzador inicia motor.mjs. El modo de consola y la revisión local funcionan sin buscar actualizaciones.
+
+El interruptor de actualizaciones se guarda aparte de la cola y la publicación. Por defecto consulta GitHub al abrir la app y cada seis horas. Si hay una versión superior, descarga los 13 archivos permitidos, valida sus hashes SHA-256 y la sintaxis JS y espera a que el motor no tenga trabajos activos ni peticiones manuales. Al reiniciar conserva la configuración y las revisiones en disco. Un fallo de instalación o de inicio antes de recibir la señal del servidor local restaura la copia anterior. Un fallo posterior de reconstrucción no activa esa recuperación. Se conserva el respaldo en la instalación. Una versión que falló al arrancar se omite hasta la siguiente versión.
+
+Para publicar desde workers/reconstruction, actualizar VERSION en motor.mjs, ejecutar node generar-version.mjs, revisar estable.json, probar y promover el commit completo a la rama motor-estable. Los cambios normales en main no se instalan. La confianza depende del acceso de escritura al repositorio de GitHub y HTTPS. Los hashes verifican integridad, no son una firma independiente. No añadir secretos al canal. Un cambio de dependencias, del lanzador, del módulo actualizaciones.mjs o de la lista permitida requiere instalador nuevo.
+
+23 pruebas JS del motor y visor en Linux, incluidas seis de actualización con descargas simuladas, reinicio y recuperación. Pendiente validar el lanzador en el Windows de destino.
+
+## 21-12-2026 · Motor 0.8.0 y visualización en mesa
+
+- Botellas redondas. Ajuste del eje con pesos por sector y error, anillos adaptativos con desviación radial máxima de 0,2 % frente al perfil filtrado. Los laterales incompletos de los platos se prolongan con cuatro tramos hasta la mesa.
+- Acabado. El mapa de rugosidad estima el brillo a partir del contraste y la luminosidad. Los escaneos texturizados de platos también usan iluminación PBR. No se identifica el material físico exacto ni se simula la refracción del vidrio.
+- Móvil. Objetivo de 13.500 triángulos y texturas de hasta 896 px para nuevas copias. Se conserva el GLB de detalle y se descarta la copia si cambia alguna dimensión más de 1,5 %. Las copias anteriores no se sobrescriben.
+- Safari. Para copias móviles compatibles, HEAD /quick/:id.usdz prepara en memoria un USDZ en metros con texturas JPEG, sin extensiones externas. Se ofrecen rangos de bytes. Si la comprobación falla, se mantiene la conversión del visor. Android conserva WebXR y Scene Viewer.
+- Validación local en Linux. 27 pruebas Python, 24 de motor y visor JS y 19 de servidor. OpenUSD abrió y validó el plato de 26 cm y una botella sintética de 10 × 30 cm con base en cero. El GLB móvil del plato pasó de 639448 a 498188 bytes. No se han medido tiempos en dispositivos físicos.
+- Para validar, abrir la app de escritorio 0.7.1 con actualizaciones activadas y pulsar Buscar actualización. Verificar 0.8.0 y generar una nueva captura. En la ficha del producto añadir &validarAR=1 para comparar el tamaño con una regla. Quedan pendientes la laptop Windows, el escaneo físico y la colocación en iOS y Android.

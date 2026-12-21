@@ -1,0 +1,19 @@
+{
+  "format": 1,
+  "version": "0.8.0",
+  "files": {
+    "motor.mjs": "3f83fa29b71849e8ac2dab4a49d535fb0832c9e379f05e821224e0e11fc63c46",
+    "historial-botella.mjs": "49ad4c33808b9274f8b42f8ce3c300998d0eedbceae8f0b1b9992c787d89037c",
+    "revisar-botella.bat": "81a982abb9ed85b54c5d5a33df9fc7a630b4b65bb33b98f4a21ef1ed07c3ad5e",
+    "ia/botella.py": "2597be9d013b2fddf401f85c9010dc4d0a388acd1268325215db269bab4047e3",
+    "ia/limpiar_escena.py": "656d092484e52bfd7ee46e90251814b1092fd9b74de377fe94cf78195bf2a99b",
+    "ia/perfil.py": "1eefecf04e070c423e8a6f02d1473ff47b615bc4fc9b91d5c05795cdddaf63b4",
+    "ia/calidad_3d.py": "1a43a7a570a44eec1d9ef7e460b2a1482cd25cb21c1e8d846d918553333275ba",
+    "ia/reparar_plato.py": "d304f8f011319b290144a81d9603a220f59aeceb316680a39eb3f5a4307dd4f5",
+    "movil.mjs": "de4ad728ef40bda2589c575cedeaec9b105e894c78cd7d153871f80260e64ceb",
+    "seleccion-fotos.mjs": "ac60f19a9c10b67d9df0e0b352675d187140425d0db22f53ec35d10653a0bedf",
+    "app/app.js": "e3cfe86d411b2877c3fca80ee81f17b643a7bd666c5b85a4e90c8807cb813a54",
+    "app/index.html": "7f70575f3f81e4a07b87ffe2b4d9cf2e77ee5c60996b140b0fbf50343f5b9c42",
+    "app/servidor.mjs": "107be79f29cb469554fc056286a6a7d3e76a821063a388a52277ff7b9a4f87fc"
+  }
+}

@@ -51,7 +51,7 @@ def lateral(v, exterior, radio):
     caras = []
     prev = ids.copy()
     offset = len(v)
-    for avance, cierre in ((.72, .42), (1., 1.)):
+    for avance, cierre in ((.32, .055), (.67, .24), (.90, .56), (1., 1.)):
         q = p.copy()
         q[:,1] = h*(1-avance)
         q[:,[0,2]] *= (1 - cierre*rebaje/np.maximum(r,1e-12))[:,None]

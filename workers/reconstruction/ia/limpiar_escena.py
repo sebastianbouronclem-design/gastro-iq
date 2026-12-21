@@ -230,14 +230,16 @@ def exportar(mesh, uv, textura, salida, botella=False):
     from PIL import Image
     img = Image.open(textura).convert("RGB") if isinstance(textura, str) else textura
     img = proteger_atlas(img, uv)
+    from botella import acabado, detalle_textura
+    img = detalle_textura(img)
+    mapa = acabado(img, botella)
     normales = None
     if botella:
-        from botella import detalle_textura, normales_botella
-        img = detalle_textura(img)
+        from botella import normales_botella
         normales = normales_botella(np.asarray(mesh.vertices), np.asarray(mesh.faces))
     v = mesh.vertices[mesh.faces].reshape(-1, 3)
     f = np.arange(len(v)).reshape(-1, 3)
-    material = trimesh.visual.material.PBRMaterial(baseColorTexture=img, metallicFactor=0.0, roughnessFactor=.42 if botella else .9)
+    material = trimesh.visual.material.PBRMaterial(baseColorTexture=img, metallicFactor=0.0, roughnessFactor=1.0, metallicRoughnessTexture=mapa)
     visual = trimesh.visual.TextureVisuals(uv=uv.reshape(-1, 2), material=material)
     trimesh.Trimesh(v, f, visual=visual, vertex_normals=normales, process=False).export(salida)
 
@@ -589,7 +591,7 @@ def completar_plato(p, a, n_anillos=32, n_sectores=72):
 
 def malla_botella(a):
     from botella import superficie
-    v, f = superficie(a["altura"], a["botella"])
+    v, f = superficie(a["altura"], a["botella"], adaptativa=True)
     inv = np.linalg.inv(np.array(a["M"]))
     return trimesh.Trimesh(v @ inv[:3, :3].T + inv[:3, 3], f, process=False)
 

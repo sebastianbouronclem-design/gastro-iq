@@ -55,6 +55,9 @@ function renderStatus(st) {
     el('span', { class: `pill ${st.current ? 'busy' : 'ok'}`, text: st.current ? 'Procesando' : 'En espera' }),
     el('span', { text: `Motores: ${st.engines} · ${st.machine} · v${st.version}` }),
   );
+  $('updates').checked = st.settings.updates;
+  $('checkUpdate').disabled = !st.settings.updates;
+  $('updateStatus').textContent = st.updateStatus;
   $('auto').checked = st.settings.auto;
   $('autoPublish').checked = st.settings.autoPublish;
   const problem = st.problem || (!st.online && st.lastError) || null;
@@ -157,6 +160,7 @@ async function openLog(job) {
 async function refresh() {
   try {
     const st = await (await fetch('/api/estado')).json();
+    if(last && last.version !== st.version){ location.reload(); return; }
     last = st;
     renderStatus(st); renderPending(st); renderReview(st); renderRecent(st);
   } catch {
@@ -164,6 +168,8 @@ async function refresh() {
   }
 }
 
+$('updates').addEventListener('change', e => act(()=>post('/api/ajustes',{updates:e.target.checked})));
+$('checkUpdate').addEventListener('click',()=>act(()=>post('/api/actualizar')));
 $('auto').addEventListener('change', (e) => act(() => post('/api/ajustes', { auto: e.target.checked })));
 $('autoPublish').addEventListener('change', (e) => act(() => post('/api/ajustes', { autoPublish: e.target.checked })));
 $('all').addEventListener('click', () => act(() => post('/api/procesar-todo')));

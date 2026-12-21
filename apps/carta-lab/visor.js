@@ -1,7 +1,8 @@
 export function modeloInicial(dish) {
   const detalle = new URLSearchParams(window.location?.search).get('detalle') === '1';
   const tactil = window.matchMedia?.('(any-pointer: coarse)')?.matches;
-  return !detalle && tactil && dish.mobileModel ? dish.mobileModel : dish.model;
+  const ahorro = window.navigator?.connection?.saveData;
+  return !detalle && (tactil || ahorro) && dish.mobileModel ? dish.mobileModel : dish.model;
 }
 
 // La foto funciona incluso si el módulo 3D no se registra o falla la GPU.
@@ -34,9 +35,20 @@ export function montarVisor({ box, dish, note, el, t, track, spinModel, gpu = ad
       'camera-controls': true, 'touch-action': 'pan-y', 'interaction-prompt': 'auto',
       'shadow-intensity': '0.65', 'environment-image': 'neutral',
       'camera-orbit': '30deg 62deg auto', 'min-camera-orbit': 'auto 5deg auto',
-      'max-camera-orbit': 'auto 82deg auto', 'disable-pan': true, loading: 'eager',
+      'max-camera-orbit': 'auto 89deg auto', 'disable-pan': true, loading: 'eager',
     });
     current = viewer;
+    // Safari puede recibir el USDZ ya preparado. Nunca bloquear la vista GLB.
+    const match = /^mobile\/([a-f0-9-]{36})\.glb$/.exec(src);
+    if (match && document.createElement?.('a')?.relList?.supports?.('ar')) {
+      const url = 'quick/' + match[1] + '.usdz';
+      fetch(url, {method:'HEAD', signal:window.AbortSignal?.timeout?.(8000)}).then(response => {
+        if (current === viewer && response.ok && !arTimer &&
+            response.headers.get('content-type')?.startsWith('model/vnd.usdz+zip')) {
+          viewer.setAttribute('ios-src', url);
+        }
+      }).catch(() => {}); // El visor conserva su conversión local.
+    }
     const ar = el('button', { class: 'btn ar-btn', slot: 'ar-button', type: 'button',
       text: t('viewOnTable'), disabled: true });
     viewer.append(ar);
@@ -98,10 +110,12 @@ export function montarVisor({ box, dish, note, el, t, track, spinModel, gpu = ad
       spinModel(viewer);
       diagnostico(viewer, note, el, inicio);
       if (!viewer.canActivateAR) aviso('noAR');
+      else if (note.textContent === t('noAR')) note.hidden = true;
     });
     function falloAR() {
       if (current !== viewer || !arTimer) return;
       finalizarAR();
+      viewer.removeAttribute?.('ios-src');
       aviso('arFailed');
       track('model_error', dish.id);
     }
@@ -117,7 +131,7 @@ export function montarVisor({ box, dish, note, el, t, track, spinModel, gpu = ad
       window.addEventListener('pagehide', finalizarAR);
       arTimer = setTimeout(() => {
         finalizarAR();
-        if (!document.hidden && current === viewer) aviso('arHelp');
+        if (!document.hidden && current === viewer) { viewer.removeAttribute?.('ios-src'); aviso('arHelp'); }
       }, 15000);
       try {
         Promise.resolve(viewer.activateAR()).catch(falloAR);
@@ -128,6 +142,7 @@ export function montarVisor({ box, dish, note, el, t, track, spinModel, gpu = ad
       finalizarAR();
       if (e.detail.status === 'session-started') track('ar_session', dish.id);
       if (e.detail.status === 'failed') {
+        viewer.removeAttribute?.('ios-src');
         aviso('arFailed');
         track('model_error', dish.id);
       }

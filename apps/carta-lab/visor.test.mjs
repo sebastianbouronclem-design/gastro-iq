@@ -3,12 +3,13 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 const source = await readFile(new URL('./visor.js', import.meta.url),'utf8');
 const { montarVisor, compararCm } = await import('data:text/javascript;base64,'+Buffer.from(source).toString('base64'));
-function setup(gpu=()=>true,mobileModel) {
+function setup(gpu=()=>true,mobileModel,quick=false) {
   globalThis.document=new EventTarget();globalThis.window=new EventTarget();window.matchMedia=()=>({matches:true});
+  if(quick)document.createElement=()=>({relList:{supports:t=>t==='ar'}});
   function el(tag, attrs={}) {
     return Object.assign(new EventTarget(), attrs, {
       tag, children:[], append(...nodes){this.children.push(...nodes)},
-      setAttribute(k,v){this[k]=v}, remove(){this.removed=true},
+      setAttribute(k,v){this[k]=v}, removeAttribute(k){delete this[k]}, remove(){this.removed=true},
       emit(type,detail={}){this.dispatchEvent(Object.assign(new Event(type),{detail}))},
     });
   }
@@ -83,4 +84,27 @@ test('si la conversión AR rechaza la apertura se puede reintentar sin esperar',
   await Promise.resolve();
   assert.equal(note.textContent,'arFailed');
   assert.equal(button.disabled,false);
+});
+
+test('Safari usa el USDZ verificado y vuelve a conversión local tras error',async t=>{
+  const id='01234567-89ab-cdef-1234-567890abcdef';
+  const prev=globalThis.fetch;
+  t.after(()=>{globalThis.fetch=prev});
+  globalThis.fetch=async(url,opts)=>{
+    assert.equal(url,'quick/'+id+'.usdz');
+    assert.equal(opts.method,'HEAD');
+    return new Response(null,{headers:{'Content-Type':'model/vnd.usdz+zip'}});
+  };
+  const v=setup(()=>true,'mobile/'+id+'.glb',true).nodes.at(-1);
+  v.emit('load');
+  await Promise.resolve();
+  assert.equal(v['ios-src'],'quick/'+id+'.usdz');
+  v.emit('ar-status',{status:'failed'});
+  assert.equal(v['ios-src'],undefined);
+  assert.equal(v.children[0].disabled,false);
+  globalThis.fetch=async()=>new Response(null,{status:404});
+  const other=setup(()=>true,'mobile/'+id+'.glb',true).nodes.at(-1);
+  other.emit('load');
+  await Promise.resolve();
+  assert.equal(other['ios-src'],undefined);
 });

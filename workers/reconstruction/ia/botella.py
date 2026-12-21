@@ -33,8 +33,14 @@ def perfil_botella(p, centro, margen, proporcion, niveles=96):
         delta = xy[mask]-centro
         if len(delta) < 80:
             raise ValueError("La base no parece circular.")
+        # Una vista frontal densa no debe arrastrar el eje hacia un reflejo.
+        sector = np.floor(np.arctan2(delta[:,1], delta[:,0])*12/np.pi).astype(int) % 24
+        error = d[mask]-r
+        escala = max(.015*radio, 1.4826*np.median(np.abs(error)))
+        peso = 1/(1+(error/(2.5*escala))**2)
+        w = np.sqrt(peso/np.bincount(sector)[sector])
         A = np.c_[2*delta, np.ones(len(delta))]
-        centro = centro + np.linalg.lstsq(A, d[mask]**2, rcond=None)[0][:2]
+        centro = centro + np.linalg.lstsq(A*w[:,None], d[mask]**2*w, rcond=None)[0][:2]
     d = np.linalg.norm(xy-centro, axis=1)
     h = np.percentile(y[d < 1.22*radio], 99.7)
     radio = h/(2*proporcion)
@@ -69,11 +75,14 @@ def perfil_botella(p, centro, margen, proporcion, niveles=96):
     return centro, h, afinar_perfil(suave * (radio/suave.max()))
 
 
-def superficie(h, radios, lados=128):
+def superficie(h, radios, lados=128, adaptativa=False):
     # Anillos en orden ascendente y tapas cerradas con normales hacia el exterior.
     theta = np.arange(lados)*2*np.pi/lados
     r = np.asarray(radios)[:, None]
     y = np.linspace(0, h, len(r))[:, None]
+    if adaptativa:
+        idx = anillos(radios)
+        r, y = r[idx], y[idx]
     v = np.stack(np.broadcast_arrays(r*np.cos(theta), y, r*np.sin(theta)), axis=-1).reshape(-1, 3)
     n = len(v)
     i = np.arange(n-lados)
@@ -146,3 +155,38 @@ def normales_botella(v, f):
     norm[tapa] = cruz[tapa,None,:]
     norm /= np.maximum(np.linalg.norm(norm,axis=2,keepdims=True), 1e-20)
     return norm.reshape(-1,3)
+
+
+def anillos(radios, tolerancia=.002):
+    """Conserva los extremos y limita el error radial de cada tramo lineal."""
+    r = np.asarray(radios)
+    ultimo = len(r)-1
+    fijos = sorted({0, ultimo, int(np.argmax(r)), int(np.argmin(r))})
+    usados = set(fijos)
+    pendientes = list(zip(fijos, fijos[1:]))
+    while pendientes:
+        i, j = pendientes.pop()
+        if j-i <= 1:
+            continue
+        error = np.abs(r[i:j+1]-np.linspace(r[i], r[j], j-i+1))
+        if error.max() > tolerancia*r.max() or j-i > 8:
+            k = i+int(error.argmax()) if error.max() > tolerancia*r.max() else (i+j)//2
+            usados.add(k)
+            pendientes.extend([(i,k),(k,j)])
+    return np.array(sorted(usados))
+
+
+def acabado(img, botella):
+    """Rugosidad estimada por contraste local. Sin alterar la tinta ni simular transparencia."""
+    from PIL import Image, ImageFilter
+    base = img.convert('L')
+    base.thumbnail((512,512), Image.Resampling.LANCZOS)
+    l = np.asarray(base, dtype=float)
+    contraste = np.abs(l-np.asarray(base.filter(ImageFilter.GaussianBlur(1.6))))
+    energia = Image.fromarray(np.uint8(np.clip(contraste*7,0,255))).filter(ImageFilter.GaussianBlur(3))
+    # Zonas impresas o con relieve más mates que las áreas lisas.
+    brillo = np.clip((l-210)/45,0,1)
+    r = (.30 if botella else .68) + (.36 if botella else .20)*np.asarray(energia)/255
+    r -= (.045 if botella else .08)*brillo
+    g = Image.fromarray(np.uint8(np.round(r*255)))
+    return Image.merge('RGB',(g,g,g))

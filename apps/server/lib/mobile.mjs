@@ -36,7 +36,7 @@ export async function compactModel(bytes) {
   if (root.listAnimations().length || root.listSkins().length || !root.listTextures().length ||
       root.listMeshes().some(m => m.listPrimitives().some(p => p.getMode() !== 4 || p.listTargets().length))) return null;
   const original = getBounds(sceneOf(source));
-  const { glb, triangles } = await prepareModel(bytes, { keepScale: true, maxTriangles: 18000, texture: 1024 });
+  const { glb, triangles } = await prepareModel(bytes, { keepScale: true, maxTriangles: 13500, texture: 896 });
   const doc = await io.readBinary(glb);
   const scene = sceneOf(doc);
   const b = getBounds(scene);
