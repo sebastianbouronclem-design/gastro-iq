@@ -30,7 +30,7 @@ export async function startApp(ctx) {
   const base = join(cfg.workDir, 'app');
   await mkdir(base, { recursive: true });
   const settingsFile = join(base, 'ajustes.json');
-  const settings = { auto: false, autoPublish: false };
+  const settings = { updates: true, auto: false, autoPublish: false };
   try { Object.assign(settings, JSON.parse(await readFile(settingsFile, 'utf8'))); } catch { /* primera vez */ }
 
   /** Trabajos de este ordenador: id → { scan, state, step, pct, startedAt, seconds, log[], result, error } */
@@ -206,12 +206,29 @@ export async function startApp(ctx) {
     refreshQueue();
   }
 
+  if (process.send) process.once('disconnect',()=>{ if(!current) process.exit(0); });
+  let updateStatus=settings.updates?'Pendiente de comprobar':'Actualización automática desactivada';
+  let pendingVersion=null, restarting=false, actions=0;
+  const idle=()=> !current && !wanted.length && !actions && ![...jobs.values()].some(j=>['procesando','publicando'].includes(j.state));
+  const notify=msg=>{ if(process.connected)process.send(msg,()=>{}); };
+  process.on('message',msg=>{
+    if(msg.status)updateStatus=msg.status;
+    if(msg.pending && settings.updates)pendingVersion=msg.pending;
+    if(msg.restart && msg.restart===pendingVersion && settings.updates && idle()){
+      restarting=true;
+      server.close(()=>process.exit(75));
+      server.closeIdleConnections();
+    }
+  });
   // ---------- Bucle de fondo ----------
   let lastBeat = 0;
-  (async function loop() {
+  async function loop() {
     for (;;) {
       try {
-        if (!ctx.problem()) {
+        if (restarting) return;
+        if (pendingVersion && settings.updates && idle()) {
+          notify({idle:pendingVersion});
+        } else if (!ctx.problem()) {
           if (Date.now() - lastBeat > 60_000) { await ctx.heartbeat(); lastBeat = Date.now(); }
           await refreshQueue();
           // Mantener reservados los que esperan revisión
@@ -222,7 +239,7 @@ export async function startApp(ctx) {
               job.keptAt = Date.now();
             }
           }
-          if (!current) {
+          if (!current && !restarting) {
             const ownIds = new Set(jobs.keys());
             let next = wanted.shift();
             if (!next && settings.auto) next = queue.pending.find((s) => !ownIds.has(s.id))?.id;
@@ -234,7 +251,7 @@ export async function startApp(ctx) {
       }
       await sleep(current ? 1000 : 4000);
     }
-  })();
+  }
 
   // ---------- HTTP ----------
   const allowedHosts = new Set([`127.0.0.1:${ctx.port}`, `localhost:${ctx.port}`]);
@@ -251,7 +268,7 @@ export async function startApp(ctx) {
   const state = () => ({
     version: ctx.version, machine: hostname(), server: cfg.url, online, lastContact, lastError,
     problem: ctx.problem(), engines: ctx.engineLabel(), canReal: ctx.engines.includes('real'), canIa: ctx.engines.includes('ia'),
-    settings, current, wanted,
+    settings, current, wanted, updateStatus,
     queue,
     jobs: [...jobs.values()].map(({ log: l, ...j }) => ({ ...j, logLines: l?.length || 0 })),
   });
@@ -275,7 +292,14 @@ export async function startApp(ctx) {
         return send(res, 404, { error: 'no existe' });
       }
       if (req.method !== 'POST' || req.headers['x-gastro-app'] !== '1') return send(res, 403, { error: 'no permitido' });
+      if(restarting)return send(res,503,{error:'Actualizando el motor'});
+      actions++;
+      res.once('close',()=>{actions--;});
       const body = await readJson(req);
+      if(path==='/api/actualizar'){
+        notify({check:true});
+        return send(res,200,{ok:true});
+      }
       if (path === '/api/procesar') {
         const id = Number(body.id);
         if (!Number.isInteger(id) || id <= 0) return send(res, 400, { error: 'Petición no válida' });
@@ -292,6 +316,11 @@ export async function startApp(ctx) {
         return send(res, 200, { ok: true });
       }
       if (path === '/api/ajustes') {
+        if (typeof body.updates === 'boolean') {
+          settings.updates=body.updates;
+          if(!settings.updates)pendingVersion=null;
+          notify({toggle:settings.updates});
+        }
         if (typeof body.auto === 'boolean') settings.auto = body.auto;
         if (typeof body.autoPublish === 'boolean') settings.autoPublish = body.autoPublish;
         await writeFile(settingsFile, JSON.stringify(settings));
@@ -343,5 +372,7 @@ export async function startApp(ctx) {
     server.listen(ctx.port, '127.0.0.1', ok);
   });
   log(`App del motor 3D en http://127.0.0.1:${ctx.port}/`);
+  notify({ready:ctx.version,enabled:settings.updates});
+  loop();
   open();
 }
