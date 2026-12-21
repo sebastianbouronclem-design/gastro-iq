@@ -4,6 +4,7 @@
 //   /api/...          API (carta, eventos, cuestionario, administración)
 //   /media/<id>.ext   fotos y modelos guardados
 import express from 'express';
+import {quickRoute} from './lib/quicklook.mjs';
 import multer from 'multer';
 import QRCode from 'qrcode';
 import { fileURLToPath } from 'node:url';
@@ -87,6 +88,7 @@ export async function createApp(env = process.env) {
   app.get('/api/menu', sendMenu);
   app.get('/menu.json', sendMenu); // la carta lee menu.json: aquí sale de la base de datos
 
+  app.get('/quick/:id.usdz', rateLimit({ windowMs: 60000, max: 100 }), quickRoute(getMobile));
   app.get(['/media/:file', '/mobile/:file'], wrap(async (req, res) => {
     const m = /^([0-9a-f-]{36})\.(glb|webp)$/.exec(req.params.file);
     if (!m) return res.status(404).end();
