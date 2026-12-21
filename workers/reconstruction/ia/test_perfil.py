@@ -28,7 +28,7 @@ class Perfil(unittest.TestCase):
         v = aro(48,1)
         w,f = lateral(v,enlaces(48),1)
         np.testing.assert_array_equal(w[:48],v)
-        self.assertEqual(len(f),192)
+        self.assertEqual(len(f),384)
         self.assertEqual(w[:,1].min(),0)
         self.assertTrue(np.all(np.hypot(w[-48:,0],w[-48:,2]) < 1))
 

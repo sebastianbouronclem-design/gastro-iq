@@ -30,7 +30,7 @@ import obj2gltf from 'obj2gltf';
 import { optimizar } from './movil.mjs';
 import { seleccionar, prepararFotos, generarIA } from './seleccion-fotos.mjs';
 
-const VERSION = '0.7.1';
+const VERSION = '0.8.0';
 const here = dirname(fileURLToPath(import.meta.url));
 const args = new Set(process.argv.slice(2));
 const RECALC = args.has('--revisar-botella');
@@ -252,7 +252,7 @@ async function realityScan(imagesDir, dir, bottle = null) {
   const glbPath = join(dir, 'plato-real.glb');
   await py('3/3 enderezando el plato', ['--modo', 'final', '--entrada', texturado, '--salida', glbPath, '--analisis', analysis]);
   log(`  RealityScan completo en ${Math.round((Date.now() - started) / 60000)} min`);
-  return optimize(new Uint8Array(await readFile(glbPath)), { unlit: !bottle });
+  return optimize(new Uint8Array(await readFile(glbPath)), { unlit: false });
 }
 
 async function photogrammetry(imagesDir, dir, bottle = null) {
@@ -310,7 +310,7 @@ async function photogrammetry(imagesDir, dir, bottle = null) {
   const glbPath = join(dir, 'plato-real.glb');
   await py('enderezando el plato', ['--modo', 'final', '--entrada', mesh, '--salida', glbPath, '--analisis', analysis]);
   log(`  fotogrametría completa en ${Math.round((Date.now() - started) / 60000)} min`);
-  return optimize(new Uint8Array(await readFile(glbPath)), { unlit: !bottle });
+  return optimize(new Uint8Array(await readFile(glbPath)), { unlit: false });
 }
 
 async function reconstruct(scan, dir) {

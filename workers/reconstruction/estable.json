@@ -1,13 +1,13 @@
 {
   "format": 1,
-  "version": "0.7.1",
+  "version": "0.8.0",
   "files": {
-    "motor.mjs": "0cbfb4540da98fd68408fcb332ddb487a6f56d55c764d72f62b546f1c9f72daf",
+    "motor.mjs": "3f83fa29b71849e8ac2dab4a49d535fb0832c9e379f05e821224e0e11fc63c46",
     "historial-botella.mjs": "49ad4c33808b9274f8b42f8ce3c300998d0eedbceae8f0b1b9992c787d89037c",
     "revisar-botella.bat": "81a982abb9ed85b54c5d5a33df9fc7a630b4b65bb33b98f4a21ef1ed07c3ad5e",
-    "ia/botella.py": "bcf4292afa35b863e1e1dc87a36cbb923abecaf455be532d89ecf9a491707928",
-    "ia/limpiar_escena.py": "1fdbc2748635ceba0522c5519aabcbc97f72540a8b01c35b7ba24775540e45e4",
-    "ia/perfil.py": "7cab9341041ee02423bfd308933bcca5bce89b0eee7b7f1f743c356df161e1d4",
+    "ia/botella.py": "2597be9d013b2fddf401f85c9010dc4d0a388acd1268325215db269bab4047e3",
+    "ia/limpiar_escena.py": "656d092484e52bfd7ee46e90251814b1092fd9b74de377fe94cf78195bf2a99b",
+    "ia/perfil.py": "1eefecf04e070c423e8a6f02d1473ff47b615bc4fc9b91d5c05795cdddaf63b4",
     "ia/calidad_3d.py": "1a43a7a570a44eec1d9ef7e460b2a1482cd25cb21c1e8d846d918553333275ba",
     "ia/reparar_plato.py": "d304f8f011319b290144a81d9603a220f59aeceb316680a39eb3f5a4307dd4f5",
     "movil.mjs": "de4ad728ef40bda2589c575cedeaec9b105e894c78cd7d153871f80260e64ceb",

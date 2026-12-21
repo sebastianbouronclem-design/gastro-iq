@@ -70,3 +70,23 @@ class Botella(unittest.TestCase):
         for i in [0,23,62]:
             mask = (side==side[i]).all(axis=1)
             self.assertLess(np.ptp(n[:-192][mask],axis=0).max(),1e-6)
+
+class Fidelidad(unittest.TestCase):
+    def test_error_y_extremos(self):
+        from botella import anillos
+        _, h, r = perfil_botella(ejemplo(),[0,0],.002,3)
+        a = anillos(r)
+        self.assertLess(len(a),len(r))
+        self.assertLessEqual(np.max(np.abs(r-np.interp(np.arange(len(r)),a,r[a]))),.002*r.max())
+        v, f = superficie(h,r,adaptativa=True)
+        np.testing.assert_allclose(np.ptp(v,axis=0),[2*r.max(),h,2*r.max()])
+
+    def test_material(self):
+        from botella import acabado
+        from PIL import Image
+        x = np.full((100,100),120,dtype='uint8')
+        x[:,50::2] = 0
+        a = Image.fromarray(x)
+        r = np.asarray(acabado(a,True))[:,:,1]
+        self.assertGreater(r[50,75],r[50,10])
+        self.assertGreater(np.asarray(acabado(a,False))[50,10,1],r[50,10])
