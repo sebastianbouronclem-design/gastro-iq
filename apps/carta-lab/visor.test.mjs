@@ -8,7 +8,7 @@ function setup(gpu=()=>true,mobileModel,quick=false) {
   if(quick)document.createElement=()=>({relList:{supports:t=>t==='ar'}});
   function el(tag, attrs={}) {
     return Object.assign(new EventTarget(), attrs, {
-      tag, children:[], append(...nodes){this.children.push(...nodes)},
+      tag, classList:{add(){},remove(){}},focus(){},children:[], append(...nodes){this.children.push(...nodes)},
       setAttribute(k,v){this[k]=v}, removeAttribute(k){delete this[k]}, remove(){this.removed=true},
       emit(type,detail={}){this.dispatchEvent(Object.assign(new Event(type),{detail}))},
     });
@@ -142,4 +142,24 @@ test('WebXR oculta la pieza al exceder el límite, recupera la vista y limpia al
     assert.equal(scene.onBeforeRender,before);
   }
   assert.doesNotThrow(()=>protegerXR({},75,'')());
+});
+
+test('Objeto conserva el visor y el límite al abrir, restablecer y cerrar',()=>{
+  for(const [height,max,initial] of [[.02,75,45],[.54,89,72]]){
+    const {nodes}=setup();
+    const viewer=nodes.at(-1);
+    viewer.getDimensions=()=>({x:.18,y:height,z:.18});
+    viewer.emit('load');
+    const [open,bar]=nodes.slice(-2);
+    open.emit('click');
+    assert.equal(viewer['max-camera-orbit'],'auto '+max+'deg auto');
+    assert.equal(viewer['touch-action'],'none');
+    assert.ok(open.hidden && !bar.hidden);
+    bar.children[2].emit('click');
+    assert.equal(viewer.cameraOrbit,'30deg '+initial+'deg auto');
+    bar.children[0].emit('click');
+    assert.ok(!open.hidden && bar.hidden);
+    assert.equal(viewer['touch-action'],'pan-y');
+    assert.equal(nodes.filter(n=>n.tag==='model-viewer').length,1);
+  }
 });

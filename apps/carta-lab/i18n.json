@@ -52,7 +52,10 @@
     "moluscos": "Moluscos"
    },
    "arAngle": "En mesa, mira desde arriba o en diagonal, hasta {angle}° desde la vertical.",
-   "raisePhone": "Eleva el móvil para volver a ver el producto (máximo {angle}°)."
+   "raisePhone": "Eleva el móvil para volver a ver el producto (máximo {angle}°).",
+   "objectView": "Objeto",
+   "closeObject": "Cerrar objeto",
+   "resetView": "Restablecer vista"
   },
   "en": {
    "langName": "English",
@@ -105,7 +108,10 @@
     "moluscos": "Molluscs"
    },
    "arAngle": "On the table, view from above or at up to {angle}° from vertical.",
-   "raisePhone": "Raise your phone to see the item again (up to {angle}°)."
+   "raisePhone": "Raise your phone to see the item again (up to {angle}°).",
+   "objectView": "Object",
+   "closeObject": "Close object",
+   "resetView": "Reset view"
   },
   "fr": {
    "langName": "Français",
@@ -158,7 +164,10 @@
     "moluscos": "Mollusques"
    },
    "arAngle": "Sur la table, regardez à {angle}° maximum de la verticale.",
-   "raisePhone": "Relevez le téléphone pour revoir le produit ({angle}° maximum)."
+   "raisePhone": "Relevez le téléphone pour revoir le produit ({angle}° maximum).",
+   "objectView": "Objet",
+   "closeObject": "Fermer l’objet",
+   "resetView": "Réinitialiser la vue"
   },
   "de": {
    "langName": "Deutsch",
@@ -211,7 +220,10 @@
     "moluscos": "Weichtiere"
    },
    "arAngle": "Auf dem Tisch bis zu {angle}° von der Senkrechten betrachten.",
-   "raisePhone": "Telefon anheben, um das Produkt wieder zu sehen (max. {angle}°)."
+   "raisePhone": "Telefon anheben, um das Produkt wieder zu sehen (max. {angle}°).",
+   "objectView": "Objekt",
+   "closeObject": "Objekt schließen",
+   "resetView": "Ansicht zurücksetzen"
   },
   "it": {
    "langName": "Italiano",
@@ -264,7 +276,10 @@
     "moluscos": "Molluschi"
    },
    "arAngle": "Sul tavolo, guarda fino a {angle}° dalla verticale.",
-   "raisePhone": "Solleva il telefono per rivedere il prodotto (max {angle}°)."
+   "raisePhone": "Solleva il telefono per rivedere il prodotto (max {angle}°).",
+   "objectView": "Oggetto",
+   "closeObject": "Chiudi oggetto",
+   "resetView": "Ripristina vista"
   },
   "pt": {
    "langName": "Português",
@@ -317,7 +332,10 @@
     "moluscos": "Moluscos"
    },
    "arAngle": "Na mesa, veja até {angle}° a partir da vertical.",
-   "raisePhone": "Levante o telefone para ver o produto novamente (máximo {angle}°)."
+   "raisePhone": "Levante o telefone para ver o produto novamente (máximo {angle}°).",
+   "objectView": "Objeto",
+   "closeObject": "Fechar objeto",
+   "resetView": "Repor vista"
   }
  }
 }
