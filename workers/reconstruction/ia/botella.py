@@ -135,7 +135,16 @@ def detalle_textura(img):
         boost = np.sign(diff)*np.clip((np.abs(diff)-2)*.85, 0, 11)
         boost *= np.clip(np.minimum(lum, 255-lum)/35, 0, 1)
         rgb = np.asarray(crop, dtype=np.float32)
-        rgb += boost[..., None]
+        # Comprimir destellos puntuales neutros sin oscurecer papel blanco uniforme.
+        local = np.asarray(gray.filter(ImageFilter.GaussianBlur(sigma*1.8)), dtype=np.float32)
+        neutro = np.clip(1-np.ptp(rgb,axis=2)/28,0,1)
+        destello = np.clip((lum-220)/30,0,1)*np.clip((lum-local-14)/36,0,1)*neutro
+        # Exigir caída a ambos lados para preservar bordes blancos y etiquetas.
+        pad = np.pad(lum,2,mode="edge")
+        vecinos = np.minimum(np.maximum(pad[2:-2,:-4],pad[2:-2,4:]),
+                             np.maximum(pad[:-4,2:-2],pad[4:,2:-2]))
+        destello *= np.clip((lum-vecinos-15)/40,0,1)
+        rgb += (boost*(1-destello)-destello*10)[..., None]
         out.paste(Image.fromarray(np.rint(np.clip(rgb[start-y:end-y], 0, 255)).astype('uint8')), (0, start))
     return out
 
@@ -187,6 +196,7 @@ def acabado(img, botella):
     # Zonas impresas o con relieve más mates que las áreas lisas.
     brillo = np.clip((l-210)/45,0,1)
     r = (.30 if botella else .68) + (.36 if botella else .20)*np.asarray(energia)/255
-    r -= (.045 if botella else .08)*brillo
+    # Evitar sumar un segundo reflejo fuerte sobre las altas luces ya fotografiadas.
+    r += (.13 if botella else .075)*brillo
     g = Image.fromarray(np.uint8(np.round(r*255)))
     return Image.merge('RGB',(g,g,g))

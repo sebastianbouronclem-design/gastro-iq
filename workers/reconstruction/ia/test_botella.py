@@ -90,3 +90,14 @@ class Fidelidad(unittest.TestCase):
         r = np.asarray(acabado(a,True))[:,:,1]
         self.assertGreater(r[50,75],r[50,10])
         self.assertGreater(np.asarray(acabado(a,False))[50,10,1],r[50,10])
+
+    def test_reflejo_local_y_color(self):
+        from botella import detalle_textura
+        from PIL import Image
+        rgb=np.full((40,40,3),110,dtype='uint8')
+        rgb[15,15]=255
+        rgb[25,25]=[255,235,128]
+        out=np.asarray(detalle_textura(Image.fromarray(rgb)))
+        self.assertLess(out[15,15,0],255)
+        self.assertEqual(out[25,25,0],255)
+        np.testing.assert_array_equal(out[0,0],rgb[0,0])

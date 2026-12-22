@@ -11,6 +11,7 @@
  * Solo escucha en 127.0.0.1. Las acciones exigen la cabecera X-Gastro-App (otra web abierta en el
  * navegador no puede enviarla sin permiso CORS, que este servidor nunca da).
  */
+import { controlCalidad } from '../movil.mjs';
 import http from 'node:http';
 import { readFile, writeFile, mkdir, rm, readdir, rename } from 'node:fs/promises';
 import { existsSync, createReadStream, statSync } from 'node:fs';
@@ -122,15 +123,16 @@ export async function startApp(ctx) {
   }
 
   async function finishBuild(job, out, t0) {
+    const quality=out.quality ?? await controlCalidad(out.glb,job.scan,out.engineUsed||job.scan.engine);
     await writeFile(glbFile(job.scan.id), out.glb);
     job.result = {
       sizeMB: +(out.glb.length / 1048576).toFixed(2), bestFrame: out.bestFrame, engineUsed: out.engineUsed || job.scan.engine,
-      note: out.note || null,
+      note: out.note || null, quality,
     };
     Object.assign(job, { state: 'revision', step: 'Listo para revisar', pct: 1, seconds: Math.round((Date.now() - t0) / 1000), keptAt: Date.now() });
     log(`👀 «${job.scan.dishName}» listo para revisar (${job.result.sizeMB} MB, ${Math.round(job.seconds / 60)} min)`);
     await save(job);
-    if (settings.autoPublish) await publishJob(job.scan.id);
+    if (settings.autoPublish && !quality.review) await publishJob(job.scan.id);
   }
 
   // Copia de los últimos trabajos (fotos y modelo) para poder revisarlos o mejorar el proceso.
