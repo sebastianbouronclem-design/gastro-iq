@@ -50,7 +50,9 @@
     "sulfitos": "Sulfitos",
     "altramuces": "Altramuces",
     "moluscos": "Moluscos"
-   }
+   },
+   "arAngle": "En mesa, mira desde arriba o en diagonal, hasta {angle}° desde la vertical.",
+   "raisePhone": "Eleva el móvil para volver a ver el producto (máximo {angle}°)."
   },
   "en": {
    "langName": "English",
@@ -101,7 +103,9 @@
     "sulfitos": "Sulphites",
     "altramuces": "Lupin",
     "moluscos": "Molluscs"
-   }
+   },
+   "arAngle": "On the table, view from above or at up to {angle}° from vertical.",
+   "raisePhone": "Raise your phone to see the item again (up to {angle}°)."
   },
   "fr": {
    "langName": "Français",
@@ -152,7 +156,9 @@
     "sulfitos": "Sulfites",
     "altramuces": "Lupin",
     "moluscos": "Mollusques"
-   }
+   },
+   "arAngle": "Sur la table, regardez à {angle}° maximum de la verticale.",
+   "raisePhone": "Relevez le téléphone pour revoir le produit ({angle}° maximum)."
   },
   "de": {
    "langName": "Deutsch",
@@ -203,7 +209,9 @@
     "sulfitos": "Sulfite",
     "altramuces": "Lupinen",
     "moluscos": "Weichtiere"
-   }
+   },
+   "arAngle": "Auf dem Tisch bis zu {angle}° von der Senkrechten betrachten.",
+   "raisePhone": "Telefon anheben, um das Produkt wieder zu sehen (max. {angle}°)."
   },
   "it": {
    "langName": "Italiano",
@@ -254,7 +262,9 @@
     "sulfitos": "Solfiti",
     "altramuces": "Lupini",
     "moluscos": "Molluschi"
-   }
+   },
+   "arAngle": "Sul tavolo, guarda fino a {angle}° dalla verticale.",
+   "raisePhone": "Solleva il telefono per rivedere il prodotto (max {angle}°)."
   },
   "pt": {
    "langName": "Português",
@@ -305,7 +315,9 @@
     "sulfitos": "Sulfitos",
     "altramuces": "Tremoço",
     "moluscos": "Moluscos"
-   }
+   },
+   "arAngle": "Na mesa, veja até {angle}° a partir da vertical.",
+   "raisePhone": "Levante o telefone para ver o produto novamente (máximo {angle}°)."
   }
  }
 }

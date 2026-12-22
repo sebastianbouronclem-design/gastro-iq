@@ -107,8 +107,11 @@ function renderReview(st) {
     const id = j.scan.id;
     const ready = j.state === 'revision';
     const fallback = j.scan.engine === 'real' && j.result?.engineUsed === 'ia';
+    const quality=j.result?.quality;
+    const ratio=quality?.estimatedCm/j.scan.widthCm || .24;
+    const initial=j.scan.bottle ? 72 : Math.round(Math.min(63,41+36*ratio));
     const viewer = ready
-      ? el('model-viewer', { src: `/api/trabajos/${id}/modelo.glb?v=${j.seconds}`, 'camera-controls': true, 'auto-rotate': true, 'min-camera-orbit': 'auto 5deg auto', 'max-camera-orbit': 'auto 82deg auto', 'disable-pan': true, 'shadow-intensity': '1', 'environment-image': 'neutral', exposure: '1', 'interaction-prompt': 'none', alt: `Modelo 3D de ${j.scan.dishName}` })
+      ? el('model-viewer', { src: `/api/trabajos/${id}/modelo.glb?v=${j.seconds}`, 'camera-controls': true, 'auto-rotate': true, 'min-camera-orbit': 'auto 5deg auto', 'camera-orbit': '30deg '+initial+'deg auto', 'max-camera-orbit': j.scan.bottle?'auto 89deg auto':'auto 75deg auto', 'shadow-softness':j.scan.bottle?'.72':'.6', 'disable-pan': true, 'shadow-intensity': '1', 'environment-image': 'neutral', exposure: '1', 'interaction-prompt': 'none', alt: `Modelo 3D de ${j.scan.dishName}` })
       : el('div', { class: 'thumb', style: 'width:100%;height:360px;border-radius:0' });
     return el('article', { class: 'review' }, viewer,
       el('div', { class: 'info' },
@@ -118,6 +121,8 @@ function renderReview(st) {
           el('dt', { text: 'Fotos' }), el('dd', { text: String(j.scan.frames) }),
           el('dt', { text: 'Tamaño' }), el('dd', { text: `${j.scan.widthCm} cm de ancho${j.result ? ` · ${j.result.sizeMB} MB` : ''}` }),
           el('dt', { text: 'Tiempo' }), el('dd', { text: mins(j.seconds) || '—' })),
+        ready && quality ? el('p',{class:quality.review?'note bad':'note', text:
+          'Control 3D · '+quality.triangles+' triángulos · '+(quality.review?'Revisión manual. '+quality.warnings.join(' '):'Sin alertas automáticas.')}) : null,
         fallback ? el('p', { class: 'note', text: 'Con estas fotos no salió el 3D real; este modelo es de IA y la carta lo indicará. Si no te convence, descártalo y vuelve a escanear.' }) : null,
         j.error ? el('p', { class: 'note bad', text: j.error }) : null,
         el('div', { class: 'actions' },

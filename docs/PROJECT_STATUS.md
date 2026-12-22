@@ -198,3 +198,13 @@ Para publicar desde workers/reconstruction, actualizar VERSION en motor.mjs, eje
 - Safari. Para copias móviles compatibles, HEAD /quick/:id.usdz prepara en memoria un USDZ en metros con texturas JPEG, sin extensiones externas. Se ofrecen rangos de bytes. Si la comprobación falla, se mantiene la conversión del visor. Android conserva WebXR y Scene Viewer.
 - Validación local en Linux. 27 pruebas Python, 24 de motor y visor JS y 19 de servidor. OpenUSD abrió y validó el plato de 26 cm y una botella sintética de 10 × 30 cm con base en cero. El GLB móvil del plato pasó de 639448 a 498188 bytes. No se han medido tiempos en dispositivos físicos.
 - Para validar, abrir la app de escritorio 0.7.1 con actualizaciones activadas y pulsar Buscar actualización. Verificar 0.8.0 y generar una nueva captura. En la ficha del producto añadir &validarAR=1 para comparar el tamaño con una regla. Quedan pendientes la laptop Windows, el escaneo físico y la colocación en iOS y Android.
+
+## 22-12-2026 · Visor y motor 0.9.0
+
+En la carta y el panel, la vista inicial se adapta a la altura y al ancho de la malla. Límite polar de 75° para comida y 89° para geometrías altas de base aproximadamente circular (altura/diámetro ≥ 1,37 y profundidad similar al ancho). Sin límite de azimut. La aproximación por proporciones puede confundir objetos altos. En escritorio se usa la categoría de captura. Sombras de contacto, exposición y suavidad dependen de la forma.
+
+En WebXR, tras colocar el producto, el adaptador del model-viewer local oculta la pieza al superar el ángulo y la recupera un grado por debajo. El usuario mantiene el control de la cámara. Revisar el adaptador al cambiar la versión de model-viewer. En Quick Look y Scene Viewer la página ofrece orientación y el visor nativo controla la vista.
+
+El motor comprime destellos claros locales y reduce dobles reflejos en las zonas claras. La app de escritorio retiene para revisión automática asistida los resultados con alertas de proporción de botella, malla, textura, sobreexposición o sustitución por IA. El análisis de bordes está pensado para una sola primitiva de fotogrametría. Los umbrales son heurísticos. El modo clásico de consola registra las alertas y conserva su publicación directa.
+
+75 pruebas automáticas en Linux. En Chromium con el visor y los modelos publicados, se pidió una inclinación de 115° y se obtuvieron 75° en el omelette y 89° en la botella. El omelette pasa la comprobación local. Al contrastar la botella publicada con las medidas de su ficha en modo botella se detecta la discrepancia de altura. WebXR probado con matrices simuladas. Pendientes la prueba en mesa y la instalación Windows.

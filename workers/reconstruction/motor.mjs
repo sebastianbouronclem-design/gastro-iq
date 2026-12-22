@@ -27,10 +27,10 @@ import { tmpdir, hostname } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { unzipSync } from 'fflate';
 import obj2gltf from 'obj2gltf';
-import { optimizar } from './movil.mjs';
+import { optimizar, controlCalidad } from './movil.mjs';
 import { seleccionar, prepararFotos, generarIA } from './seleccion-fotos.mjs';
 
-const VERSION = '0.8.0';
+const VERSION = '0.9.0';
 const here = dirname(fileURLToPath(import.meta.url));
 const args = new Set(process.argv.slice(2));
 const RECALC = args.has('--revisar-botella');
@@ -386,7 +386,10 @@ async function claim(scanId = null) {
 async function buildResult(scan, dir) {
   await rm(dir, { recursive: true, force: true });
   const out = await reconstruct(scan, dir);
-  return out instanceof Uint8Array || Buffer.isBuffer(out) ? { glb: out } : out;
+  const result=out instanceof Uint8Array ? { glb: out } : out;
+  result.quality=await controlCalidad(result.glb,scan,result.engineUsed||scan.engine);
+  log('Control 3D · '+result.quality.triangles+' triángulos · '+(result.quality.warnings.join(' ')||'Sin alertas'));
+  return result;
 }
 
 /** 3D con IA a partir de las fotos ya descargadas de un trabajo (para «Repetir con IA»). */

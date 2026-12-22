@@ -1,3 +1,66 @@
+// Ángulo polar desde la vertical. Las medidas de la malla prevalecen sobre fichas antiguas.
+export function perspectiva(dish, size) {
+  const {widthCm, depthCm, heightCm}=dish.dimensions || {};
+  const w=size?.x ?? widthCm, d=size?.z ?? (depthCm || w), h=size?.y ?? heightCm;
+  const diameter=Math.max(w,d);
+  const ratio=diameter>0 && h>0 ? h/diameter : .24;
+  const bottle=dish.bottle === true || (ratio>=1.37 && Math.min(w,d)>=.82*diameter);
+  const initial=bottle ? 72 : Math.round(Math.min(63, 41+ratio*36));
+  return {
+    'min-camera-orbit':'auto 5deg auto',
+    'max-camera-orbit':bottle?'auto 89deg auto':'auto 75deg auto',
+    'camera-orbit':'30deg '+initial+'deg auto',
+    'shadow-intensity':bottle?'0.82':'0.94',
+    'shadow-softness':bottle?'0.72':ratio<.18?'0.56':'0.68',
+    exposure:bottle?'1.00':'1.04', 'environment-image':'neutral',
+  };
+}
+
+export function ajustarVista(viewer,dish){
+  const size=viewer.getDimensions?.();
+  const attrs=perspectiva(dish,size);
+  for(const [k,v] of Object.entries(attrs))viewer.setAttribute(k,v);
+  return attrs['max-camera-orbit'].includes('89deg')?89:75;
+}
+
+export function anguloXR(camera,center) {
+  return Math.atan2(Math.hypot(camera[12]-center[12],camera[14]-center[14]),camera[13]-center[13])*180/Math.PI;
+}
+
+// Adaptador para la versión local de model-viewer. El visor nativo no comparte su cámara.
+// No desplazamos la pieza ni alteramos la escala física para compensar movimientos.
+export function protegerXR(viewer,limit,message) {
+  const key=Object.getOwnPropertySymbols(viewer).find(s=>s.description==='scene');
+  const scene=viewer[key], pivot=scene?.scenePivot;
+  const overlay=viewer.shadowRoot?.querySelector('div.default');
+  if(!pivot?.matrixWorld || !overlay || !scene.xrCamera)return ()=>{};
+  const hint=document.createElement('div');
+  hint.setAttribute('role','status');
+  hint.style.cssText='position:absolute;top:22%;left:10%;width:80%;padding:12px;box-sizing:border-box;border-radius:14px;background:#152720e8;color:white;font:500 16px system-ui;text-align:center;pointer-events:none;z-index:20';
+  hint.textContent=message;
+  hint.hidden=true;
+  overlay.append(hint);
+  const previous=scene.onBeforeRender, visible=pivot.visible;
+  let blocked=false;
+  function update(...args){
+    previous?.apply(this,args);
+    const camera=scene.xrCamera?.matrixWorld?.elements;
+    if(!camera)return;
+    const angle=anguloXR(camera,pivot.matrixWorld.elements);
+    const next=angle>(blocked?limit-1:limit);
+    if(next===blocked)return;
+    blocked=next;
+    pivot.visible=visible && !blocked;
+    hint.hidden=!blocked;
+  }
+  scene.onBeforeRender=update;
+  return ()=>{
+    if(scene.onBeforeRender===update)scene.onBeforeRender=previous;
+    pivot.visible=visible;
+    hint.remove();
+  };
+}
+
 export function modeloInicial(dish) {
   const detalle = new URLSearchParams(window.location?.search).get('detalle') === '1';
   const tactil = window.matchMedia?.('(any-pointer: coarse)')?.matches;
@@ -33,10 +96,9 @@ export function montarVisor({ box, dish, note, el, t, track, spinModel, gpu = ad
       alt: t('model3dOf', { name: dish.name }), ar: true,
       'ar-modes': 'webxr scene-viewer quick-look', 'ar-scale': 'fixed', 'ar-placement': 'floor',
       'camera-controls': true, 'touch-action': 'pan-y', 'interaction-prompt': 'auto',
-      'shadow-intensity': '0.65', 'environment-image': 'neutral',
-      'camera-orbit': '30deg 62deg auto', 'min-camera-orbit': 'auto 5deg auto',
-      'max-camera-orbit': 'auto 89deg auto', 'disable-pan': true, loading: 'eager',
+      ...perspectiva(dish), 'xr-environment': true, 'disable-pan': true, loading: 'eager',
     });
+    let limit=75, resetXR=()=>{};
     current = viewer;
     // Safari puede recibir el USDZ ya preparado. Nunca bloquear la vista GLB.
     const match = /^mobile\/([a-f0-9-]{36})\.glb$/.exec(src);
@@ -67,6 +129,7 @@ export function montarVisor({ box, dish, note, el, t, track, spinModel, gpu = ad
     function visibilidad() { if (document.hidden) finalizarAR(); }
     function fallo() {
       if (current !== viewer) return;
+      resetXR();
       current = null;
       clearTimeout(timer);
       clearTimeout(viewer._spinTimer);
@@ -107,10 +170,14 @@ export function montarVisor({ box, dish, note, el, t, track, spinModel, gpu = ad
         toggle.textContent = t('photoToggle');
       }
       ar.disabled = false;
+      limit=ajustarVista(viewer,dish);
       spinModel(viewer);
       diagnostico(viewer, note, el, inicio);
       if (!viewer.canActivateAR) aviso('noAR');
-      else if (note.textContent === t('noAR')) note.hidden = true;
+      else {
+        note.textContent=t('arAngle',{angle:limit});
+        note.hidden=false;
+      }
     });
     function falloAR() {
       if (current !== viewer || !arTimer) return;
@@ -140,6 +207,10 @@ export function montarVisor({ box, dish, note, el, t, track, spinModel, gpu = ad
     viewer.addEventListener('ar-status', e => {
       if (current !== viewer) return;
       finalizarAR();
+      if(e.detail.status==='object-placed'){
+        resetXR();
+        resetXR=protegerXR(viewer,limit,t('raisePhone',{angle:limit}));
+      } else if(['not-presenting','failed'].includes(e.detail.status))resetXR();
       if (e.detail.status === 'session-started') track('ar_session', dish.id);
       if (e.detail.status === 'failed') {
         viewer.removeAttribute?.('ios-src');

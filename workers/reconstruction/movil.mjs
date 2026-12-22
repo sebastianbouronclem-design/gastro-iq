@@ -56,3 +56,99 @@ export async function optimizar(glb,{unlit=false, maxTriangles=120000,texture=20
   if(!mejor) throw Error('No se pudo respetar el tamaño, el límite de triángulos y la forma del plato. Revisa la malla.');
   return mejor;
 }
+
+// Auditoría de la malla final antes de la publicación automática de escritorio.
+// Soldar por posición evita contar las costuras de textura como agujeros.
+export function bordes(p) {
+  const pos=p.getAttribute('POSITION'), idx=p.getIndices()?.getArray();
+  const xyz=pos.getArray(), ids=new Map(), links=new Map(), vertices=[];
+  let floor=Infinity, top=-Infinity, min=Infinity, max=-Infinity;
+  const idsByVertex=new Uint32Array(pos.getCount());
+  for(let i=0;i<pos.getCount();i++){
+    const x=xyz[3*i], y=xyz[3*i+1], z=xyz[3*i+2];
+    const key=x+','+y+','+z;
+    if(!ids.has(key)){ids.set(key,ids.size);vertices.push([x,y,z]);}
+    idsByVertex[i]=ids.get(key);
+    floor=Math.min(floor,y); top=Math.max(top,y); min=Math.min(min,x); max=Math.max(max,x);
+  }
+  const n=vertices.length;
+  for(let i=0;i<(idx?.length??pos.getCount());i+=3){
+    for(let k=0;k<3;k++){
+      const a=idsByVertex[idx?.[i+k]??i+k], b=idsByVertex[idx?.[i+(k+1)%3]??i+(k+1)%3];
+      const key=Math.min(a,b)*n+Math.max(a,b);
+      links.set(key,(links.get(key)||0)+1);
+    }
+  }
+  const graph=new Map();
+  let opened=0, nonManifold=0;
+  for(const [key,count] of links){
+    if(count>2)nonManifold++;
+    if(count!==1)continue;
+    const a=Math.floor(key/n), b=key%n;
+    if(!graph.has(a))graph.set(a,[]);
+    if(!graph.has(b))graph.set(b,[]);
+    graph.get(a).push(b);
+    graph.get(b).push(a);
+  }
+  // Medir cada abertura por separado. Ignorar la base y el contorno plano de apoyo.
+  const visited=new Set();
+  for(const first of graph.keys()){
+    if(visited.has(first))continue;
+    const pending=[first],lo=[Infinity,Infinity,Infinity],hi=lo.map(x=>-x);
+    while(pending.length){
+      const id=pending.pop();
+      if(visited.has(id))continue;
+      visited.add(id);
+      for(let k=0;k<3;k++){
+        lo[k]=Math.min(lo[k],vertices[id][k]);
+        hi[k]=Math.max(hi[k],vertices[id][k]);
+      }
+      for(const other of graph.get(id))pending.push(other);
+    }
+    const width=max-min, height=top-floor;
+    if(hi[1]<=floor+.025*height)continue;
+    if(hi[1]<floor+.22*height && hi[1]-lo[1]<.025*height &&
+       Math.min(hi[0]-lo[0],hi[2]-lo[2])>.8*width)continue;
+    opened=Math.max(opened,hi[0]-lo[0],hi[1]-lo[1],hi[2]-lo[2]);
+  }
+  return {openRatio:opened/Math.max(max-min,top-floor,1e-9),irregular:nonManifold/Math.max(1,links.size)};
+}
+
+export async function controlCalidad(glb,scan,engine){
+  const doc=await new NodeIO().registerExtensions(ALL_EXTENSIONS).readBinary(glb);
+  const root=doc.getRoot(), bounds=getBounds(root.getDefaultScene()||root.listScenes()[0]);
+  const [x,y,z]=medidas(bounds), triangles=contar(doc);
+  const warnings=[], width=Math.max(x,z), estimatedCm=scan.widthCm*y/width;
+  if(scan.engine==='real' && engine==='ia')warnings.push('Se usó IA tras fallar la fotogrametría.');
+  if(triangles<400)warnings.push('Geometría con muy poco detalle.');
+  if(glb.length>4999999)warnings.push('El archivo supera el presupuesto móvil.');
+  if(scan.bottle && (!scan.heightCm || Math.abs(estimatedCm-scan.heightCm)>Math.max(.15,scan.heightCm*.025)))
+    warnings.push('La proporción no coincide con el diámetro y la altura de la botella.');
+  let openRatio=0, irregular=0, detail=null, clipped=0;
+  const textures=new Set();
+  for(const mesh of root.listMeshes())for(const p of mesh.listPrimitives()){
+    const tex=p.getMaterial()?.getBaseColorTexture();
+    if(tex && p.getAttribute('TEXCOORD_0'))textures.add(tex);
+    if(engine==='real' && root.listMeshes().length===1 && mesh.listPrimitives().length===1){
+      ({openRatio,irregular}=bordes(p));
+      if(openRatio>.30 || irregular>.01)warnings.push('Revisa las aberturas y los laterales de la malla.');
+    }
+  }
+  if(engine==='real' && !textures.size)warnings.push('Falta textura fotográfica con coordenadas UV.');
+  for(const t of textures){
+    const {data,info}=await sharp(t.getImage()).resize(512,512,{fit:'inside',withoutEnlargement:true}).removeAlpha().greyscale().raw().toBuffer({resolveWithObject:true});
+    let sum=0, count=0, saturated=0;
+    for(let i=info.width;i<data.length;i++){
+      if(i%info.width===0 || data[i]<6)continue;
+      count++;
+      if(data[i]>=251)saturated++;
+      sum+=Math.abs(data[i]-data[i-1])+Math.abs(data[i]-data[i-info.width]);
+    }
+    const gradient=sum/(2*Math.max(count,1));
+    detail=Math.max(detail??0,gradient);
+    clipped=Math.max(clipped,saturated/Math.max(count,1));
+  }
+  if(detail!==null && detail<1.2)warnings.push('Textura con poco contraste. Comprueba el enfoque.');
+  if(clipped>.28)warnings.push('Muchas zonas blancas. Comprueba la luz y los reflejos.');
+  return {warnings,triangles,detail,clipped,openRatio,irregular,estimatedCm,review:warnings.length>0};
+}

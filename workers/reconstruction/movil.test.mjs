@@ -29,3 +29,25 @@ test('impide publicar si se agota el presupuesto de bytes',async()=>{
 test('rechaza mallas vacías, planas o no finitas',()=>{
   for (const y of [0,NaN,Infinity]) assert.throws(()=>medidas({min:[0,0,0],max:[1,y,1]}));
 });
+
+test('control avisa sobre escala, falta de textura y sustitución por IA',async()=>{
+  const {controlCalidad}=await import('./movil.mjs');
+  const bytes=await muestra();
+  const scan={bottle:true,widthCm:10,heightCm:30,engine:'real'};
+  const q=await controlCalidad(bytes,scan,'real');
+  assert.equal(q.review,true);
+  assert.equal(q.triangles,4);
+  assert.equal(q.openRatio,0);
+  assert.match(q.warnings.join(' '),/proporción/);
+  assert.match(q.warnings.join(' '),/textura/);
+  const fallback=await controlCalidad(bytes,scan,'ia');
+  assert.match(fallback.warnings.join(' '),/IA/);
+});
+
+test('una abertura superior grande requiere revisión',async()=>{
+  const {bordes}=await import('./movil.mjs');
+  const doc=await io.readBinary(await muestra());
+  const p=doc.getRoot().listMeshes()[0].listPrimitives()[0];
+  p.getIndices().setArray(new Uint16Array([0,1,2,1,3,2,2,3,0]));
+  assert.ok(bordes(p).openRatio>.3);
+});

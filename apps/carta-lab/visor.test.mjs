@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 const source = await readFile(new URL('./visor.js', import.meta.url),'utf8');
-const { montarVisor, compararCm } = await import('data:text/javascript;base64,'+Buffer.from(source).toString('base64'));
+const { montarVisor, compararCm, perspectiva, protegerXR } = await import('data:text/javascript;base64,'+Buffer.from(source).toString('base64'));
 function setup(gpu=()=>true,mobileModel,quick=false) {
   globalThis.document=new EventTarget();globalThis.window=new EventTarget();window.matchMedia=()=>({matches:true});
   if(quick)document.createElement=()=>({relList:{supports:t=>t==='ar'}});
@@ -107,4 +107,39 @@ test('Safari usa el USDZ verificado y vuelve a conversión local tras error',asy
   other.emit('load');
   await Promise.resolve();
   assert.equal(other['ios-src'],undefined);
+});
+
+test('clasifica por malla, respeta el modo botella y deja el giro horizontal libre',()=>{
+  const dish={dimensions:{heightCm:6.8,widthCm:26}};
+  const ome=perspectiva(dish,{x:.18,z:.18,y:.0202});
+  assert.equal(ome['max-camera-orbit'],'auto 75deg auto');
+  assert.equal(ome['camera-orbit'],'30deg 45deg auto');
+  assert.equal(perspectiva(dish,{x:.25,z:.26,y:.746})['max-camera-orbit'],'auto 89deg auto');
+  assert.equal(perspectiva({bottle:true})['max-camera-orbit'],'auto 89deg auto');
+  assert.equal(perspectiva({}, {x:.12,z:.03,y:.2})['max-camera-orbit'],'auto 75deg auto');
+});
+
+test('WebXR oculta la pieza al exceder el límite, recupera la vista y limpia al salir',()=>{
+  const matrix=()=>({elements:new Float32Array(16)});
+  const pivot={visible:true,matrixWorld:matrix()};
+  const camera=matrix(),before=()=>{};
+  const scene={scenePivot:pivot,xrCamera:{matrixWorld:camera},onBeforeRender:before};
+  const hint={style:{},setAttribute(){},remove(){this.removed=true}};
+  globalThis.document={createElement:()=>hint};
+  const viewer={[Symbol('scene')]:scene,shadowRoot:{querySelector:()=>({append(){}})}};
+  for(const limit of [75,89]){
+    const reset=protegerXR(viewer,limit,'Sube el teléfono');
+    const move=angle=>{
+      camera.elements[12]=Math.sin(angle*Math.PI/180);
+      camera.elements[13]=Math.cos(angle*Math.PI/180);
+      scene.onBeforeRender();
+    };
+    move(limit-2);assert.ok(pivot.visible);
+    move(limit+.5);assert.ok(!pivot.visible && !hint.hidden);
+    move(limit-.5);assert.ok(!pivot.visible);
+    move(limit-2);assert.ok(pivot.visible && hint.hidden);
+    move(92);reset();assert.ok(pivot.visible && hint.removed);
+    assert.equal(scene.onBeforeRender,before);
+  }
+  assert.doesNotThrow(()=>protegerXR({},75,'')());
 });
