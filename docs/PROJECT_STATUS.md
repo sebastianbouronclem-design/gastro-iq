@@ -215,3 +215,9 @@ El motor comprime destellos claros locales y reduce dobles reflejos en las zonas
 - El flujo principal envía JPEG por tandas de tres y entrega el ZIP progresivamente. El motor usa resolución completa en RealityScan y hasta 4096 px para características, fotos, profundidad y fusión de COLMAP. Se mantienen los límites explícitos de configuración. COLMAP reintenta la profundidad a 2048 cuando se detecta falta de memoria. Meshroom y KIRI avanzados conservan el flujo anterior.
 - El optimizador intenta primero texturas de 4096, luego reduce calidad y geometría según peso y tolerancia dimensional. La copia para móvil continúa separada. GLB y USDZ admiten reanudación por rangos. Se reduce la precisión decimal del USDZ a 0,01 mm en posición.
 - Validación en Linux. 21 pruebas de servidor, 29 de motor y visor JS, 28 Python. Extracción en Chromium con vídeos sintéticos UHD y Full HD, más prueba de formatos verticales y horizontales en PGlite hasta la extracción del ZIP. El USDZ del omelette pasó de 1293224 a 1097326 bytes sin errores de OpenUSD. Pendiente ejecutar la reconstrucción en la GPU de la laptop y medir la apertura física en mesa.
+
+## 22-12-2026 · Vista Objeto de la carta
+
+El botón Objeto y el parámetro objeto=1 amplían el visor existente sin descargar otro modelo. Se mantienen órbita, zoom y acceso a la mesa. El control de restablecer recupera la vista inicial y la cruz devuelve a la ficha. Los límites son propios de Gastro IQ. La pestaña Objeto de Quick Look sigue bajo control de iOS.
+
+11 pruebas del visor y comprobación en Chromium móvil simulado con los GLB publicados del omelette y la botella. Ante una petición de 115° se detienen en 75° y 89°. Restablecer vuelve a 45° y 72°. Falta probar en Safari físico.

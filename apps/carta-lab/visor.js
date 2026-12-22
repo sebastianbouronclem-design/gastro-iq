@@ -68,6 +68,62 @@ export function modeloInicial(dish) {
   return !detalle && (tactil || ahorro) && dish.mobileModel ? dish.mobileModel : dish.model;
 }
 
+// El modo Objeto usa el mismo visor y la misma órbita, sin volver a descargar el GLB.
+function modoObjeto(box, viewer, dish, el, t, toggle, foto) {
+  const open=el('button',{type:'button',class:'object-open',text:t('objectView'),'aria-haspopup':'dialog'});
+  const close=el('button',{type:'button',class:'object-close',text:'×','aria-label':t('closeObject')});
+  const reset=el('button',{type:'button',class:'object-reset',text:'↺','aria-label':t('resetView'),title:t('resetView')});
+  const title=el('strong',{text:dish.name});
+  const bar=el('div',{class:'object-bar',hidden:true});
+  bar.append(close,title,reset);
+  box.append(open,bar);
+  const restore=[];
+  const onKey=e=>{
+    if(e.key==='Escape'){e.preventDefault();leave();}
+  };
+  function leave(){
+    if(bar.hidden)return;
+    document.removeEventListener('keydown',onKey);
+    for(const node of restore.splice(0))node.inert=false;
+    box.classList.remove('object-mode');
+    for(const attr of ['role','aria-modal','aria-label'])box.removeAttribute(attr);
+    bar.hidden=true;
+    open.hidden=false;
+    viewer.setAttribute('touch-action','pan-y');
+    open.focus({preventScroll:true});
+  }
+  open.addEventListener('click',()=>{
+    if(!bar.hidden)return;
+    if(foto){foto.hidden=true;toggle.textContent=t('photoToggle');}
+    clearTimeout(viewer._spinTimer);
+    viewer.removeAttribute('auto-rotate');
+    viewer.setAttribute('touch-action','none');
+    for(let node=box;node && node!==document.body;node=node.parentElement){
+      for(const sibling of node.parentElement?.children||[]){
+        if(sibling!==node && !sibling.inert){sibling.inert=true;restore.push(sibling);}
+      }
+    }
+    box.setAttribute('role','dialog');
+    box.setAttribute('aria-modal','true');
+    box.setAttribute('aria-label',dish.name);
+    box.classList.add('object-mode');
+    open.hidden=true;
+    bar.hidden=false;
+    document.addEventListener('keydown',onKey);
+    close.focus({preventScroll:true});
+  });
+  close.addEventListener('click',leave);
+  reset.addEventListener('click',()=>{
+    const target=perspectiva(dish,viewer.getDimensions());
+    viewer.cameraOrbit=target['camera-orbit'];
+    viewer.fieldOfView='auto';
+    viewer.resetTurntableRotation?.();
+    viewer.jumpCameraToGoal?.();
+  });
+  if(new URLSearchParams(window.location?.search).get('objeto')==='1')open.click();
+  return ()=>{leave();open.remove();bar.remove();};
+}
+
 // La foto funciona incluso si el módulo 3D no se registra o falla la GPU.
 export function montarVisor({ box, dish, note, el, t, track, spinModel, gpu = admiteWebGL }) {
   const foto = dish.poster && el('img', { class: 'dish-photo', src: dish.poster,
@@ -98,7 +154,7 @@ export function montarVisor({ box, dish, note, el, t, track, spinModel, gpu = ad
       'camera-controls': true, 'touch-action': 'pan-y', 'interaction-prompt': 'auto',
       ...perspectiva(dish), 'xr-environment': true, 'disable-pan': true, loading: 'eager',
     });
-    let limit=75, resetXR=()=>{};
+    let limit=75, resetXR=()=>{}, removeObject=()=>{};
     current = viewer;
     // Safari puede recibir el USDZ ya preparado. Nunca bloquear la vista GLB.
     const match = /^mobile\/([a-f0-9-]{36})\.glb$/.exec(src);
@@ -130,6 +186,7 @@ export function montarVisor({ box, dish, note, el, t, track, spinModel, gpu = ad
     function fallo() {
       if (current !== viewer) return;
       resetXR();
+      removeObject();
       current = null;
       clearTimeout(timer);
       clearTimeout(viewer._spinTimer);
@@ -171,6 +228,7 @@ export function montarVisor({ box, dish, note, el, t, track, spinModel, gpu = ad
       }
       ar.disabled = false;
       limit=ajustarVista(viewer,dish);
+      removeObject=modoObjeto(box,viewer,dish,el,t,toggle,foto);
       spinModel(viewer);
       diagnostico(viewer, note, el, inicio);
       if (!viewer.canActivateAR) aviso('noAR');

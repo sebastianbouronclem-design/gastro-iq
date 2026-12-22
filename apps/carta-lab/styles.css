@@ -191,3 +191,26 @@ model-viewer:not(:defined) { visibility: hidden; }
 .ar-check label { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-block: 10px; }
 .ar-check input { width: 7em; max-width: 40%; font: inherit; padding: 10px; border: 1px solid var(--line); border-radius: 8px; }
 .ar-check output { display: block; font-weight: 600; line-height: 1.5; }
+
+/* Objeto ocupa el área visible de Safari sin depender de la API de pantalla completa. */
+.viewer-box .object-open, .object-bar button {
+  border: 0; border-radius: 24px; min-height: 44px; min-width: 44px;
+  background: #211d19dd; color: white; cursor: pointer; font: 600 14px var(--sans);
+}
+.viewer-box .object-open { position: absolute; top: 10px; left: 10px; z-index: 3; padding: 0 15px; }
+.object-open::before { content: '⛶'; margin-right: 7px; font-size: 18px; vertical-align: -1px; }
+.viewer-box:has(.object-open) .provisional { top: 62px; }
+html:has(.object-mode), body:has(.object-mode) { overflow: hidden; overscroll-behavior: none; }
+.viewer-box.object-mode {
+  position: fixed; inset: 0; z-index: 1000; width: 100%; height: 100vh; height: 100dvh;
+  border: 0; border-radius: 0; animation: none;
+}
+.object-mode model-viewer { height: 100%; touch-action: none; }
+.object-mode .photo-toggle { display: none; }
+.object-mode .ar-btn { bottom: calc(24px + env(safe-area-inset-bottom)); white-space: nowrap; }
+.object-bar {
+  position: absolute; top: calc(14px + env(safe-area-inset-top)); inset-inline: 16px; z-index: 4;
+  display: flex; align-items: center; gap: 10px; justify-content: space-between; color: var(--ink);
+}
+.object-bar strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.object-bar button { background: var(--bg); color: var(--ink); font-size: 25px; font-weight: 400; border: 1px solid var(--line); }
