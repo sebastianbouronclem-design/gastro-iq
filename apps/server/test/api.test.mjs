@@ -25,6 +25,12 @@ test('la carta pública sale de la base de datos con los 5 platos demo', async (
   assert.equal(menu.dishes.length, 5);
   const glb = await api('/' + menu.dishes[0].model);
   assert.equal(glb.status, 200);
+  const part=await api('/'+menu.dishes[0].model,{headers:{range:'bytes=0-3'}});
+  assert.equal(part.status,206);
+  assert.equal(part.headers.get('etag'),glb.headers.get('etag'));
+  assert.equal(Buffer.from(await part.arrayBuffer()).toString(),'glTF');
+  const invalid=await api('/'+menu.dishes[0].model,{headers:{range:'bytes=99999999-'}});
+  assert.equal(invalid.status,416);
   assert.equal(glb.headers.get('content-type'), 'model/gltf-binary');
   assert.equal(Buffer.from(await glb.arrayBuffer()).subarray(0, 4).toString(), 'glTF');
 });

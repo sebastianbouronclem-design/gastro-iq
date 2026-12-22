@@ -12,14 +12,14 @@ function pack(files) {
     entries[name]=[data,{extra:{1986:new Uint8Array(padding)}}];
     offset+=padding+data.length;
   }
-  return Buffer.from(zipSync(entries,{level:0}));
+  return Buffer.from(zipSync(entries,{level:0,mtime:new Date(2020,0,1)}));
 }
 
 function requireValid(ok){if(!ok)throw Error('Usar conversión local');}
-function num(n){requireValid(Number.isFinite(n));return Number(n.toFixed(7));}
-function tuples(a,convert){
+function num(n,digits=7){requireValid(Number.isFinite(n));return Number(n.toFixed(digits));}
+function tuples(a,convert,digits=5){
   const values=[],v=[];
-  for(let i=0;i<a.getCount();i++)values.push('('+convert(a.getElement(i,v)).map(num).join(',')+')');
+  for(let i=0;i<a.getCount();i++)values.push('('+convert(a.getElement(i,v)).map(n=>num(n,digits)).join(',')+')');
   return '['+values.join(',')+']';
 }
 
@@ -80,7 +80,7 @@ def Xform "Gastro" {
   int[] faceVertexCounts = [${'3,'.repeat(idx.getCount()/3).slice(0,-1)}]
   int[] faceVertexIndices = [${idx.getArray().join(',')}]
   point3f[] points = ${tuples(pos,v=>v.map((x,i)=>x*m[5*i]+m[12+i]))}
-  normal3f[] normals = ${tuples(normal,v=>v)} (interpolation = "vertex")
+  normal3f[] normals = ${tuples(normal,v=>v,4)} (interpolation = "vertex")
   texCoord2f[] primvars:st = ${tuples(uv,([u,v])=>[u,1-v])} (interpolation = "vertex")
   rel material:binding = <${base}>
  }
@@ -136,8 +136,17 @@ export function quickRoute(getMobile){
       data=await pending.get(id);
     }
     if(!data)return res.status(404).end();
+    // El identificador del GLB es inmutable. No usar el ETag de un rango parcial.
+    res.set('ETag','"usdz-v2-'+id+'"');
     res.set({'Content-Type':'model/vnd.usdz+zip','Cache-Control':'public, max-age=86400','Accept-Ranges':'bytes'});
-    if(req.headers.range){
+    sendRanges(req,res,data);
+  };
+}
+
+// Android y Quick Look pueden reanudar una descarga con el ETag de la pieza completa.
+export function sendRanges(req,res,data){
+    if(req.fresh)return res.status(304).end();
+    if(req.headers.range && (!req.headers['if-range'] || req.headers['if-range']===res.get('ETag'))){
       const ranges=req.range(data.length);
       if(ranges===-1)return res.status(416).set('Content-Range','bytes */'+data.length).end();
       if(ranges.type==='bytes' && ranges.length===1){
@@ -146,5 +155,4 @@ export function quickRoute(getMobile){
       }
     }
     res.send(data);
-  };
 }

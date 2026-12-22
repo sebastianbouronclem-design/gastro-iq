@@ -20,13 +20,13 @@ function contar(doc) {
   return total;
 }
 
-export async function optimizar(glb,{unlit=false, maxTriangles=120000,texture=2048,
+export async function optimizar(glb,{unlit=false, maxTriangles=120000,texture=4096,
     objetivo=3200000,limite=4999999,log=()=>{}}={}) {
   await MeshoptSimplifier.ready;
   const io=new NodeIO().registerExtensions(ALL_EXTENSIONS);
   let mejor;
   // Cada intento parte del original para no acumular pérdidas de compresión.
-  for(const [tris,px,q] of [[120000,2048,89],[88000,2048,86],[65000,1536,85],[42000,1024,82]]) {
+  for(const [tris,px,q] of [[120000,4096,91],[120000,3072,90],[120000,2048,89],[88000,2048,86],[65000,1536,85],[42000,1024,82]]) {
     const doc=await io.readBinary(glb);
     doc.setLogger(new Logger(Logger.Verbosity.ERROR));
     const root=doc.getRoot(), scene=root.getDefaultScene()||root.listScenes()[0];

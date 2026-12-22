@@ -71,8 +71,11 @@ export async function saveModel(buffer, { diameterCm, heightCm, up, flip }) {
   return serial(async () => {
     let result;
     try {
-      result = await prepareModel(new Uint8Array(buffer), { diameterCm, heightCm, up, flip });
-      if (result.glb.length > LIMITS.modelOutBytes) {
+      result = await prepareModel(new Uint8Array(buffer), { diameterCm, heightCm, up, flip, texture:4096 });
+      if (result.glb.length >= 5000000) {
+        result = await prepareModel(new Uint8Array(buffer), {diameterCm,heightCm,up,flip,texture:2048});
+      }
+      if (result.glb.length >= 5000000) {
         result = await prepareModel(new Uint8Array(buffer), { diameterCm, heightCm, up, flip, texture: 1024, simplifyRatio: 0.5 });
       }
     } catch (err) {

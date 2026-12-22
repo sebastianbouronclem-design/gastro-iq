@@ -106,3 +106,45 @@ test('botella exige medidas y motor compatible y entrega altura y diámetro sin 
     await assert.rejects(w.submitResult(id,{buffer},{engineUsed:'ia'}),/fotogrametría/);
   } finally {await closeDb();}
 });
+
+test('negocia el máximo sin perder la resolución original y descarta candidatas repetidas',async()=>{
+  const {maximaResolucion,mejorVista}=await import('../public/panel/video-selection.mjs');
+  const calls=[];
+  const track={getCapabilities:()=>({width:{max:7680},height:{max:4320}}),
+    getSettings:()=>calls.length?{width:1280,height:720}:{width:3840,height:2160},
+    applyConstraints:async c=>calls.push(c)};
+  await maximaResolucion(track);
+  assert.deepEqual(calls.map(c=>c.width.ideal),[7680,3840]);
+  const other={score:20,signature:new Float32Array(256).fill(10)};
+  const best={...other,score:30};
+  assert.equal(mejorVista([null,view,other,best],[{...view,score:15}]),best);
+  assert.equal(mejorVista([null,other],[best]),undefined);
+});
+
+test('la cola y el ZIP conservan 4K, orientación, orden y tamaño de fuentes pequeñas',async()=>{
+  const {createApp}=await import('../server.mjs');
+  const {closeDb,q}=await import('../lib/db.mjs');
+  const w=await import('../lib/worker.mjs');
+  const {unzipSync}=await import('fflate');
+  const {default:sharp}=await import('sharp');
+  await createApp({DATABASE_URL:'pglite:memory', ADMIN_PASSWORD:'test', SESSION_SECRET:'test'});
+  try {
+    await w.createWorkerToken();
+    await w.heartbeat({engines:['real']});
+    const [dish]=await q('SELECT id FROM dishes LIMIT 1');
+    const {id}=await w.startCapture(dish.id);
+    const jpeg=(width,height)=>sharp({create:{width,height,channels:3,background:'salmon'}}).jpeg().toBuffer();
+    const small=await jpeg(320,180);
+    await w.addCaptureFrames(id,[await jpeg(3840,2160),await jpeg(2160,3840),await jpeg(5120,2880),...Array(17).fill(small)].map(buffer=>({buffer})));
+    await w.finishCapture(id,{widthCm:18});
+    await w.claimScan(['real'],id);
+    const chunks=[];
+    for await(const chunk of await w.framesZip(id))chunks.push(chunk);
+    const files=unzipSync(Buffer.concat(chunks));
+    assert.equal(Object.keys(files).length,20);
+    for(const [i,size] of [[1,[3840,2160]],[2,[2160,3840]],[3,[4096,2304]],[20,[320,180]]]){
+      const meta=await sharp(files['foto-'+String(i).padStart(3,'0')+'.jpg']).metadata();
+      assert.deepEqual([meta.width,meta.height],size);
+    }
+  }finally{await closeDb();}
+});

@@ -47,6 +47,9 @@ test('Quick Look admite HEAD y lecturas parciales sin reconstruir el modelo',asy
   const part=await fetch(url,{headers:{range:'bytes=0-3'}});
   assert.equal(part.status,206);
   assert.equal(Buffer.from(await part.arrayBuffer()).readUInt32LE(),0x04034b50);
+  assert.equal(part.headers.get('etag'),r.headers.get('etag'));
+  const full=await fetch(url,{headers:{range:'bytes=0-3','if-range':'"antiguo"'}});
+  assert.equal(full.status,200);
   assert.equal(hits,1);
   assert.equal((await fetch(url.replace('aaaa','xxx'))).status,404);
 });

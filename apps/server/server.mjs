@@ -1,10 +1,11 @@
+import {pipeline} from 'node:stream/promises';
 // Gastro IQ · servidor de laboratorio
 //   /                 carta pública (apps/carta-lab), con los platos de la base de datos
 //   /panel/           panel del restaurante (subir platos, fotos y modelos 3D)
 //   /api/...          API (carta, eventos, cuestionario, administración)
 //   /media/<id>.ext   fotos y modelos guardados
 import express from 'express';
-import {quickRoute} from './lib/quicklook.mjs';
+import {quickRoute,sendRanges} from './lib/quicklook.mjs';
 import multer from 'multer';
 import QRCode from 'qrcode';
 import { fileURLToPath } from 'node:url';
@@ -99,7 +100,12 @@ export async function createApp(env = process.env) {
     const etag = `"${media.sha256}"`;
     res.set({ 'Content-Type': media.mime, 'Cache-Control': 'public, max-age=31536000, immutable', ETag: etag });
     if (req.headers['if-none-match'] === etag) return res.status(304).end();
-    res.send(Buffer.isBuffer(media.bytes) ? media.bytes : Buffer.from(media.bytes));
+    const bytes=Buffer.isBuffer(media.bytes)?media.bytes:Buffer.from(media.bytes);
+    if(media.mime==='model/gltf-binary'){
+      res.set('Accept-Ranges','bytes');
+      return sendRanges(req,res,bytes);
+    }
+    res.send(bytes);
   }));
 
   const eventsLimit = rateLimit({ windowMs: 60_000, max: 120 });
@@ -136,8 +142,8 @@ export async function createApp(env = process.env) {
   workerRouter.post('/scans/:id/release', wrap(async (req, res) => { await releaseScan(Number(req.params.id)); res.json({ ok: true }); }));
   workerRouter.get('/scans/:id/frames.zip', wrap(async (req, res) => {
     const zip = await framesZip(Number(req.params.id));
-    res.set({ 'Content-Type': 'application/zip', 'Content-Length': String(zip.length) });
-    res.send(zip);
+    res.set({ 'Content-Type': 'application/zip', 'Cache-Control': 'no-store' });
+    await pipeline(zip,res);
   }));
   workerRouter.post('/scans/:id/result', withUpload, wrap(async (req, res) => res.json(await submitResult(Number(req.params.id), req.files?.model?.[0], req.body))));
   workerRouter.post('/scans/:id/fail', json, wrap(async (req, res) => { await failScan(Number(req.params.id), req.body); res.json({ ok: true }); }));
@@ -230,7 +236,7 @@ export async function createApp(env = process.env) {
   admin.delete('/dishes/:id', wrap(async (req, res) => { await deleteDish(req.params.id); res.status(204).end(); }));
   admin.get('/kiri', wrap(async (req, res) => res.json(await kiriInfo({ withBalance: true }))));
   admin.put('/kiri', json, wrap(async (req, res) => res.json(await saveKiriSettings(req.body))));
-  // 3D desde una foto, varias o fotogramas de un vídeo (campo «fotos», hasta 12; el panel los reduce a ≤ 1920 px).
+  // 3D desde una foto, varias o fotogramas de un vídeo (campo «fotos», hasta 60, en tandas de 3 a un máximo de 4096 px).
   const fotosUpload = multer({
     storage: multer.memoryStorage(),
     limits: { fileSize: 12 * 1024 * 1024, files: MAX_PHOTO_FRAMES, fields: 10, fieldSize: 1024 },

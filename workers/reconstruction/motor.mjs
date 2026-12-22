@@ -30,7 +30,7 @@ import obj2gltf from 'obj2gltf';
 import { optimizar, controlCalidad } from './movil.mjs';
 import { seleccionar, prepararFotos, generarIA } from './seleccion-fotos.mjs';
 
-const VERSION = '0.9.0';
+const VERSION = '0.10.0';
 const here = dirname(fileURLToPath(import.meta.url));
 const args = new Set(process.argv.slice(2));
 const RECALC = args.has('--revisar-botella');
@@ -61,7 +61,7 @@ const cfg = {
   meshroomArgs: process.env.MESHROOM_ARGS || '-i {input} -p photogrammetry -o {output} --cache {cache}',
   workDir: process.env.WORK_DIR || join(tmpdir(), 'gastro-iq-worker'),
   maxTriangles: Number(process.env.MAX_TRIANGLES) || 120_000, // igual que el servidor (compatible con AR)
-  texture: Number(process.env.TEXTURE_SIZE) || 2048,
+  texture: Number(process.env.TEXTURE_SIZE) || 4096,
   up: process.env.MODEL_UP === 'z' ? 'z' : 'y',
   keepFiles: process.env.KEEP_FILES === '1',
   pollSeconds: Number(process.env.POLL_SECONDS) || 5,
@@ -69,8 +69,8 @@ const cfg = {
   colmap: process.env.COLMAP || join(here, 'colmap', 'bin', process.platform === 'win32' ? 'colmap.exe' : 'colmap'),
   rsSceneFaces: Number(process.env.RS_CARAS_ESCENA) || 2_000_000, // superficie de la escena antes de recortar
   rsDishFaces: Number(process.env.RS_CARAS_PLATO) || 400_000,     // superficie del plato para la textura
-  denseSize: Number(process.env.DENSO_MAX) || 1200,      // profundidad (GPU): más grande = más lento
-  photoSize: Number(process.env.FOTO_MAX) || 2000,       // fotos para la textura
+  denseSize: Number(process.env.DENSO_MAX) || 4096,      // profundidad (GPU): más grande = más lento
+  photoSize: Number(process.env.FOTO_MAX) || 4096,       // fotos para la textura
   poissonDepth: Number(process.env.POISSON_DEPTH) || 10, // detalle de la superficie del plato
   textureFaces: Number(process.env.CARAS_TEXTURA) || 300_000,
   // IA (TripoSR): la instala instalar.bat en la carpeta ia\venv
@@ -133,7 +133,7 @@ async function api(path, { method = 'GET', body, json } = {}) {
   let res;
   for (let attempt = 1; ; attempt++) {
     try {
-      res = await fetch(`${cfg.url}${path}`, { method, headers, body, signal: AbortSignal.timeout(180_000) });
+      res = await fetch(`${cfg.url}${path}`, { method, headers, body, signal: AbortSignal.timeout(path.endsWith('/frames.zip')?600_000:180_000) });
       break;
     } catch (err) {
       // El servidor gratuito se duerme: la primera petición puede tardar ~1 minuto en despertarlo.
@@ -233,7 +233,7 @@ async function realityScan(imagesDir, dir, bottle = null) {
   const analysis = join(rs, 'analisis.json');
 
   await step('1/3 situando las fotos y creando la superficie (RealityScan)', [
-    '-newScene', '-addFolder', imagesDir, '-align', '-selectMaximalComponent', '-exportXMPForSelectedComponent',
+    '-newScene', '-set', 'sfmImageDownscaleFactor=1', '-set', 'mvsNormalDownscaleFactor=1', '-addFolder', imagesDir, '-align', '-selectMaximalComponent', '-exportXMPForSelectedComponent',
     '-setReconstructionRegionAuto', '-calculateNormalModel',
     // (los triángulos de relleno que cierran el volumen los quita limpiar_escena.py;
     // quitarlos aquí con -removeSelectedTriangles hacía fallar el paso de textura)
@@ -245,7 +245,7 @@ async function realityScan(imagesDir, dir, bottle = null) {
   if (!existsSync(escena)) throw new Error('RealityScan no generó la superficie (¿se situaron las fotos?). Repite el escaneo con más luz y despacio.');
   await py(bottle ? 'ajustando el perfil de la botella' : 'dejando solo el plato', ['--modo', 'rs-malla', '--entrada', escena, '--salida', plato, '--camaras', imagesDir, '--analisis', analysis, ...(bottle ? ['--botella', String(bottle)] : [])]);
   await step('2/3 textura con los colores reales (RealityScan)', [
-    '-load', proj, '-importModel', plato, ...(bottle ? [] : ['-simplify', String(cfg.rsDishFaces)]), '-unwrap', '-calculateTexture',
+    '-load', proj, '-set', 'txtImageDownscaleTexture=1', '-set', 'unwrapMaxTexResolution=4096', '-importModel', plato, ...(bottle ? [] : ['-simplify', String(cfg.rsDishFaces)]), '-unwrap', '-calculateTexture',
     '-exportSelectedModel', texturado,
   ]);
   if (!existsSync(texturado)) throw new Error('RealityScan no pudo poner la textura al plato.');
@@ -271,7 +271,7 @@ async function photogrammetry(imagesDir, dir, bottle = null) {
     log(`  ${title}: ${Math.round((Date.now() - t0) / 1000)} s`);
   };
   const started = Date.now();
-  await colmap('1/8 puntos clave de cada foto', ['feature_extractor', '--database_path', db, '--image_path', imagesDir, '--ImageReader.single_camera', '1', '--ImageReader.camera_model', 'SIMPLE_RADIAL']);
+  await colmap('1/8 puntos clave de cada foto', ['feature_extractor', '--FeatureExtraction.max_image_size', String(cfg.photoSize), '--database_path', db, '--image_path', imagesDir, '--ImageReader.single_camera', '1', '--ImageReader.camera_model', 'SIMPLE_RADIAL']);
   await colmap('2/8 relacionando las fotos', ['exhaustive_matcher', '--database_path', db]);
   await colmap('3/8 situando la cámara de cada foto', ['mapper', '--database_path', db, '--image_path', imagesDir, '--output_path', sparse]);
   // Si salen varios modelos, el que más fotos tiene.
@@ -281,10 +281,22 @@ async function photogrammetry(imagesDir, dir, bottle = null) {
   for (const m of models) { const size = (await readFile(join(sparse, m, 'images.bin'))).length; if (size > bestSize) { bestSize = size; model = m; } }
   const sparseModel = join(sparse, model);
   await colmap('cámaras en texto', ['model_converter', '--input_path', sparseModel, '--output_path', ws, '--output_type', 'TXT']);
-  // Fotos corregidas a buena resolución (la textura sale de ellas); la profundidad se calcula más pequeña.
+  // Fotos corregidas a buena resolución (la textura sale de ellas); profundidad nativa salvo límite explícito o memoria insuficiente.
   await colmap('4/8 corrigiendo las fotos', ['image_undistorter', '--image_path', imagesDir, '--input_path', sparseModel, '--output_path', dense, '--output_type', 'COLMAP', '--max_image_size', String(cfg.photoSize)]);
-  await colmap('5/8 profundidad de cada foto (GPU)', ['patch_match_stereo', '--workspace_path', dense, '--workspace_format', 'COLMAP', '--PatchMatchStereo.geom_consistency', 'true', '--PatchMatchStereo.max_image_size', String(cfg.denseSize), '--PatchMatchStereo.num_iterations', '3']);
-  await colmap('6/8 nube de puntos', ['stereo_fusion', '--workspace_path', dense, '--workspace_format', 'COLMAP', '--input_type', 'geometric', '--StereoFusion.min_num_pixels', '3', '--output_path', join(dense, 'fused.ply')]);
+  let denseSize=cfg.denseSize;
+  const depth=()=>colmap('5/8 profundidad en GPU, hasta '+denseSize+' px', ['patch_match_stereo', '--workspace_path', dense, '--workspace_format', 'COLMAP', '--PatchMatchStereo.geom_consistency', 'true', '--PatchMatchStereo.max_image_size', String(denseSize), '--PatchMatchStereo.num_iterations', '3']);
+  try{await depth();}catch(err){
+    if(denseSize<=2048 || !/out of memory|cudaErrorMemoryAllocation|memory allocation|bad_alloc/i.test(err.message))throw err;
+    log('Memoria GPU insuficiente. Reintento de profundidad a 2048 px. Se conservan las imágenes de textura.');
+    denseSize=2048;
+    for(const part of ['depth_maps','normal_maps','consistency_graphs']){
+      const path=join(dense,'stereo',part);
+      await rm(path,{recursive:true,force:true});
+      await mkdir(path,{recursive:true});
+    }
+    await depth();
+  }
+  await colmap('6/8 nube de puntos', ['stereo_fusion', '--workspace_path', dense, '--workspace_format', 'COLMAP', '--input_type', 'geometric', '--StereoFusion.max_image_size', String(denseSize), '--StereoFusion.min_num_pixels', '3', '--output_path', join(dense, 'fused.ply')]);
   const py = (title, argv) => { log(`✂ ${title}…`); return run(cfg.iaPython, [join(dirname(cfg.iaScript), 'limpiar_escena.py'), ...argv], dirname(cfg.iaScript), 'La limpieza'); };
   const analysis = join(ws, 'analisis.json');
   // Solo el plato (y un anillo de mesa): toda la resolución de la superficie va al plato.
