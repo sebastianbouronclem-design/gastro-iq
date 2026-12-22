@@ -68,3 +68,26 @@ export class Selector {
     this.history.push(winner.signature);
   }
 }
+
+// Negociar con la pista elegida, sin cambiar de cámara ni interpolar píxeles.
+export async function maximaResolucion(track) {
+  if(!track?.applyConstraints)return;
+  const before=track.getSettings?.()||{};
+  const caps=track.getCapabilities?.()||{};
+  const width=caps.width?.max||7680, height=caps.height?.max||4320;
+  try {
+    await track.applyConstraints({width:{ideal:width},height:{ideal:height},resizeMode:{ideal:'none'}});
+    const next=track.getSettings?.()||{};
+    if(next.width*next.height<before.width*before.height){
+      await track.applyConstraints({width:{ideal:before.width},height:{ideal:before.height}});
+    }
+  }catch{ /* La pista original sigue siendo válida si no admite ajustes. */ }
+}
+
+// Muestreo temporal de vídeos importados. Comparar vistas en miniatura antes de codificar.
+export function mejorVista(frames,history) {
+  const valid=frames.filter(f=>f && !history.some(s=>repetido(s.signature,f.signature)));
+  const scores=history.map(s=>s.score).filter(Number.isFinite).sort((a,b)=>a-b);
+  const threshold=(scores[Math.floor(scores.length/2)]||0)*.55;
+  return valid.filter(f=>f.score>=threshold).sort((a,b)=>b.score-a.score)[0];
+}

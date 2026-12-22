@@ -2,7 +2,7 @@
 // pendientes, los procesa y devuelve el modelo. Se autentica con una clave propia («clave del
 // ordenador»), distinta de la contraseña del panel, que el propietario genera en Panel → Ajustes.
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
-import { zipSync } from 'fflate';
+import { Zip, ZipPassThrough } from 'fflate';
 import sharp from 'sharp';
 import { q, one, getSetting, setSetting, deleteSetting, toBuffer } from './db.mjs';
 import { UploadError, savePhoto, deleteOrphanMedia } from './media.mjs';
@@ -265,12 +265,12 @@ export async function cancelCapture(id) {
   await q('DELETE FROM scans WHERE id = $1', [scan.id]);
 }
 
-/** Imagen subida → JPEG de hasta 1920 px, girada según EXIF y sin metadatos. Rechaza lo que no sea imagen. */
+/** Imagen subida → JPEG de hasta 4096 px, girada según EXIF y sin metadatos. Rechaza lo que no sea imagen. */
 async function normalizeFrame(buffer) {
   try {
-    return await sharp(buffer, { failOn: 'error' }).rotate()
-      .resize({ width: 1920, height: 1920, fit: 'inside', withoutEnlargement: true })
-      .jpeg({ quality: 88 }).toBuffer();
+    return await sharp(buffer, { failOn: 'error', limitInputPixels: 65000000 }).rotate()
+      .resize({ width: 4096, height: 4096, fit: 'inside', withoutEnlargement: true })
+      .jpeg({ quality: 93, chromaSubsampling: '4:2:0' }).toBuffer();
   } catch {
     throw new UploadError('Alguna foto no se pudo leer. Usa JPG, PNG o WebP (en iPhone, la cámara ya los convierte).');
   }
@@ -285,16 +285,31 @@ async function lockedScan(id) {
 
 /** Fotos del escaneo en un ZIP sin comprimir (los JPEG ya están comprimidos). */
 export async function framesZip(id) {
-  await lockedScan(id);
-  const rows = await q('SELECT idx, bytes FROM scan_frames WHERE scan_id = $1 ORDER BY idx', [id]);
-  if (!rows.length) throw new UploadError('Este escaneo ya no tiene fotos guardadas', 410);
-  const files = {};
-  for (const r of rows) {
-    const b = toBuffer(r.bytes);
-    const ext = b.subarray(8, 12).toString('latin1') === 'WEBP' ? 'webp' : b[0] === 0x89 ? 'png' : 'jpg';
-    files[`foto-${String(r.idx + 1).padStart(3, '0')}.${ext}`] = new Uint8Array(b);
-  }
-  return Buffer.from(zipSync(files, { level: 0 }));
+  const scan=await lockedScan(id);
+  if(!scan.frames)throw new UploadError('Este escaneo ya no tiene fotos guardadas',410);
+  // Mantener en memoria dos imágenes como máximo por consulta, incluso en 4K.
+  return (async function*(){
+    const chunks=[];
+    const zip=new Zip((err,chunk)=>{if(err)throw err;chunks.push(chunk);});
+    let next=0;
+    try{
+      while(next<scan.frames){
+        const rows=await q('SELECT idx,bytes FROM scan_frames WHERE scan_id=$1 AND idx >= $2 ORDER BY idx LIMIT 2',[id,next]);
+        if(!rows.length)throw Error('Escaneo incompleto');
+        for(const r of rows){
+          if(Number(r.idx)!==next)throw Error('Fotograma ausente');
+          const b=toBuffer(r.bytes);
+          const ext=b.subarray(8,12).toString('latin1')==='WEBP'?'webp':b[0]===0x89?'png':'jpg';
+          const file=new ZipPassThrough('foto-'+String(++next).padStart(3,'0')+'.'+ext);
+          zip.add(file);
+          file.push(b,true);
+          while(chunks.length)yield chunks.shift();
+        }
+      }
+      zip.end();
+      yield* chunks;
+    }finally{zip.terminate();}
+  })();
 }
 
 export async function submitResult(id, file, body) {
