@@ -1,3 +1,4 @@
+import { perspectiva, ajustarVista } from '/visor.js';
 import { Selector, medirVideo } from './video-selection.mjs';
 import { inclinacion, cobertura } from './angles.mjs';
 // Gastro IQ · Panel del restaurante (laboratorio)
@@ -347,7 +348,7 @@ function openForm(dish) {
       if (fresh?.model) {
         await loadViewer().catch(() => {});
         view.lastElementChild.insertBefore(el('div', { class: 'card stack' }, el('h2', { text: 'Vista previa' }),
-          el('model-viewer', { src: `/${fresh.model}`, 'camera-controls': true, 'shadow-intensity': '1', 'environment-image': 'neutral', 'camera-orbit': '30deg 62deg auto' })), view.lastElementChild.children[2] || null);
+          el('model-viewer', { src: `/${fresh.model}`, 'camera-controls': true, ...perspectiva(fresh), onload: e => ajustarVista(e.currentTarget, fresh) })), view.lastElementChild.children[2] || null);
       }
     } catch (err) { msg.replaceChildren(notice('error', err.message)); }
   };
@@ -494,7 +495,7 @@ async function showSaved(result, text) {
       const preview = el('div', { class: 'card stack' },
         el('h2', { text: `Vista previa: ${dish.name}` }),
         el('p', { class: 'hint', text: 'Comprueba que no esté tumbado ni boca abajo. Si lo está, edita el plato, marca la opción correspondiente y vuelve a subir el modelo.' }),
-        el('model-viewer', { src: `/${dish.model}`, 'camera-controls': true, 'shadow-intensity': '1', 'environment-image': 'neutral', 'camera-orbit': '30deg 62deg auto', alt: `Modelo de ${dish.name}` }),
+        el('model-viewer', { src: `/${dish.model}`, 'camera-controls': true, ...perspectiva(dish), onload: e => ajustarVista(e.currentTarget, dish), alt: `Modelo de ${dish.name}` }),
       );
       content.insertBefore(preview, content.children[2] || null);
     }
