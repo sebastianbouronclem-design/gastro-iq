@@ -2,6 +2,12 @@
 
 **Versión:** v0.02 (en curso, 15-12-2026) · **Fase actual:** 0 — Laboratorio 3D y AR · **Coste acumulado:** 0 €
 
+## Carta y panel · perfiles y escala · 22 de diciembre de 2026
+
+- Antes de grabar o importar se selecciona Plato de comida o Botella. La elección determina las medidas, el recorrido, el análisis del vídeo y la ruta del motor. La opción de botella sigue limitada a envases de sección circular. La versión del motor local continúa en 0.12.0.
+- Objeto permite alejar y acercar, conserva los límites de 75° y 89° e incluye un botón inferior derecho para recuperar la vista inicial. La mesa admite escala libre. WebXR táctil usa un adaptador temporal del model-viewer incluido que evita el ajuste automático a 1 y ofrece un botón 1:1. Quick Look y Scene Viewer tienen controles propios.
+- Chromium móvil local con dos contactos simulados y el omelette, comprobado acercar, alejar, soltar, volver a abrir Objeto y restablecer. Pruebas unitarias de escala y limpieza WebXR. Pendiente prueba física de los visores AR en iPhone y Android.
+
 ## Motor 0.12.0 y captura asistida · 22 de diciembre de 2026
 
 - El GLB publicado del Amareto tiene dos componentes con un intervalo vertical vacío de 19,46 mm a escala de ficha (30 × 86 cm). Sin el vídeo original no se atribuye a una causa concreta. El control de botella detecta el corte antes de exportar, incluso con islas UV. No se ha modificado la carta de datos ni se ha reconstruido la parte ausente.

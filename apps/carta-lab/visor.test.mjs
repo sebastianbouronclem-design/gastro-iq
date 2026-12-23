@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 const source = await readFile(new URL('./visor.js', import.meta.url),'utf8');
-const { montarVisor, compararCm, perspectiva, protegerXR, sombraContacto } = await import('data:text/javascript;base64,'+Buffer.from(source).toString('base64'));
+const { montarVisor, compararCm, perspectiva, protegerXR, sombraContacto, escalaXR } = await import('data:text/javascript;base64,'+Buffer.from(source).toString('base64'));
 function setup(gpu=()=>true,mobileModel,quick=false) {
   globalThis.document=new EventTarget();globalThis.window=new EventTarget();window.matchMedia=()=>({matches:true});
   if(quick)document.createElement=()=>({relList:{supports:t=>t==='ar'}});
@@ -61,9 +61,9 @@ test('comparación con regla física y coma decimal',()=>{
   assert.equal(compararCm(25,26).diferencia,-1);
   for(const v of ['',0,-3,'sin medir','Infinity']) assert.equal(compararCm(26,v),null);
 });
-test('la escala AR permanece fija y solo permite superficies horizontales',()=>{
+test('la escala AR permite pellizcar y solo permite superficies horizontales',()=>{
   const v=setup().nodes.at(-1);
-  assert.equal(v['ar-scale'],'fixed');
+  assert.equal(v['ar-scale'],'auto');
   assert.equal(v['ar-placement'],'floor');
   v.emit('load');
 });
@@ -112,11 +112,11 @@ test('Safari usa el USDZ verificado y vuelve a conversión local tras error',asy
 test('clasifica por malla, respeta el modo botella y deja el giro horizontal libre',()=>{
   const dish={dimensions:{heightCm:6.8,widthCm:26}};
   const ome=perspectiva(dish,{x:.18,z:.18,y:.0202});
-  assert.equal(ome['max-camera-orbit'],'auto 75deg auto');
+  assert.equal(ome['max-camera-orbit'],'auto 75deg 240%');
   assert.equal(ome['camera-orbit'],'30deg 45deg auto');
-  assert.equal(perspectiva(dish,{x:.25,z:.26,y:.746})['max-camera-orbit'],'auto 89deg auto');
-  assert.equal(perspectiva({bottle:true})['max-camera-orbit'],'auto 89deg auto');
-  assert.equal(perspectiva({}, {x:.12,z:.03,y:.2})['max-camera-orbit'],'auto 75deg auto');
+  assert.equal(perspectiva(dish,{x:.25,z:.26,y:.746})['max-camera-orbit'],'auto 89deg 240%');
+  assert.equal(perspectiva({bottle:true})['max-camera-orbit'],'auto 89deg 240%');
+  assert.equal(perspectiva({}, {x:.12,z:.03,y:.2})['max-camera-orbit'],'auto 75deg 240%');
 });
 
 test('WebXR oculta la pieza al exceder el límite, recupera la vista y limpia al salir',()=>{
@@ -152,12 +152,15 @@ test('Objeto conserva el visor y el límite al abrir, restablecer y cerrar',()=>
     const viewer=nodes.at(-1);
     viewer.getDimensions=()=>({x:.18,y:height,z:.18});
     viewer.emit('load');
-    const [open,bar]=nodes.slice(-2);
+    const [open,bar,reset]=nodes.slice(-3);
     open.emit('click');
-    assert.equal(viewer['max-camera-orbit'],'auto '+max+'deg auto');
+    assert.equal(viewer['max-camera-orbit'],'auto '+max+'deg 240%');
     assert.equal(viewer['touch-action'],'none');
     assert.ok(open.hidden && !bar.hidden);
-    bar.children[2].emit('click');
+    viewer.cameraOrbit='30deg 42deg 1.5m';
+    viewer.emit('camera-change',{source:'user-interaction'});
+    assert.equal(viewer.cameraOrbit,'30deg 42deg 1.5m');
+    reset.emit('click');
     assert.equal(viewer.cameraOrbit,'30deg '+initial+'deg auto');
     bar.children[0].emit('click');
     assert.ok(!open.hidden && bar.hidden);
@@ -172,4 +175,22 @@ test('Contacto XR con luz difusa, directa y estimaciones inválidas',()=>{
   assert.deepEqual(sombraContacto(75,NaN,1),sombraContacto(75));
   assert.deepEqual(sombraContacto(75,2,-1),dim);
   assert.ok(sombraContacto(89,5,1).strength<sun.strength);
+});
+
+test('WebXR conserva incluso ajustes pequeños, restaura 1:1 y limpia la sesión',()=>{
+  const scene={},button=Object.assign(new EventTarget(),{style:{},setAttribute(){},remove(){this.removed=true}});
+  globalThis.document={createElement:()=>button};
+  const initial=function(){this.goalScale=1};
+  const xr={presentedScene:scene,firstRatio:100,goalScale:1,setScale:initial};
+  const viewer=Object.create({[Symbol('renderer')]:{arRenderer:xr}});
+  const end=escalaXR(viewer,scene,{append(el){assert.equal(el,button)}},'Restablecer');
+  for(const n of [92,110,50,210]){
+    xr.setScale(n);
+    assert.equal(xr.goalScale,n/100);
+  }
+  button.dispatchEvent(new Event('click'));
+  assert.equal(xr.goalScale,1);
+  end();
+  assert.ok(button.removed);
+  assert.equal(xr.setScale,initial);
 });

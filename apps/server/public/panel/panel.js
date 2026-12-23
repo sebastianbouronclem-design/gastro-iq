@@ -1028,7 +1028,13 @@ async function renderScan(dish) {
     onclick: (e) => { widthCm = cm; sizeBtns.forEach((b) => b.setAttribute('aria-pressed', String(b === e.currentTarget))); },
   }));
 
-  const bottle = el('input', { type:'checkbox' });
+  const plate = el('input',{type:'radio',name:'scanKind',value:'plate'});
+  const bottle = el('input',{type:'radio',name:'scanKind',value:'bottle'});
+  const advancedBtn=advanced ? el('button', { class: 'btn ghost small', type: 'button', text: 'Grabar una vuelta con Meshroom o KIRI (avanzado)', onclick: () => renderRecording(dish) }) : null;
+  const modes=el('fieldset',{class:'capture-kinds'},
+    el('legend',{text:'¿Qué vas a escanear?'}),
+    el('label',{},plate,el('span',{text:'Plato de comida'})),
+    el('label',{},bottle,el('span',{text:'Botella'})));
   const measure = () => el('input', { type:'number', inputmode:'decimal', min:1, step:'any', placeholder:'cm' });
   const diameter = measure(), height = measure();
   const units=el('select',{},el('option',{value:'1',text:'Centímetros (cm)'}),el('option',{value:'10',text:'Milímetros (mm)'}));
@@ -1052,7 +1058,16 @@ async function renderScan(dish) {
   const tips = el('ul', { class:'tips' });
   const updateGuide = () => {
     const active = bottle.checked;
-    plateSize.hidden = active;
+    const selected=plate.checked || active;
+    if(advancedBtn)advancedBtn.hidden=!plate.checked;
+    plateSize.hidden = !plate.checked;
+    tips.hidden=importBtn.hidden=!selected;
+    if(guideBtn)guideBtn.hidden=!selected;
+    if(!selected){
+      bottleSize.hidden=true;
+      lead.textContent='Elige una opción para ajustar el encuadre, las medidas y el recorrido.';
+      return;
+    }
     bottleSize.hidden = !active;
     lead.textContent = active
       ? 'Da dos vueltas a la botella quieta. Primero enfoca el tapón y el cuello desde arriba. Luego baja a la altura de la etiqueta.'
@@ -1072,6 +1087,7 @@ async function renderScan(dish) {
     ? el('button', { class: 'btn accent big-choice wide', type: 'button' }, el('span', { class: 'scan-icon', 'aria-hidden':'true' }), el('span', { text: 'Escanear con vídeo' }))
     : null;
   function validarMedidas() {
+    if (!plate.checked && !bottle.checked)return false;
     if (bottle.checked) {
       if (!worker?.machine?.bottle) { updateGuide(); return; }
       const d = diameter.valueAsNumber/Number(units.value), h = height.valueAsNumber/Number(units.value);
@@ -1102,9 +1118,14 @@ async function renderScan(dish) {
   const bar = el('span');
   const progress = el('div', { class: 'progress', hidden: true }, bar);
   const msg = el('div');
-  bottle.addEventListener('change', updateGuide);
+  modes.addEventListener('change', updateGuide);
   updateGuide();
-  const busy = (on) => { importBtn.disabled=bottle.disabled=on; guideBtn?.classList.toggle('disabled', on); if (guideBtn) guideBtn.disabled = on; };
+  const busy = (on) => {
+    if(advancedBtn)advancedBtn.disabled=on;
+    importBtn.disabled=modes.disabled=on;
+    for(const input of [diameter,height,units,...sizeBtns])input.disabled=on;
+    if (guideBtn) guideBtn.disabled=on;
+  };
 
   let expected = 0; // imágenes que se esperan (se ajusta al conocer la duración del vídeo)
   // Todas las imágenes (de fotos o de vídeo), una a una, para subirlas en cuanto están listas.
@@ -1211,11 +1232,11 @@ async function renderScan(dish) {
       el('h1', { text: `3D de «${dish.name}»` }),
       el('button', { class: 'btn ghost small', type: 'button', text: 'Cancelar', onclick: leaveForm })),
     el('div', { class: 'card grid scan-studio' },
-      el('label', {class:'scan-mode'}, bottle, ' Botella redonda'),
+      modes,
       lead, plateSize, bottleSize,
       guideBtn || notice('warn', 'Abre el panel en el móvil para usar la cámara.'),
       importBtn, videoFile, thumbs, progress, status, msg, tips),
-    advanced ? el('button', { class: 'btn ghost small', type: 'button', text: 'Grabar una vuelta con Meshroom o KIRI (avanzado)', onclick: () => renderRecording(dish) }) : null,
+    advancedBtn,
   ));
 }
 
