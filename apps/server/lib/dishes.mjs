@@ -1,4 +1,5 @@
 // Platos, categorías y carta pública.
+import {recordVersion} from './usage.mjs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { q, one, tx } from './db.mjs';
@@ -123,6 +124,7 @@ export async function createDish(body, files) {
           f.published, f.featured, Number(max) + 1],
       );
       await q('UPDATE dishes SET i18n = $2 WHERE id = $1', [id, JSON.stringify(i18n)]);
+      await recordVersion(id,up.model);
       return { id, model: up.model ? summarizeModel(up.model) : null };
     });
   } catch (err) {
@@ -153,6 +155,7 @@ export async function updateDish(id, body, files) {
           autoSizeLabel(f, up.model), f.widthCm ?? up.model?.widthCm ?? null, f.depthCm ?? up.model?.depthCm ?? null,
           f.heightCm ?? up.model?.heightCm ?? null, photoId, modelId, f.modelStatus, f.published, f.featured, JSON.stringify(i18n)],
       );
+      await recordVersion(id,up.model);
     });
   } catch (err) {
     await deleteOrphanMedia([up.photoId, up.model?.id]);
@@ -180,6 +183,7 @@ export async function reorientDish(id, body) {
   const media = await getMedia(dish.model_id);
   const model = await saveModel(toBuffer(media.bytes), { diameterCm: dish.width_cm || undefined, heightCm: dish.width_cm ? undefined : dish.height_cm || 10, up, flip });
   await q('UPDATE dishes SET model_id = $2, updated_at = now() WHERE id = $1', [id, model.id]);
+  await recordVersion(id,model);
   await deleteOrphanMedia([dish.model_id]);
   return { id, model: { widthCm: model.widthCm, heightCm: model.heightCm } };
 }

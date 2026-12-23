@@ -9,6 +9,7 @@
 // y KIRI rechaza (403) si no hay saldo. La clave de API se guarda cifrada (AES-256-GCM).
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
 import { unzipSync } from 'fflate';
+import {recordVersion} from './usage.mjs';
 import { q, one, getSetting, setSetting, deleteSetting } from './db.mjs';
 import { UploadError, saveModel, deleteOrphanMedia } from './media.mjs';
 
@@ -221,7 +222,7 @@ async function finishScan(scan) {
 }
 
 /** Prepara el GLB de un escaneo (escala real con el diámetro medido) y lo pone en el plato. */
-export async function attachScanModel(scan, glb, { up = 'y', flip = false, status = null } = {}) {
+export async function attachScanModel(scan, glb, { up = 'y', flip = false, status = null, run = null } = {}) {
   const model = await saveModel(glb, { diameterCm: scan.width_cm, up, flip });
   if (scan.bottle && Math.abs(model.heightCm - scan.height_cm) > Math.max(.15, scan.height_cm*.025)) {
     await deleteOrphanMedia([model.id]);
@@ -234,6 +235,7 @@ export async function attachScanModel(scan, glb, { up = 'y', flip = false, statu
        height_cm = COALESCE($5, height_cm, $6), updated_at = now() WHERE id = $1`,
     [scan.dish_id, model.id, scan.width_cm, scan.depth_cm, scan.height_cm, model.heightCm, status || (scan.engine === 'ia' ? 'ia' : 'escaneado')],
   );
+  await recordVersion(scan.dish_id,model,scan,run);
   await deleteOrphanMedia([dish.model_id]);
   await q(`UPDATE scans SET status = 'listo', error = NULL, updated_at = now() WHERE id = $1`, [scan.id]);
   await q('DELETE FROM scan_frames WHERE scan_id = $1', [scan.id]);

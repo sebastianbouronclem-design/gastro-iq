@@ -2,9 +2,17 @@
 
 **Versión:** v0.02 (en curso, 15-12-2026) · **Fase actual:** 0 — Laboratorio 3D y AR · **Coste acumulado:** 0 €
 
+## Inventario y medición de producción · Motor 0.14.0 · 23 de diciembre de 2026
+
+- Consumo 3D en el panel web muestra los productos, fechas, medidas, versiones, archivos y escaneos. La vista global y los costes requieren SUPERADMIN_USER_ID en la raíz. Cada local ve solo su actividad. El motor muestra la raíz y los locales vinculados a su clave, y permite actualizar la consulta desde Consumo.
+- Mes calendario UTC. Los modelos se cuentan por versión creada. Las regeneraciones cuentan nuevas versiones de un producto con versión previa. Los archivos se miden por bytes de medios, derivados móviles y capturas temporales actuales, sin incluir la sobrecarga de PostgreSQL. Se conservan metadatos de versiones, no copias de modelos sustituidos. La regeneración desde la foto disponible es aproximada y no reconstruye los fotogramas eliminados.
+- Los intentos se identifican por UUID para no duplicar el envío al publicar. Se mide el tiempo de reconstrucción sin revisión humana. Las muestras de CPU/GPU y el máximo de RAM corresponden al equipo completo durante cada trabajo de la app de escritorio. Los trabajos cortos o anteriores pueden no tener lecturas. Los datos antiguos no se imputan. El coste estimado usa horas medidas × potencia indicada en kW × tarifa actual. Sin potencia o tarifa no se estima.
+- Avisos informativos al 80 y 100 por ciento. Publicación automática habilitada por el operador solo con puntuación de 80 o más y sin alertas técnicas. Por debajo de 65 se recomienda otra captura. La revisión y la publicación manual son decisiones separadas.
+- Antes de publicar la rama motor-estable comprobar el manifiesto de actualización, las pruebas del servidor y del motor. Prueba integrada en Chromium con PGlite y motor en modo de ejemplo. Quedan pendientes la GPU real y las pruebas físicas en los locales.
+
 ## Piloto multirrestaurante · 23 de diciembre de 2026
 
-Implementación en rama, pendiente de integración y despliegue. Se conservan las direcciones originales de carta, panel y Motor 3D. El restaurante anterior permanece en el esquema public. Los pilotos se crean vacíos y sin platos de demostración.
+Se conservan las direcciones originales de carta, panel y Motor 3D. El restaurante anterior permanece en el esquema public. Los pilotos se crean vacíos y sin platos de demostración.
 
 ### Puesta en marcha
 

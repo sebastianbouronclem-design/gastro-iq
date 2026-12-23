@@ -87,6 +87,7 @@ export async function saveModel(buffer, { diameterCm, heightCm, up, flip }) {
       throw new UploadError('El modelo sigue pesando más de 8 MB tras optimizarlo. Expórtalo con menos calidad.', 413);
     }
     const id = await store('model', 'model/gltf-binary', result.glb);
+    await q('UPDATE media SET input_bytes=$2,triangles=$3 WHERE id=$1',[id,buffer.length,result.triangles??null]);
     if (result.glb.length >= 300000) await makeMobile(id, result.glb);
     return { id, ...result, sizeBytes: result.glb.length };
   });

@@ -6,6 +6,7 @@ import { Zip, ZipPassThrough } from 'fflate';
 import sharp from 'sharp';
 import { restaurant, tx, q, one, getSetting, setSetting, deleteSetting, toBuffer } from './db.mjs';
 import { UploadError, savePhoto, deleteOrphanMedia } from './media.mjs';
+import {recordRun} from './usage.mjs';
 import { attachScanModel } from './kiri.mjs';
 
 const sha = (s) => createHash('sha256').update(String(s)).digest('hex');
@@ -337,6 +338,15 @@ export async function submitResult(id, file, body) {
   const scan = await lockedScan(id);
   if (!file?.buffer?.length) throw new UploadError('Falta el modelo GLB');
   if (scan.bottle && body?.engineUsed !== 'real') throw new UploadError('Esta botella requiere fotogrametría.');
+  let run=null;
+  if(body?.usage){
+    let metrics;
+    try { metrics=JSON.parse(body.usage); } catch { throw new UploadError('Medición inválida.'); }
+    if(body.automatic==='true' && (!Number.isInteger(metrics?.score)||metrics.score<80||metrics.warning||metrics.failed))
+      throw new UploadError('El modelo requiere revisión manual.',409);
+    await recordRun(id,metrics);
+    run=metrics.id;
+  }
   // La IA indica qué foto usó (la mejor): pasa a ser la foto del plato si se subieron fotos nuevas.
   const best = Number(body?.bestFrame);
   if (scan.set_photo && Number.isInteger(best) && best >= 0 && best < scan.frames) {
@@ -350,7 +360,7 @@ export async function submitResult(id, file, body) {
   }
   // Fotogrametría que falló y se resolvió con la IA: la carta debe decir que es aproximado.
   const status = scan.engine === 'real' ? (body?.engineUsed === 'ia' ? 'ia' : 'escaneado') : null;
-  const model = await attachScanModel(scan, file.buffer, { up: body?.up === 'z' ? 'z' : 'y', flip: body?.flip === 'true', status });
+  const model = await attachScanModel(scan, file.buffer, { up: body?.up === 'z' ? 'z' : 'y', flip: body?.flip === 'true', status, run });
   return { ok: true, dishId: scan.dish_id, model: model ? { widthCm: model.widthCm, heightCm: model.heightCm, triangles: model.triangles } : null };
 }
 

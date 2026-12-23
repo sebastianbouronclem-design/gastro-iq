@@ -18,6 +18,7 @@ import {
   publicMenu, adminDishes, createDish, updateDish, deleteDish, setPublished, getSettings, saveSettings, seedIfEmpty,
 } from './lib/dishes.mjs';
 import { recordEvent, stats, saveFeedback, listFeedback } from './lib/insights.mjs';
+import {usageRoutes,overview,recordRun} from './lib/usage.mjs';
 import {fleetClaim,fleetQueue,bindJob} from './lib/fleet.mjs';
 import { createWorkerToken, revokeWorkerToken, workerInfo, requireWorker, heartbeat, framesZip, submitResult, failScan, cancelScan, keepScan, releaseScan, startPhotoScan, MAX_PHOTO_FRAMES, startCapture, addCaptureFrames, finishCapture, cancelCapture } from './lib/worker.mjs';
 import { reorientDish } from './lib/dishes.mjs';
@@ -112,7 +113,7 @@ export async function createApp(env = process.env) {
   // ---------- Público ----------
   site.get('/healthz', wrap(async (req, res) => {
     await q('SELECT 1');
-    res.json({ ok: true });
+    res.json({ ok: true, version:'0.14.0' });
   }));
 
   const sendMenu = wrap(async (req, res) => {
@@ -179,6 +180,10 @@ export async function createApp(env = process.env) {
   // ---------- Ordenador del propietario (motor 3D local) ----------
   const workerRouter = express.Router();
   workerRouter.use(rateLimit({ windowMs: 60_000, max: 120 }), requireWorker);
+  workerRouter.get('/usage',wrap(async(req,res)=>{
+    res.set('Cache-Control','private, no-store');
+    res.json(await overview(req,true));
+  }));
   workerRouter.post('/heartbeat', json, wrap(async (req, res) => res.json(await heartbeat(req.body))));
   workerRouter.post('/claim', json, wrap(async (req, res) => {
     const scan = await fleetClaim(req);
@@ -187,6 +192,10 @@ export async function createApp(env = process.env) {
   }));
   workerRouter.get('/queue', wrap(async (req, res) => res.json(await fleetQueue(req))));
   workerRouter.use('/scans/:id',wrap(bindJob));
+  workerRouter.post('/scans/:id/usage',json,wrap(async(req,res)=>{
+    await recordRun(req.scanId,req.body);
+    res.json({ok:true});
+  }));
   workerRouter.post('/scans/:id/keep', wrap(async (req, res) => { await keepScan(req.scanId); res.json({ ok: true }); }));
   workerRouter.post('/scans/:id/release', wrap(async (req, res) => { await releaseScan(req.scanId); res.json({ ok: true }); }));
   workerRouter.get('/scans/:id/frames.zip', wrap(async (req, res) => {
@@ -249,6 +258,7 @@ export async function createApp(env = process.env) {
 
   const admin = express.Router();
   admin.use(auth.requireAdmin);
+  usageRoutes(admin,{wrap,json,superUser:user=>platformOwner(user,env),resolveSite,regenerate:startPhotoScan});
   platformRoutes(admin,{env,auth,wrap,json,publicBase});
   admin.use(['/worker/token','/kiri'],auth.requireOwner);
   admin.use(['/design','/settings','/languages','/categories/i18n','/translate-missing'],(req,res,next)=>

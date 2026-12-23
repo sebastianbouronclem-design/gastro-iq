@@ -176,6 +176,7 @@ document.getElementById('logout').addEventListener('click', async () => {
 /* ---------------- Estructura ---------------- */
 
 const TABS = [
+  ['consumo','Consumo 3D'],
   ['platos', 'Platos'], ['diseno', 'Diseño'], ['estadisticas', 'Estadísticas'], ['cuestionarios', 'Cuestionarios'], ['ajustes', 'Ajustes y QR'],
 ];
 
@@ -197,6 +198,7 @@ async function route() {
     if (state.tab === 'restaurantes' && state.me?.superadmin) loading.replaceWith(await restaurantsView());
     else if (state.tab === 'platos') loading.replaceWith(await renderDishes());
     else if (state.tab === 'diseno') loading.replaceWith(await renderDesign());
+    else if (state.tab === 'consumo') loading.replaceWith(await usagePage());
     else if (state.tab === 'estadisticas') loading.replaceWith(await renderStats());
     else if (state.tab === 'cuestionarios') loading.replaceWith(await renderFeedback());
     else loading.replaceWith(await renderSettings());
@@ -2022,7 +2024,7 @@ async function restaurantsView() {
       el('p',{class:'muted',text:'/r/'+site.slug+'/ · '+site.dishes+' platos publicados · '+site.members+' cuentas activadas'}),
       el('p',{text:'30 días · '+site.opens+' aperturas · '+site.clicks+' pulsaciones de AR'}),
       el('p',{class:'muted',text:(site.connected?'Motor central':site.central?'Motor pendiente de reconexión':'Sin motor central')+' · '+site.waiting+' en cola'}),
-      owners, el('div',{class:'row'},stats,site.active && motor,site.active && link(site.menu,'Ver carta'), site.active && link(site.panel,'Acceso del local'), toggle));
+      owners, el('div',{class:'row'},stats,el('button',{class:'btn ghost small',text:'Consumo 3D',onclick:()=>openUsage(site.slug)}),site.active && motor,site.active && link(site.menu,'Ver carta'), site.active && link(site.panel,'Acceso del local'), toggle));
   }
   async function refresh() {
     const {restaurants} = await api(root);
@@ -2033,4 +2035,121 @@ async function restaurantsView() {
   return el('section',{class:'stack'}, el('h1',{text:'Restaurantes'}),
     el('p',{class:'muted',text:'Crea el local y comparte la invitación en privado. El propietario podrá personalizar su carta y descargar el QR en Ajustes y QR.'}),
     form, message, list);
+}
+
+const usageLabels={models:'Modelos',mb:'Archivos (MB)',minutes:'Minutos',repeats:'Regeneraciones',watts:'Potencia media (W)',tariff:'Precio por kWh'};
+const fmtUsage=(n,unit='')=>n==null?'—':Number(n).toLocaleString('es-ES',{maximumFractionDigits:2})+unit;
+const dateUsage=d=>d?new Date(d).toLocaleString('es-ES',{dateStyle:'medium',timeStyle:'short'}):'—';
+const bytesUsage=n=>n==null?'—':mb(Number(n));
+const usageTable=(headers,rows)=>el('div',{class:'scroll'},el('table',{},
+  el('thead',{},el('tr',{},headers.map(text=>el('th',{text})))),
+  el('tbody',{},rows.map(row=>el('tr',{},row.map(v=>el('td',{},v??'—')))))));
+const usageButton=(text,onclick)=>el('button',{type:'button',class:'btn small ghost',text,onclick});
+function usageAlerts(r){
+  return r.alerts.map(a=>notice(a.level===100?'error':'warn',r.name+' · '+usageLabels[a.key]+' al '+a.level+' % o más. El procesamiento sigue activo.'));
+}
+async function openUsage(slug){
+  state.tab='consumo';
+  const wait=el('p',{text:'Consultando producción…'});
+  shell(wait);
+  try{wait.replaceWith(await usagePage(slug));window.scrollTo(0,0);}
+  catch(err){wait.replaceWith(notice('error',err.message));}
+}
+function usageLimits(r,path){
+  const fields={};
+  const form=el('form',{class:'grid'});
+  const currency=el('select',{},['EUR','PEN'].map(c=>el('option',{value:c,text:c,selected:r.limits.currency===c})));
+  for(const [key,label] of Object.entries(usageLabels)){
+    const input=el('input',{type:'number',min:0,max:1e9,step:['models','repeats'].includes(key)?1:'any',value:r.limits[key]||''});
+    fields[key]=input;
+    form.append(field(label,input));
+  }
+  const message=el('div');
+  form.append(field('Moneda',currency),el('button',{type:'submit',class:'btn',text:'Guardar límites'}),message);
+  form.onsubmit=async e=>{
+    e.preventDefault();
+    try{
+      const values=Object.fromEntries(Object.entries(fields).map(([key,input])=>[key,Number(input.value)]));
+      await api(path+'/limits',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({...values,currency:currency.value})});
+      await openUsage(r.slug);
+    }catch(err){message.replaceChildren(notice('error',err.message));}
+  };
+  return el('details',{class:'card'},el('summary',{text:'Límites y coste eléctrico'}),
+    el('p',{class:'hint',text:'Los avisos al 80 % y 100 % no bloquean trabajos. Deja en blanco para desactivar un límite. Para estimar el coste, indica la potencia media medida del equipo y tu tarifa eléctrica.'}),form);
+}
+function usageProduct(d,r,path){
+  const msg=el('div'),viewer=el('div'),actions=el('div',{class:'row'});
+  const info=el('div',{class:'grid'},el('p',{class:'hint',text:'Alta · '+dateUsage(d.created_at)+'   /   Modelo · '+dateUsage(d.processed)}));
+  const url=path+'/model/'+d.model_id;
+  const own=state.me?.superadmin||state.me?.isOwner;
+  if(d.model_id){
+    actions.append(usageButton('Ver 3D',async()=>{
+      if(viewer.childElementCount){viewer.replaceChildren();return;}
+      try{await loadViewer();viewer.replaceChildren(el('model-viewer',{src:url,'camera-controls':true,alt:d.name,...perspectiva({bottle:d.bottle,dimensions:{widthCm:d.width_cm,heightCm:d.height_cm,depthCm:d.depth_cm}})}));}
+      catch{msg.replaceChildren(notice('error','No se pudo cargar el visor.'));}
+    }),el('a',{class:'btn small ghost',href:url,download:d.id+'.glb',text:'Descargar GLB'}));
+    if(own&&!d.reviewed_at)actions.append(usageButton('Marcar revisado',async e=>{
+      const btn=e.currentTarget;try{await api(path+'/review/'+d.model_id,{method:'POST'});btn.remove();msg.replaceChildren(notice('ok','Revisión registrada.'));}
+      catch(err){msg.replaceChildren(notice('error',err.message));}
+    }));
+    const rows=[['GLB recibido / optimizado / móvil',[d.input_bytes,d.size_bytes,d.mobile_bytes].map(bytesUsage).join(' / ')],
+      ['Medidas en cm (ancho × fondo × alto)',[d.width_cm,d.depth_cm,d.height_cm].map(x=>fmtUsage(x)).join(' × ')],
+      ['Motor · tiempo',d.engine+' · '+fmtUsage(d.seconds,' s')],['Textura · triángulos',(d.texture||'—')+' · '+fmtUsage(d.triangles)],
+      ['Fotogramas recibidos / usados',fmtUsage(d.frames)+' / '+fmtUsage(d.selected)],['Revisado',dateUsage(d.reviewed_at)]];
+    if(state.me?.superadmin)rows.push(['CPU · GPU · RAM máxima',[fmtUsage(d.cpu,'%'),fmtUsage(d.gpu,'%'),fmtUsage(d.ram,' GiB')].join(' · ')]);
+    info.append(usageTable(['Ficha técnica','Valor'],rows));
+  }
+  if(own&&d.photo&&!d.bottle)actions.append(usageButton('Regenerar desde foto',async e=>{
+    const btn=e.currentTarget;
+    if(!await confirmDialog('Regenerar '+d.name+'?', 'Se usará la foto de carta para crear una aproximación con IA. Al publicar el resultado se sustituirá el modelo actual.','Enviar al motor'))return;
+    btn.disabled=true;
+    try{await api(path+'/regenerate/'+encodeURIComponent(d.id),{method:'POST'});msg.replaceChildren(notice('ok','Enviado a la cola.'));}
+    catch(err){btn.disabled=false;msg.replaceChildren(notice('error',err.message));}
+  }));
+  const versions=r.versions.filter(x=>x.dish_id===d.id);
+  const scans=r.scans.filter(x=>x.dish_id===d.id);
+  const band=d.score==null?'Sin medición':d.score<65?'Nueva captura':d.warning||d.score<80?'Revisión manual':d.score>=90?'Excelente':'Buena';
+  if(d.score!=null){
+    const badge=el('strong',{text:fmtUsage(d.score,'/100')+' · '+band});
+    badge.style.color=d.score<65?'#a61729':d.warning||d.score<80?'#865200':'#166536';
+    info.prepend(badge);
+  }
+  info.append(actions,msg,viewer);
+  if(versions.length)info.append(usageTable(['Versión','Motor','Peso','Calidad'],versions.map(v=>[dateUsage(v.created_at),v.engine,bytesUsage(v.size_bytes),fmtUsage(v.score,'/100')])));
+  if(scans.length)info.append(usageTable(['Captura','Estado','Fotos','Detalle'],scans.map(v=>[dateUsage(v.created_at),v.status,v.frames,v.error])));
+  return el('details',{class:'card'},el('summary',{},el('div',{},el('strong',{text:d.name+' · '+(d.published?'Publicado':'Borrador')}),
+    el('div',{class:'muted',text:(d.model_id?bytesUsage(d.size_bytes)+' · '+fmtUsage(d.score,'/100')+' · '+band+' · '+dateUsage(d.processed):'Sin modelo · '+dateUsage(d.created_at))}))),info);
+}
+async function usagePage(slug){
+  const global=state.me?.superadmin;
+  const page=el('section',{class:'stack'});
+  if(global&&slug===undefined){
+    const all=await api('/api/admin/usage/all');
+    page.append(el('h1',{text:'Consumo y producción 3D'}),el('p',{class:'muted',text:'Mes actual (UTC) · Selecciona un establecimiento para ver su inventario y configurar los avisos.'}),
+      el('div',{class:'card'},usageTable(['Establecimiento','Modelos','MB actuales','Minutos','Calidad','Fallidos','Electricidad est.'],all.map(r=>{
+        const t=r.totals;
+        return [usageButton(r.name+' · '+(r.slug||'Principal'),()=>openUsage(r.slug)),t.models,fmtUsage(t.mb),fmtUsage(t.minutes),fmtUsage(t.quality,'/100'),t.failures,fmtUsage(t.cost,' '+r.limits.currency)];
+      }))),...all.flatMap(usageAlerts));
+    return page;
+  }
+  const path=slug?'/api/admin/restaurants/'+slug+'/usage':'/api/admin/usage';
+  const r=await api(path),t=r.totals;
+  if(global)page.append(usageButton('Todos los establecimientos',()=>openUsage()));
+  const kpi=(key,label,unit='')=>el('div',{class:'kpi'},el('span',{text:label}),el('b',{text:fmtUsage(t[key],unit)}),
+    r.limits[key]?el('small',{text:'de '+r.limits[key]}):null);
+  page.append(el('h1',{text:r.name}),el('p',{class:'muted',text:'Producción del mes (UTC) · Archivos e inventario actuales'}),
+    ...usageAlerts(r),el('div',{class:'kpis'},kpi('models','Modelos añadidos'),kpi('mb','Archivos (MB)'),kpi('minutes','Minutos medidos'),
+    kpi('quality','Calidad media','/100'),kpi('repeats','Regeneraciones'),kpi('failures','Escaneos fallidos'),kpi('attempts','Intentos medidos'),kpi('errors','Intentos con error'),
+    global&&[kpi('cpu','CPU media',' %'),kpi('gpu','GPU media',' %'),kpi('ram','RAM máxima',' GiB'),kpi('cost','Electricidad est.',' '+r.limits.currency)]),
+    el('p',{class:'hint',text:'Fotos y modelos · '+bytesUsage(t.media)+'   /   Copias móviles · '+bytesUsage(t.mobile)+'   /   Capturas temporales · '+bytesUsage(t.inputs)+'. El guion indica que no hay medición.'}));
+  if(global)page.append(el('p',{class:'hint',text:'Los porcentajes son medias de los trabajos medidos en el equipo completo. El coste usa los minutos registrados, la potencia y la tarifa configuradas.'}),usageLimits(r,path));
+  const search=el('input',{type:'search',placeholder:'Buscar producto','aria-label':'Buscar producto'});
+  const list=el('div',{class:'stack'});
+  search.oninput=()=>list.replaceChildren(...r.products.filter(d=>d.name.toLowerCase().includes(search.value.trim().toLowerCase())).map(d=>usageProduct(d,r,path)));
+  search.oninput();
+  page.append(el('h2',{text:'Inventario · '+t.products+' productos · '+t.inventory+' con modelo'}),search,list);
+  if(r.runs.length)page.append(el('h2',{text:'Intentos del mes'}),usageTable(['Producto','Fecha','Motor','Resultado','Segundos','Calidad',...(global?['CPU','GPU','RAM máx.']:[])],
+    r.runs.map(x=>[x.dish_id,dateUsage(x.recorded_at),x.engine,x.failed?'Error':x.warning?'Alerta':'Procesado',fmtUsage(x.seconds),fmtUsage(x.score,'/100'),
+      ...(global?[fmtUsage(x.cpu,'%'),fmtUsage(x.gpu,'%'),fmtUsage(x.ram,' GiB')]:[])])));
+  return page;
 }

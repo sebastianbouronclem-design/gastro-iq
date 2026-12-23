@@ -124,3 +124,25 @@ CREATE TABLE IF NOT EXISTS mobile_models (
 ALTER TABLE scans ADD COLUMN IF NOT EXISTS bottle boolean NOT NULL DEFAULT false;
 
 ALTER TABLE events ADD COLUMN IF NOT EXISTS via_qr boolean NOT NULL DEFAULT false;
+
+-- Metadatos persistentes, sin almacenar una segunda copia de los modelos.
+ALTER TABLE media ADD COLUMN IF NOT EXISTS input_bytes bigint;
+ALTER TABLE media ADD COLUMN IF NOT EXISTS triangles integer;
+CREATE TABLE IF NOT EXISTS model_versions (
+  model_id uuid PRIMARY KEY, dish_id text NOT NULL, dish_created timestamptz NOT NULL,
+  created_at timestamptz NOT NULL, size_bytes integer NOT NULL, input_bytes bigint,
+  triangles integer, engine text, scan_id bigint, reviewed_at timestamptz
+);
+CREATE INDEX IF NOT EXISTS versions_by_dish ON model_versions(dish_id,dish_created,created_at);
+INSERT INTO model_versions(model_id,dish_id,dish_created,created_at,size_bytes,input_bytes,triangles,engine)
+ SELECT m.id,d.id,d.created_at,m.created_at,m.size_bytes,m.input_bytes,m.triangles,d.model_status
+ FROM dishes d JOIN media m ON d.model_id=m.id ON CONFLICT DO NOTHING;
+CREATE TABLE IF NOT EXISTS production_runs (
+  run_id uuid PRIMARY KEY, scan_id bigint NOT NULL, dish_id text NOT NULL, model_id uuid,
+  recorded_at timestamptz NOT NULL DEFAULT now(), seconds real, score smallint,
+  cpu real, gpu real, ram real, frames integer, selected integer, texture text, engine text,
+  failed boolean NOT NULL DEFAULT false, warning boolean NOT NULL DEFAULT false
+);
+CREATE INDEX IF NOT EXISTS runs_by_date ON production_runs(recorded_at);
+CREATE INDEX IF NOT EXISTS runs_by_scan ON production_runs(scan_id);
+CREATE UNIQUE INDEX IF NOT EXISTS runs_by_model ON production_runs(model_id) WHERE model_id IS NOT NULL;
