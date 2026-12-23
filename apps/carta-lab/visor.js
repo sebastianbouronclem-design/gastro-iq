@@ -1,3 +1,58 @@
+// La órbita es polar desde la vertical. Se evalúa la continuidad del perfil exterior
+// por sectores; no es una puntuación de calidad de la comida ni de la textura.
+export function limitePerfil(points){
+  if(points.length<900)return 70;
+  const min=[Infinity,Infinity,Infinity],max=[-Infinity,-Infinity,-Infinity];
+  for(let i=0;i<points.length;i+=3)for(let j=0;j<3;j++){
+    min[j]=Math.min(min[j],points[i+j]);max[j]=Math.max(max[j],points[i+j]);
+  }
+  const a=(max[0]-min[0])/2,b=(max[2]-min[2])/2;
+  if(!(a>0&&b>0))return 55;
+  const n=72,rad=new Float32Array(n),heights=new Float32Array(n);
+  for(let i=0;i<points.length;i+=3){
+    const x=(points[i]-min[0])/a-1,z=(points[i+2]-min[2])/b-1;
+    const k=Math.floor((Math.atan2(z,x)+Math.PI)*n/(2*Math.PI))%n;
+    const d=Math.hypot(x,z);
+    if(d>rad[k]){rad[k]=d;heights[k]=(points[i+1]-min[1])/(a+b);}
+  }
+  // Un labio regular puede esconder picos en la cara inferior.
+  const lower=new Float32Array(n).fill(Infinity);
+  for(let i=0;i<points.length;i+=3){
+    const x=(points[i]-min[0])/a-1,z=(points[i+2]-min[2])/b-1;
+    const k=Math.floor((Math.atan2(z,x)+Math.PI)*n/(2*Math.PI))%n;
+    if(Math.hypot(x,z)>.94*rad[k])lower[k]=Math.min(lower[k],(points[i+1]-min[1])/(a+b));
+  }
+  let gaps=0,jumps=0;
+  for(let i=0;i<n;i++){
+    const j=(i+1)%n;
+    if(rad[i]<.85)gaps++;
+    if(Math.abs(rad[i]-rad[j])>.065||Math.abs(heights[i]-heights[j])>.033||Math.abs(lower[i]-lower[j])>.021)jumps++;
+  }
+  const faults=gaps*2+jumps;
+  return faults>=22?55:faults>=11?65:faults>=4?70:75;
+}
+
+function evaluarPerfil(viewer,dish){
+  if(dish.bottle||perspectiva(dish,viewer.getDimensions?.())['max-camera-orbit'].includes('89deg'))return;
+  // Adaptador para el model-viewer incluido. Ignorar sombras y elementos auxiliares.
+  const scene=viewer[Object.getOwnPropertySymbols(viewer).find(s=>s.description==='scene')];
+  const root=scene?.model;
+  if(!root?.traverse)return;
+  const points=[];
+  root.updateWorldMatrix(true,true);
+  const inverse=scene.scenePivot.matrixWorld.clone().invert();
+  root.traverse(node=>{
+    const p=node.geometry?.attributes?.position;
+    if(!node.isMesh||!p||!node.visible)return;
+    const m=inverse.clone().multiply(node.matrixWorld).elements;
+    const stride=Math.max(1,Math.ceil(p.count/180000));
+    for(let i=0;i<p.count;i+=stride){
+      const x=p.getX(i),y=p.getY(i),z=p.getZ(i);
+      for(let j=0;j<3;j++)points.push(m[j]*x+m[4+j]*y+m[8+j]*z+m[12+j]);
+    }
+  });
+  if(points.length)dish.rimLimit=limitePerfil(points);
+}
 // Ángulo polar desde la vertical. Las medidas de la malla prevalecen sobre fichas antiguas.
 export function perspectiva(dish, size) {
   const {widthCm, depthCm, heightCm}=dish.dimensions || {};
@@ -5,10 +60,11 @@ export function perspectiva(dish, size) {
   const diameter=Math.max(w,d);
   const ratio=diameter>0 && h>0 ? h/diameter : .24;
   const bottle=dish.bottle === true || (ratio>=1.37 && Math.min(w,d)>=.82*diameter);
-  const initial=bottle ? 72 : Math.round(Math.min(63, 41+ratio*36));
+  const limit=[55,65,70,75].includes(dish.rimLimit)?dish.rimLimit:75;
+  const initial=bottle ? 72 : Math.min(limit-2,Math.round(Math.min(63, 41+ratio*36)));
   return {
     'min-camera-orbit':'auto 5deg auto',
-    'max-camera-orbit':bottle?'auto 89deg 240%':'auto 75deg 240%',
+    'max-camera-orbit':bottle?'auto 89deg 240%':'auto '+limit+'deg 240%',
     'camera-orbit':'30deg '+initial+'deg auto',
     'shadow-intensity':bottle?'0.82':'0.94',
     'shadow-softness':bottle?'0.72':ratio<.18?'0.56':'0.68',
@@ -20,7 +76,7 @@ export function ajustarVista(viewer,dish){
   const size=viewer.getDimensions?.();
   const attrs=perspectiva(dish,size);
   for(const [k,v] of Object.entries(attrs))viewer.setAttribute(k,v);
-  return attrs['max-camera-orbit'].includes('89deg')?89:75;
+  return parseInt(attrs['max-camera-orbit'].split(' ')[1],10);
 }
 
 export function anguloXR(camera,center) {
@@ -129,7 +185,7 @@ export function protegerXR(viewer,limit,message,label='1:1') {
 }
 
 export function modeloInicial(dish) {
-  const detalle = new URLSearchParams(window.location?.search).get('detalle') === '1';
+  const detalle = !dish.ignoreDetail && new URLSearchParams(window.location?.search).get('detalle') === '1';
   const tactil = window.matchMedia?.('(any-pointer: coarse)')?.matches;
   const ahorro = window.navigator?.connection?.saveData;
   return !detalle && (tactil || ahorro) && dish.mobileModel ? dish.mobileModel : dish.model;
@@ -189,6 +245,7 @@ function modoObjeto(box, viewer, dish, el, t, toggle, foto) {
     viewer.removeAttribute('auto-rotate');
     viewer.cameraOrbit=target['camera-orbit'];
     viewer.fieldOfView='auto';
+    viewer.cameraTarget='auto auto auto';
     viewer.resetTurntableRotation?.();
     viewer.jumpCameraToGoal?.();
   }
@@ -235,6 +292,78 @@ export function montarVisor({ box, dish, note, el, t, track, spinModel, gpu = ad
       ...perspectiva(dish), 'xr-environment': true, 'disable-pan': true, loading: 'eager',
     });
     let limit=75, resetXR=null, removeObject=()=>{};
+    let select,swapping=null,baseline,immersive=false,autoFailed=false,zoomTimer;
+    const distinct=dish.mobileModel && dish.mobileModel!==dish.model;
+    const saveData=()=>window.navigator?.connection?.saveData || /^(slow-2g|2g)$/.test(window.navigator?.connection?.effectiveType);
+    function snapshot(){
+      const o=viewer.getCameraOrbit?.(),f=viewer.getFieldOfView?.();
+      if(!o || !(o.radius>0) || !(f>0))return null;
+      return {target:viewer.getCameraTarget?.(),theta:o.theta,phi:o.phi,radius:o.radius,f,yaw:viewer.turntableRotation};
+    }
+    function change(next){
+      if(!done||immersive||arTimer||swapping||next===src||current!==viewer)return;
+      const camera=snapshot();
+      clearTimeout(viewer._spinTimer);
+      viewer.removeAttribute('auto-rotate');
+      viewer.removeAttribute('ios-src');
+      swapping={previous:src,camera};
+      src=next;
+      select.disabled=ar.disabled=true;
+      estado.textContent=t('loading3d');
+      estado.hidden=false;
+      timer=setTimeout(fallo,30000);
+      viewer.setAttribute('src',src);
+    }
+    function automatic(){
+      if(!select||select.value!=='auto'||saveData()||autoFailed||src===dish.model||!baseline)return;
+      const o=snapshot();
+      if(!o)return;
+      const scale=c=>c.radius*Math.tan(c.f*Math.PI/360);
+      if(scale(o)<.83*scale(baseline))change(dish.model);
+    }
+    function qualityControl(){
+      if(!distinct)return;
+      select=el('select',{class:'viewer-quality','aria-label':t('quality')});
+      for(const [value,key] of [['auto','automatic'],['standard','standard'],['hd','highDefinition']]){
+        select.append(el('option',{value,text:t(key)}));
+      }
+      select.value=new URLSearchParams(window.location?.search).get('detalle')==='1'?'hd':'auto';
+      select.addEventListener('change',()=>{
+        autoFailed=false;
+        const mode=select.value;
+        if(mode==='auto' && !saveData() && src===dish.model)return;
+        change(mode==='auto'?modeloInicial({...dish,ignoreDetail:true}):mode==='hd'?dish.model:dish.mobileModel);
+        if(mode==='auto')automatic();
+      });
+      box.append(select);
+    }
+    function finishChange(){
+      const {camera,rollback}=swapping;
+      clearTimeout(timer);
+      swapping=null;
+      select.disabled=ar.disabled=false;
+      estado.hidden=true;
+      if(src===dish.model)readAngle();
+      if(camera){
+        if(camera.target)viewer.cameraTarget=camera.target.toString();
+        viewer.cameraOrbit=camera.theta+'rad '+Math.min(camera.phi,limit*Math.PI/180)+'rad '+camera.radius+'m';
+        const aspect=viewer.clientWidth / viewer.clientHeight;
+        const factor=aspect>0?Math.max(1,(viewer.getIdealAspect?.()||aspect)/aspect):1;
+        viewer.fieldOfView=(360/Math.PI*Math.atan(Math.tan(camera.f*Math.PI/360)/factor))+'deg';
+        if(Number.isFinite(camera.yaw))viewer.resetTurntableRotation?.(camera.yaw);
+        viewer.jumpCameraToGoal?.();
+      }
+      if(rollback)aviso('qualityError');
+      else if(viewer.canActivateAR)avisoAngle();
+    }
+    function readAngle(){
+      try{evaluarPerfil(viewer,dish);}catch{/* Mantener el límite anterior si cambia el adaptador. */}
+      limit=ajustarVista(viewer,dish);
+    }
+    function avisoAngle(){
+      note.textContent=t('arAngle',{angle:limit});
+      note.hidden=false;
+    }
     function endXR(){
       resetXR?.();
       resetXR=null;
@@ -245,7 +374,7 @@ export function montarVisor({ box, dish, note, el, t, track, spinModel, gpu = ad
     if (match && document.createElement?.('a')?.relList?.supports?.('ar')) {
       const url = 'quick/' + match[1] + '.usdz';
       fetch(url, {method:'HEAD', signal:window.AbortSignal?.timeout?.(8000)}).then(response => {
-        if (current === viewer && response.ok && !arTimer &&
+        if (current === viewer && src===dish.mobileModel && response.ok && !arTimer &&
             response.headers.get('content-type')?.startsWith('model/vnd.usdz+zip')) {
           viewer.setAttribute('ios-src', url);
         }
@@ -269,6 +398,18 @@ export function montarVisor({ box, dish, note, el, t, track, spinModel, gpu = ad
     function visibilidad() { if (document.hidden) finalizarAR(); }
     function fallo() {
       if (current !== viewer) return;
+      clearTimeout(timer);
+      if(swapping&&!swapping.rollback){
+        autoFailed=true;
+        swapping.rollback=true;
+        src=swapping.previous;
+        select.value=src===dish.model?'hd':'standard';
+        timer=setTimeout(fallo,30000);
+        viewer.setAttribute('src',src);
+        return;
+      }
+      clearTimeout(zoomTimer);
+      select?.remove();
       endXR();
       removeObject();
       current = null;
@@ -279,7 +420,7 @@ export function montarVisor({ box, dish, note, el, t, track, spinModel, gpu = ad
       estado.hidden = true;
       if (foto && (!foto.complete || foto.naturalWidth)) foto.hidden = false;
       toggle.hidden = true;
-      if (src !== dish.model) {
+      if (!swapping && src !== dish.model) {
         src = dish.model;
         iniciar();
         return;
@@ -291,6 +432,8 @@ export function montarVisor({ box, dish, note, el, t, track, spinModel, gpu = ad
     if (!gpu()) { fallo(); return; }
     viewer.addEventListener('camera-change', e => {
       if (e.detail?.source === 'user-interaction') {
+        clearTimeout(zoomTimer);
+        if(select)zoomTimer=setTimeout(automatic,220);
         clearTimeout(viewer._spinTimer);
         viewer.removeAttribute('auto-rotate');
       }
@@ -301,7 +444,9 @@ export function montarVisor({ box, dish, note, el, t, track, spinModel, gpu = ad
       if (n > 0 && n < 100) estado.textContent = t('loading3d') + ' ' + n + '%';
     });
     viewer.addEventListener('load', () => {
-      if (current !== viewer || done) return;
+      if(current!==viewer)return;
+      if(swapping){finishChange();return;}
+      if(done)return;
       done = true;
       clearTimeout(timer);
       estado.hidden = true;
@@ -311,7 +456,10 @@ export function montarVisor({ box, dish, note, el, t, track, spinModel, gpu = ad
         toggle.textContent = t('photoToggle');
       }
       ar.disabled = false;
-      limit=ajustarVista(viewer,dish);
+      readAngle();
+      baseline=snapshot();
+      viewer.updateComplete?.then(()=>{if(!swapping&&current===viewer)baseline=snapshot();});
+      qualityControl();
       removeObject=modoObjeto(box,viewer,dish,el,t,toggle,foto);
       spinModel(viewer);
       diagnostico(viewer, note, el, inicio);
@@ -349,6 +497,8 @@ export function montarVisor({ box, dish, note, el, t, track, spinModel, gpu = ad
     viewer.addEventListener('ar-status', e => {
       if (current !== viewer) return;
       finalizarAR();
+      immersive=['session-started','object-placed'].includes(e.detail.status);
+      if(select)select.disabled=immersive||!!swapping;
       if(e.detail.status==='object-placed' && !resetXR){
         resetXR=protegerXR(viewer,limit,t('raisePhone',{angle:limit}),t('resetView'));
       } else if(['session-started','not-presenting','failed'].includes(e.detail.status))endXR();
