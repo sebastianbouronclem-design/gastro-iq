@@ -27,6 +27,15 @@ export function anguloXR(camera,center) {
   return Math.atan2(Math.hypot(camera[12]-center[12],camera[14]-center[14]),camera[13]-center[13])*180/Math.PI;
 }
 
+// La luz estimada puede faltar o proceder de una dirección casi horizontal.
+export function sombraContacto(limit, intensity, elevation) {
+  const bottle=limit>75;
+  const clip=x=>Math.max(0,Math.min(1,x));
+  const direct=Number.isFinite(intensity)&&Number.isFinite(elevation)
+    ? clip(intensity/(1+Math.max(0,intensity)))*clip(elevation) : .4;
+  return {strength:(bottle?.59:.68)+.36*direct, softness:(bottle?.83:.76)-.34*direct};
+}
+
 // Adaptador para la versión local de model-viewer. El visor nativo no comparte su cámara.
 // No desplazamos la pieza ni alteramos la escala física para compensar movimientos.
 export function protegerXR(viewer,limit,message) {
@@ -41,9 +50,23 @@ export function protegerXR(viewer,limit,message) {
   hint.hidden=true;
   overlay.append(hint);
   const previous=scene.onBeforeRender, visible=pivot.visible;
-  let blocked=false;
+  const originalStrength=Number(viewer.getAttribute?.('shadow-intensity')??.94);
+  const originalSoftness=Number(viewer.getAttribute?.('shadow-softness')??.68);
+  let blocked=false,frames=0,active=true,changed=false;
+  let strength=.8,softness=originalSoftness;
+  function contact(){
+    if(!scene.setShadowIntensity || !scene.setShadowSoftness || scene.shadowIntensity<.05)return;
+    const sun=scene.children?.find(x=>x.lightProbe && x.directionalLight)?.directionalLight;
+    const target=sombraContacto(limit,sun?.intensity,sun?.position?.y);
+    strength+=.27*(target.strength-strength);
+    softness+=.27*(target.softness-softness);
+    if(Math.abs(strength-scene.shadowIntensity)>.012 || !changed)scene.setShadowIntensity(strength);
+    if(Math.abs(softness-scene.shadowSoftness)>.025 || !changed)scene.setShadowSoftness(softness);
+    changed=true;
+  }
   function update(...args){
     previous?.apply(this,args);
+    if(!blocked && frames++%12===0)contact();
     const camera=scene.xrCamera?.matrixWorld?.elements;
     if(!camera)return;
     const angle=anguloXR(camera,pivot.matrixWorld.elements);
@@ -55,6 +78,12 @@ export function protegerXR(viewer,limit,message) {
   }
   scene.onBeforeRender=update;
   return ()=>{
+    if(!active)return;
+    active=false;
+    if(changed){
+      scene.setShadowIntensity(originalStrength);
+      scene.setShadowSoftness(originalSoftness);
+    }
     if(scene.onBeforeRender===update)scene.onBeforeRender=previous;
     pivot.visible=visible;
     hint.remove();

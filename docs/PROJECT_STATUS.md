@@ -2,6 +2,14 @@
 
 **Versión:** v0.02 (en curso, 15-12-2026) · **Fase actual:** 0 — Laboratorio 3D y AR · **Coste acumulado:** 0 €
 
+## Motor 0.11.0 · 22 de diciembre de 2026
+
+- Ajuste del borde por sectores y separación de mesa en platos texturizados con suficiente evidencia. Si hay dudas, se mantiene la vía anterior. Las botellas se excluyen del recorte.
+- Base cerámica estimada, apoyo plano y color del borde. Se mantienen las fotos sobre la superficie superior. Normales suavizadas, rugosidad local y menor realce del grano neutro.
+- WebXR adapta la sombra al colocar la pieza si dispone de luz estimada. La iluminación de Quick Look y Scene Viewer depende del visor nativo.
+- Validación local con el GLB publicado del omelette, preparado a los 18 cm de la ficha. Vista móvil de 13 492 triángulos revisada a 45° y 75° en Chromium desde dos orientaciones. USDZ validado con OpenUSD. La cara fotográfica sigue siendo una superficie abierta sobre una base cerrada y puede pedir revisión lateral. Se conserva la alerta.
+- No se sustituyen modelos existentes. Comprobar en el portátil la actualización, un escaneo de principio a fin y la escala sobre una mesa real en iOS y Android.
+
 ## Enlaces
 
 | Qué | Dónde |

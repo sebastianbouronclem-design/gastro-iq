@@ -101,3 +101,11 @@ class Fidelidad(unittest.TestCase):
         self.assertLess(out[15,15,0],255)
         self.assertEqual(out[25,25,0],255)
         np.testing.assert_array_equal(out[0,0],rgb[0,0])
+
+    def test_satinado_solo_en_color_medio(self):
+        from botella import acabado
+        from PIL import Image
+        def valor(color):
+            return acabado(Image.new('RGB',(32,32),color),False).getpixel((0,0))[1]
+        self.assertLess(valor((220,140,40)),valor((160,160,160)))
+        self.assertGreater(valor('white'),valor((160,160,160)))

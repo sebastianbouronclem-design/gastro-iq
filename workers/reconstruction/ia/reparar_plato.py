@@ -78,3 +78,110 @@ def parches(v, caras, radio, ruido):
             nuevos.append(centro)
             triangulos.extend((b, a, k) for a, b in zip(lazo, lazo[1:] + lazo[:1]))
     return np.asarray(nuevos).reshape(-1, 3), np.asarray(triangulos, dtype=int).reshape(-1, 3)
+
+
+def coordenadas_borde(xz, ajuste):
+    """Coordenadas respecto a la vajilla, independientes del eje del recorte."""
+    cx, cz, a, b, theta, n = ajuste
+    c, s = np.cos(theta), np.sin(theta)
+    x, z = (xz - [cx, cz]).T
+    return (np.abs((c*x+s*z)/a)**n + np.abs((c*z-s*x)/b)**n)**(1/n)
+
+
+def detectar_vajilla(vertices):
+    """Busca un labio elevado coherente, sin usar el color como criterio de corte."""
+    from scipy.optimize import least_squares
+    v = np.asarray(vertices)
+    if len(v)<1500 or not np.isfinite(v).all():
+        return None
+    escala = max(np.ptp(v[:,0]),np.ptp(v[:,2]))
+    if escala<=0 or np.ptp(v[:,1])>.8*escala:
+        return None
+    origen = (v.max(axis=0)+v.min(axis=0))/2
+    origen[1]=v[:,1].min()
+    p = (v-origen)/escala
+    xy = p[:,[0,2]]
+    y = p[:,1]
+    # Las zonas planas de la mesa y los laterales reconstruidos varían en altura.
+    suelo = np.percentile(y,12)
+    altos = xy[y > suelo+.018]
+    if len(altos)<900:
+        return None
+    lo,hi = np.percentile(altos,[.5,99.5],axis=0)
+    centro = (lo+hi)/2
+    if np.linalg.norm(centro)>.23 or (hi-lo).min()<.38:
+        return None
+    delta = altos-centro
+    sector = np.floor(np.arctan2(delta[:,1],delta[:,0])*48/np.pi).astype(int)%96
+    dist = np.linalg.norm(delta,axis=1)
+    puntos = []
+    for i in range(96):
+        ids = np.flatnonzero(sector==i)
+        if len(ids)>=5:
+            k = ids[np.argsort(dist[ids])[int(.965*(len(ids)-1))]]
+            puntos.append(altos[k])
+    if len(puntos)<80:
+        return None
+    puntos=np.array(puntos)
+    soluciones=[]
+    for angulo in [0.,np.pi/4]:
+        fit=least_squares(lambda a: coordenadas_borde(puntos,a)-1,
+                          [*centro,*np.clip((hi-lo)/2,.20,.52),angulo,2.2],
+                          bounds=([-.26,-.26,.18,.18,-np.pi,2],[.26,.26,.61,.61,np.pi,10]),
+                          loss='soft_l1',f_scale=.012,max_nfev=70)
+        soluciones.append(fit)
+    mejor=min(soluciones,key=lambda f:f.cost)
+    ajuste=mejor.x
+    if not mejor.success or np.percentile(abs(mejor.fun),80)>.042:
+        return None
+    r=coordenadas_borde(xy,ajuste)
+    # Exigir un borde de altura uniforme, visible desde casi toda la vuelta.
+    anillo=(r>.91)&(r<1.01)&(y>suelo+.018)
+    sec=np.floor(np.arctan2(xy[:,1]-ajuste[1],xy[:,0]-ajuste[0])*24/np.pi).astype(int)%48
+    muestras=[np.percentile(y[anillo & (sec==i)],65) for i in range(48)
+              if np.count_nonzero(anillo & (sec==i))>=3]
+    if len(muestras)<40:
+        return None
+    altura=np.median(muestras)
+    if not .028<altura<.22 or np.percentile(abs(np.array(muestras)-altura),80)>.018:
+        return None
+    # No recortar guarniciones que sobresalgan ni confundir una torre de comida con un plato.
+    if np.count_nonzero((r>1.035)&(y>altura-.012))>.003*len(v):
+        return None
+    fuera=r>1.05
+    if fuera.sum()<.025*len(v) or np.percentile(y[fuera],90)>altura-.016:
+        return None
+    if np.count_nonzero((r<.7)&(y>suelo+.008))<200:
+        return None
+    ajuste[:4]*=escala
+    ajuste[:2]+=origen[[0,2]]
+    return ajuste, r, altura*escala+origen[1], suelo*escala+origen[1]
+
+
+def casco_vajilla(ajuste, alto, paso=160):
+    """Carcasa cerrada con labio redondeado, panza y pie plano. Eje vertical +Y."""
+    _,_,a,b,theta,n=ajuste
+    t=np.arange(paso)*2*np.pi/paso
+    x,z=np.cos(t),np.sin(t)
+    norma=(abs(x)**n+abs(z)**n)**(1/n)
+    x,z=x*a/norma,z*b/norma
+    c,s=np.cos(theta),np.sin(theta)
+    x,z=c*x-s*z,s*x+c*z
+    perfil=[(.41,.29),(.68,.36),(.80,.54),(.93,.82),(.975,.954),
+            (.99,.976),(1,.943),(.998,.867),(.975,.784),(.88,.56),
+            (.71,.255),(.57,.122),(.54,.032),(.52,0),(.465,0),(.45,.066)]
+    v=[[0,.29*alto,0]]
+    f=[]
+    for k,(r,h) in enumerate(perfil):
+        v.extend(np.c_[x*r,np.full(paso,h*alto),z*r])
+        for i in range(paso):
+            j=1+k*paso+i
+            l=1+k*paso+(i+1)%paso
+            if k==0:
+                f.append([0,l,j])
+            else:
+                f.extend([[j-paso,l-paso,j],[j,l-paso,l]])
+    for i in range(paso):
+        f.append([len(v)-paso+i,len(v)-paso+(i+1)%paso,len(v)])
+    v.append([0,.066*alto,0])
+    return np.array(v),np.array(f)

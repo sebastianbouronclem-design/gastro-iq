@@ -44,3 +44,19 @@ class Calidad(unittest.TestCase):
 
     def test_borde_abierto(self):
         np.testing.assert_array_equal(suavizar(self.v,self.f[:-1],1,.005),self.v)
+
+class Material(unittest.TestCase):
+    def test_esmalte(self):
+        from calidad_3d import ceramica
+        from PIL import Image
+        uv=np.zeros((10,3,2))
+        r=np.full((10,3),.9)
+        self.assertIsNone(ceramica(Image.new('RGB',(8,8),'white'),uv,r))
+        np.testing.assert_array_equal(ceramica(Image.new('RGB',(8,8),(150,170,200)),uv,r),[150,170,200])
+
+    def test_normales(self):
+        from calidad_3d import normales_suaves
+        v=np.array([[0,0,0],[0,0,1],[1,0,0],[1,.1,1]])
+        n=normales_suaves(v,np.array([[0,1,2],[2,1,3]]))
+        np.testing.assert_allclose(n[2],n[3])
+        np.testing.assert_allclose(np.linalg.norm(n,axis=1),1)
