@@ -1,8 +1,8 @@
 {
   "format": 1,
-  "version": "0.13.1",
+  "version": "0.14.0",
   "files": {
-    "motor.mjs": "e9a8ff6d89e12a480f26f1dbab781c0853424cac72d7cb87a93354356e5d9494",
+    "motor.mjs": "299c2f0a03d34855a7b801d8ffecb8738875c444bd66692a0d3c40e4ec970c7b",
     "historial-botella.mjs": "49ad4c33808b9274f8b42f8ce3c300998d0eedbceae8f0b1b9992c787d89037c",
     "revisar-botella.bat": "81a982abb9ed85b54c5d5a33df9fc7a630b4b65bb33b98f4a21ef1ed07c3ad5e",
     "ia/botella.py": "f895b7b92f672f2af27ea935f7176ac743f2c6ca6e845db9cbb450afa147f8cb",
@@ -10,10 +10,10 @@
     "ia/perfil.py": "1eefecf04e070c423e8a6f02d1473ff47b615bc4fc9b91d5c05795cdddaf63b4",
     "ia/calidad_3d.py": "0708c643706889d305591440587631c8c3a9bf506aa9683a9d7498f8ebfc6fc9",
     "ia/reparar_plato.py": "9fca3d196054a7969ae1cd7ccd60fbc82ed4fcffade470df72d4fb4917ae0fcc",
-    "movil.mjs": "ebc0b29ae0208e04dc10d093f2f0c39c92ec4bc0330aab0bcafbe5930a09ee96",
+    "movil.mjs": "1ffdac590f4d2c35f067afb3a6dd52fc2b0f956178a3303208e4a180372e589f",
     "seleccion-fotos.mjs": "49557f45c70603e353a2e7b41aa7b0c1e572333f30114890ecf01cfedd7f70cf",
-    "app/app.js": "b2908a2f49a5452e19cea600aa57245bfc63f304ca162758be1dffffbb727183",
-    "app/index.html": "dc7aca2d60a9d3a965f270b080932457d637b29955ac5e77572cd15bdaa3b882",
-    "app/servidor.mjs": "f8501964970051ade90ada0ab5fd49fd40ec39d84c1bba4b302d0283e565fc39"
+    "app/app.js": "3c8146d83ebb1195ac6beb81e368047517c49fb20e4b9a9e0f90abf560c03d11",
+    "app/index.html": "e74c0451adb48ea7c4d95da1870bf31128cd60ae94f0735ffd721884a7a7593f",
+    "app/servidor.mjs": "591e3af561934860da14088cbc89830b0fced6aabaa1ee9a8ba7d653b42d35e8"
   }
 }

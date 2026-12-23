@@ -100,7 +100,7 @@ div.thumb{display:grid;place-items:center;font-size:18px;font-weight:600;color:#
 <body>
 <header><nav class="wrap">
 <div class="brand"><svg class="mark" viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="12" fill="#006853"/><path d="M20 6 33 13 20 20 7 13Z" fill="#b7ffdc"/><path d="M7 16 19 23V35L7 28Z" fill="white"/><path d="M33 16 22 23V35L33 28Z" fill="#60d3ab"/></svg>Gastro IQ <span class="sub">Motor 3D</span></div>
-<div class="links"><a href="#current">Producción</a><a href="#reviews">Revisión</a><a href="#history">Historial</a></div>
+<div class="links"><a href="#current">Producción</a><a href="#reviews">Revisión</a><a href="#history">Historial</a><a href="#usage">Consumo</a></div>
 <button class="btn ghost" id="configure"><svg width="17" height="17" viewBox="0 0 18 18" stroke="currentColor" fill="white" stroke-width="1.6" aria-hidden="true"><path d="M1 5H17M1 13H17"/><circle cx="6" cy="5" r="2.4"/><circle cx="12" cy="13" r="2.4"/></svg>Ajustes</button>
 </nav></header>
 <main class="wrap">
@@ -120,6 +120,10 @@ div.thumb{display:grid;place-items:center;font-size:18px;font-weight:600;color:#
 </div>
 <section class="history" id="history"><div class="col-head"><h2>Historial</h2><span class="muted">Últimos 7 días</span></div>
 <table><thead><tr><th>Producto</th><th>Tipo</th><th>Calidad</th><th>Resultado</th><th>Cuándo</th></tr></thead><tbody id="recent"></tbody></table></section>
+<section class="history" id="usage">
+<div class="col-head"><h2>Consumo por establecimiento</h2><button class="btn light small" id="loadUsage">Actualizar</button></div>
+<p class="muted">Mes actual (UTC) · El uso de CPU, GPU y RAM corresponde al equipo completo durante cada trabajo.</p>
+<div id="usageRows" aria-live="polite"></div></section>
 </main>
 <dialog id="settings" aria-labelledby="settingsTitle">
 <div class="dialog-head"><h2 id="settingsTitle">Ajustes del motor</h2><button id="closeSettings" class="btn ghost small">Cerrar</button></div>

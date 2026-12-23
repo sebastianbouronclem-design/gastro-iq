@@ -9,14 +9,29 @@ export async function recordEvent(body) {
   if (!EVENT_TYPES.has(type)) throw new UploadError('Evento no válido');
   const dishId = typeof body.dishId === 'string' ? body.dishId.slice(0, 80) : null;
   const table = typeof body.mesa === 'string' && /^[\w-]{1,10}$/.test(body.mesa) ? body.mesa : null;
-  await q('INSERT INTO events (type, dish_id, table_label) VALUES ($1, $2, $3)', [type, dishId, table]);
+  await q('INSERT INTO events (type, dish_id, table_label, via_qr) VALUES ($1, $2, $3, $4)', [type, dishId, table, type==='menu_open' && body.qr===true]);
 }
 
 export async function stats(days = 30) {
-  const since = `${Math.min(Math.max(Number(days) || 30, 1), 365)} days`;
-  const totals = await q(
-    `SELECT type, COUNT(*)::int AS n FROM events WHERE created_at > now() - $1::interval GROUP BY type`, [since],
-  );
+  const period=Math.min(365,Math.max(1,Math.floor(Number(days)||30)));
+  const since=period+' days';
+  const rows=await q(
+    `SELECT type,created_at > now()-$1::interval AS current_period,
+        count(*)::int AS n, count(*) FILTER(WHERE via_qr)::int AS qr
+      FROM events WHERE created_at > now()-$2::interval GROUP BY 1,2`,[since,period*2+' days']);
+  const totals={qr:0}, previous={qr:0};
+  for(const row of rows){
+    const bucket=row.current_period?totals:previous;
+    bucket[row.type]=row.n;
+    bucket.qr+=row.qr;
+  }
+  const tables=await q(
+    `SELECT table_label AS mesa,count(*) FILTER(WHERE type='menu_open')::int AS opens,
+        count(*) FILTER(WHERE via_qr)::int AS qr,
+        count(*) FILTER(WHERE type='dish_view')::int AS views,
+        count(*) FILTER(WHERE type='ar_click')::int AS clicks
+      FROM events WHERE created_at>now()-$1::interval AND table_label IS NOT NULL
+      GROUP BY table_label ORDER BY opens DESC,views DESC,mesa`,[since]);
   const perDish = await q(
     `SELECT d.id, d.name,
             COUNT(*) FILTER (WHERE e.type = 'dish_view')::int  AS views,
@@ -29,7 +44,7 @@ export async function stats(days = 30) {
       ORDER BY views DESC, d.name`,
     [since],
   );
-  return { days: Number(since.split(' ')[0]), totals: Object.fromEntries(totals.map((t) => [t.type, t.n])), perDish };
+  return {days:period,totals,previous,tables,perDish};
 }
 
 const FEEDBACK_FIELDS = {

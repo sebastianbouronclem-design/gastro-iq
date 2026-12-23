@@ -30,7 +30,7 @@ import obj2gltf from 'obj2gltf';
 import { optimizar, controlCalidad } from './movil.mjs';
 import { seleccionar, prepararFotos, generarIA } from './seleccion-fotos.mjs';
 
-const VERSION = '0.13.1';
+const VERSION = '0.14.0';
 const here = dirname(fileURLToPath(import.meta.url));
 const args = new Set(process.argv.slice(2));
 const RECALC = args.has('--revisar-botella');
@@ -341,7 +341,7 @@ async function reconstruct(scan, dir) {
 
   if (FAKE) {
     log('🧪 modo prueba: no se ejecuta la IA ni Meshroom, se devuelve un modelo de ejemplo');
-    return readFile(resolve(here, '../../apps/carta-lab/models/postre.glb'));
+    return {glb:await readFile(resolve(here, '../../apps/carta-lab/models/postre.glb')),note:'Ejemplo'};
   }
 
   log('🔎 Seleccionando las fotografías');
@@ -354,13 +354,13 @@ async function reconstruct(scan, dir) {
     try {
       if (rsOk) {
         try {
-          return { glb: await realityScan(selected, dir, bottle), engineUsed: 'real', note: 'RealityScan' };
+          return { glb: await realityScan(selected, dir, bottle), engineUsed: 'real', selected:selection.real.length,note: 'RealityScan' };
         } catch (err) {
           if (!colmapOk) throw err;
           log(`⚠ RealityScan no salió (${err.message.split('\n')[0]}). Se prueba con COLMAP.`);
         }
       }
-      return { glb: await photogrammetry(selected, dir, bottle), engineUsed: 'real', note: 'COLMAP' };
+      return { glb: await photogrammetry(selected, dir, bottle), engineUsed: 'real', selected:selection.real.length,note: 'COLMAP' };
     } catch (err) {
       if (bottle) throw err;
       log(`⚠ la fotogrametría no salió (${err.message.split('\n')[0]}). Se usa la IA con la mejor foto.`);
@@ -419,8 +419,16 @@ async function aiFromJob(dir) {
 }
 
 /** Sube el modelo a Gastro IQ: aparece en la carta. */
+async function sendUsage(scan,usage){
+  try{
+    const res=await api('/api/worker/scans/'+scan.id+'/usage',{method:'POST',json:usage});
+    if(!res.ok)throw Error('HTTP '+res.status);
+  }catch(err){log('No se pudo sincronizar la medición: '+err.message);}
+}
 async function publish(scan, out) {
   const form = new FormData();
+  if(out.usage)form.set('usage',JSON.stringify(out.usage));
+  if(out.automatic)form.set('automatic','true');
   form.set('model', new Blob([out.glb], { type: 'model/gltf-binary' }), `escaneo-${scan.id}.glb`);
   form.set('up', scan.engine === 'local' ? cfg.up : 'y'); // la IA y la fotogrametría ya entregan +Y arriba
   if (Number.isInteger(out.bestFrame)) form.set('bestFrame', String(out.bestFrame)); // la foto que usó la IA
@@ -442,9 +450,22 @@ async function processNext() {
   const scan = await claim();
   if (!scan) return false;
   const dir = join(cfg.workDir, `escaneo-${scan.id}`);
+  const {meter,canPublish}=await import('./app/servidor.mjs');
+  const finish=meter();
+  let usage;
   try {
-    await publish(scan, await buildResult(scan, dir));
+    const out=await buildResult(scan,dir);
+    usage=finish(scan,out);
+    await sendUsage(scan,usage);
+    if(!FAKE && !canPublish(usage)){
+      await api('/api/worker/scans/'+scan.id+'/release',{method:'POST'});
+      log('Se requiere revisión. Abre el Motor 3D en modo gráfico.');
+      stop=true;
+      return true;
+    }
+    await publish(scan,{...out,usage,automatic:!FAKE});
   } catch (err) {
+    if(!usage)await sendUsage(scan,finish(scan,null));
     log(`❌ ${err.message}`);
     await failRemote(scan, err.message).catch(() => {});
   } finally {
@@ -532,7 +553,7 @@ if (APP) {
   const { startApp } = await import('./app/servidor.mjs');
   await startApp({
     cfg, api, heartbeat, engines, engineLabel, version: VERSION, here, iaOk, colmapOk,
-    claim, buildResult, aiFromJob, publish, failRemote, log, onLog: (fn) => { logListeners.add(fn); return () => logListeners.delete(fn); },
+    claim, buildResult, aiFromJob, sendUsage, publish, failRemote, log, onLog: (fn) => { logListeners.add(fn); return () => logListeners.delete(fn); },
     problem: () => problem, openWindow: !args.has('--sin-ventana'), port: Number(process.env.APP_PUERTO) || 4545,
   });
 } else {

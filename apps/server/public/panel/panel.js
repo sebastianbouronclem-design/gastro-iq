@@ -6,6 +6,10 @@ import { inclinacion, cobertura } from './angles.mjs';
 
 const view = document.getElementById('view');
 const topActions = document.getElementById('topActions');
+const siteRoot = location.pathname.match(/^\/r\/[a-z0-9-]+(?=\/)/)?.[0] || '';
+const scoped = path => typeof path === 'string' && /^\/(?!\/)/.test(path) && !path.startsWith(siteRoot + '/') ? siteRoot + path : path;
+const localFetch = (path, opts) => fetch(scoped(path), opts);
+const canDesign = () => !siteRoot || state.me?.isOwner;
 const state = { tab: 'platos', data: null };
 
 function el(tag, attrs = {}, ...children) {
@@ -15,7 +19,7 @@ function el(tag, attrs = {}, ...children) {
     if (k === 'class') node.className = v;
     else if (k === 'text') node.textContent = v;
     else if (k.startsWith('on') && typeof v === 'function') node.addEventListener(k.slice(2), v);
-    else node.setAttribute(k, v === true ? '' : v);
+    else node.setAttribute(k, v === true ? '' : ['src','href'].includes(k) ? scoped(v) : v);
   }
   for (const c of children.flat()) {
     if (c === null || c === undefined || c === false) continue;
@@ -33,7 +37,7 @@ const mb = (bytes) => {
 const notice = (kind, text) => el('div', { class: `notice ${kind}`, role: kind === 'error' ? 'alert' : 'status', text });
 
 async function api(path, opts = {}) {
-  const res = await fetch(path, { credentials: 'same-origin', ...opts });
+  const res = await localFetch(path, { credentials: 'same-origin', ...opts });
   if (res.status === 401) { renderLogin(); throw new Error('Sesión caducada'); }
   if (res.status === 204) return null;
   const type = res.headers.get('content-type') || '';
@@ -84,14 +88,14 @@ function passwordForm({ title, intro, fields, button, onSubmit, message }) {
 }
 
 async function postJson(path, data) {
-  const res = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
+  const res = await localFetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
   const body = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(body.error || 'No se pudo completar');
   return body;
 }
 
-const lastEmail = () => { try { return localStorage.getItem('giq_email') || ''; } catch { return ''; } };
-const rememberEmail = (e) => { try { localStorage.setItem('giq_email', e); } catch { /* sin almacenamiento */ } };
+const lastEmail = () => { try { return localStorage.getItem('giq_email' + siteRoot) || ''; } catch { return ''; } };
+const rememberEmail = (e) => { try { localStorage.setItem('giq_email' + siteRoot, e); } catch { /* sin almacenamiento */ } };
 
 function renderLogin(message) {
   const email = el('input', { type: 'email', autocomplete: 'username', inputmode: 'email', required: true, value: lastEmail() });
@@ -113,7 +117,7 @@ function renderLogin(message) {
 async function renderInvite(code) {
   let info;
   try {
-    const res = await fetch(`/api/admin/invite?code=${encodeURIComponent(code)}`, { cache: 'no-store' });
+    const res = await localFetch(`/api/admin/invite?code=${encodeURIComponent(code)}`, { cache: 'no-store' });
     info = await res.json();
     if (!res.ok) throw new Error(info.error || 'Invitación no válida');
   } catch (err) {
@@ -165,20 +169,21 @@ function renderSetup(code) {
 }
 
 document.getElementById('logout').addEventListener('click', async () => {
-  await fetch('/api/admin/logout', { method: 'POST' });
-  location.href = '/';
+  await localFetch('/api/admin/logout', { method: 'POST' });
+  location.href = siteRoot + '/';
 });
 
 /* ---------------- Estructura ---------------- */
 
 const TABS = [
+  ['consumo','Consumo 3D'],
   ['platos', 'Platos'], ['diseno', 'Diseño'], ['estadisticas', 'Estadísticas'], ['cuestionarios', 'Cuestionarios'], ['ajustes', 'Ajustes y QR'],
 ];
 
 function shell(content) {
   topActions.hidden = false;
   const tabs = el('div', { class: 'tabs', role: 'tablist' },
-    TABS.map(([id, label]) => el('button', {
+    (state.me?.superadmin ? [['restaurantes', 'Restaurantes'], ...TABS] : TABS).filter(([id]) => id !== 'diseno' || canDesign()).map(([id, label]) => el('button', {
       type: 'button', role: 'tab', 'aria-selected': String(state.tab === id), text: label,
       onclick: () => { state.tab = id; route(); },
     })),
@@ -190,8 +195,10 @@ async function route() {
   const loading = el('p', { class: 'muted', text: 'Cargando…' });
   shell(loading);
   try {
-    if (state.tab === 'platos') loading.replaceWith(await renderDishes());
+    if (state.tab === 'restaurantes' && state.me?.superadmin) loading.replaceWith(await restaurantsView());
+    else if (state.tab === 'platos') loading.replaceWith(await renderDishes());
     else if (state.tab === 'diseno') loading.replaceWith(await renderDesign());
+    else if (state.tab === 'consumo') loading.replaceWith(await usagePage());
     else if (state.tab === 'estadisticas') loading.replaceWith(await renderStats());
     else if (state.tab === 'cuestionarios') loading.replaceWith(await renderFeedback());
     else loading.replaceWith(await renderSettings());
@@ -449,7 +456,7 @@ function openForm(dish) {
     if (!model.files.length) data.delete('model');
 
     const xhr = new XMLHttpRequest();
-    xhr.open(editing ? 'PUT' : 'POST', editing ? `/api/admin/dishes/${encodeURIComponent(dish.id)}` : '/api/admin/dishes');
+    xhr.open(editing ? 'PUT' : 'POST', scoped(editing ? `/api/admin/dishes/${encodeURIComponent(dish.id)}` : '/api/admin/dishes'));
     submit.disabled = true;
     progress.hidden = false; progressText.hidden = false;
     progressText.textContent = 'Guardando…';
@@ -511,25 +518,48 @@ async function showSaved(result, text) {
 
 /* ---------------- Estadísticas ---------------- */
 
-async function renderStats() {
-  const s = await api('/api/admin/stats?days=30');
+async function renderStats(site = null, days = 30) {
+  const path = site ? '/api/admin/restaurants/' + site.slug + '/stats' : '/api/admin/stats';
+  const s = await api(path + '?days=' + days);
   const t = s.totals;
-  const kpi = (n, label) => el('div', { class: 'kpi' }, el('b', { text: String(n || 0) }), el('span', { text: label }));
-  const rows = s.perDish.map((d) => el('tr', {},
-    el('td', { text: d.name }), el('td', { class: 'num', text: String(d.views) }), el('td', { class: 'num', text: String(d.ar_clicks) }),
-    el('td', { class: 'num', text: String(d.ar_sessions) }), el('td', { class: 'num', text: String(d.errors) })));
-  return el('section', {},
-    el('div', { class: 'head' }, el('div', {}, el('h1', { text: 'Estadísticas' }), el('span', { class: 'muted', text: `Últimos ${s.days} días` }))),
-    el('div', { class: 'kpis' },
-      kpi(t.menu_open, 'Aperturas de carta'), kpi(t.dish_view, 'Fichas de plato vistas'),
-      kpi(t.ar_click, 'Pulsaciones «Ver en mi mesa»'), kpi(t.ar_session, 'Sesiones de AR iniciadas')),
-    el('div', { class: 'scroll' }, el('table', {},
-      el('thead', {}, el('tr', {}, el('th', { text: 'Plato' }), el('th', { class: 'num', text: 'Vistas' }), el('th', { class: 'num', text: 'Pulsan AR' }), el('th', { class: 'num', text: 'AR iniciada' }), el('th', { class: 'num', text: 'Errores' }))),
-      el('tbody', {}, rows))),
-    el('p', { class: 'hint', text: 'Datos anónimos: no se guardan IP, cookies ni datos personales. «AR iniciada» solo se mide en Android (WebXR); en iPhone la AR se abre en una app de Apple que no informa a la web. Vistas y pulsaciones no son ventas.' }),
-  );
+  const dashboard = el('section', {class:'stack'});
+  const period = el('div',{class:'row'}, [7,30,90].map(n=>el('button',{
+    class:'btn small'+(days===n?'':' ghost'), text:n+' días', 'aria-pressed':String(days===n),
+    onclick:async()=>{
+      try { dashboard.replaceWith(await renderStats(site,n)); }
+      catch(err){ dashboard.prepend(notice('error',err.message)); }
+    }
+  })));
+  function kpi(key,label){
+    const value=t[key]||0;
+    const before=s.previous[key]||0;
+    const change=before?Math.round((value/before-1)*100):null;
+    const delta=change===null?'Antes · 0':(change>0?'+':'')+change+' % · antes '+before;
+    return el('div',{class:'kpi'},el('span',{text:label}),el('b',{text:value}),el('small',{class:'muted',text:delta}));
+  }
+  function table(headers,data,empty){
+    if(!data.length)return el('p',{class:'muted',text:empty});
+    return el('div',{class:'scroll'},el('table',{},
+      el('thead',{},el('tr',{},headers.map((text,i)=>el('th',{class:i?'num':'',text})))),
+      el('tbody',{},data.map(row=>el('tr',{},row.map((text,i)=>el('td',{class:i?'num':'',text})))))));
+  }
+  const views=t.dish_view||0;
+  const interest=views?((t.ar_click||0)*100/views).toLocaleString('es-ES',{maximumFractionDigits:1}):'—';
+  dashboard.append(
+    el('div',{class:'head'},el('h1',{text:site?site.name:'Estadísticas comerciales'}),period),
+    el('p',{class:'muted',text:'Últimos '+days+' días frente a los '+days+' anteriores.'}),
+    el('div',{class:'kpis'},kpi('menu_open','Aperturas de carta'),kpi('qr','Desde enlace QR'),
+      kpi('dish_view','Vistas de platos'),kpi('ar_click','Pulsaciones en AR'),
+      kpi('ar_session','Inicios WebXR'),kpi('model_error','Errores del visor')),
+    el('article',{class:'card grid'},el('h2',{text:'Interés por los platos'}),
+      el('p',{text:views?interest+' pulsaciones de AR por cada 100 vistas de platos.':'Aún no hay vistas de platos.'}),
+      table(['Plato','Vistas','Pulsaciones AR','WebXR','Errores'],s.perDish.map(d=>[d.name,d.views,d.ar_clicks,d.ar_sessions,d.errors]),'Aún no hay platos.')),
+    el('article',{class:'card grid'},el('h2',{text:'Actividad por mesa'}),
+      table(['Mesa','Aperturas','Desde QR','Vistas','Pulsaciones AR'],s.tables.map(r=>[r.mesa,r.opens,r.qr,r.views,r.clicks]),'Utiliza el QR de cada mesa para distinguir su actividad.')),
+    el('p',{class:'hint',text:'Se cuentan acciones anónimas, incluidas las repetidas. Las aperturas desde enlaces QR ya están incluidas en el total. WebXR solo informa de sesiones compatibles. Estos datos no indican clientes únicos ni ventas.'}));
+  if(site)dashboard.prepend(el('button',{class:'btn ghost small',text:'Volver a restaurantes',onclick:route}));
+  return dashboard;
 }
-
 /* ---------------- Cuestionarios ---------------- */
 
 const FEEDBACK_LABELS = {
@@ -588,16 +618,30 @@ async function renderSettings() {
   const mesa = el('input', { type: 'text', placeholder: 'Ej.: 4 (vacío = carta general)', maxlength: 10, pattern: '[A-Za-z0-9_-]*' });
   const img = el('img', { alt: 'Código QR', src: '/api/admin/qr' });
   const link = el('a', { class: 'btn ghost small', href: '/api/admin/qr', download: 'qr-carta.png', text: 'Descargar PNG' });
-  const urlText = el('p', { class: 'hint', text: `${location.origin}/` });
-  const update = () => {
-    const m = mesa.value.trim().replace(/[^\w-]/g, '').slice(0, 10);
-    const q = m ? `?mesa=${encodeURIComponent(m)}` : '';
-    img.src = `/api/admin/qr${q}`;
-    link.href = `/api/admin/qr${q}`;
-    link.download = m ? `qr-mesa-${m}.png` : 'qr-carta.png';
-    urlText.textContent = `${location.origin}/${q}`;
+  const {url}=await api('/api/admin/qr/link');
+  const svg=el('a',{class:'btn ghost small',text:'SVG para imprenta'});
+  const urlText=el('input',{type:'text',readonly:true,'aria-label':'Enlace permanente'});
+  const copy=el('button',{class:'btn small',text:'Copiar enlace',onclick:async()=>{
+    try { await navigator.clipboard.writeText(urlText.value); copy.textContent='Copiado'; }
+    catch { urlText.select(); copy.textContent='Copia el texto seleccionado'; }
+  }});
+  const update=()=>{
+    const m=mesa.value.trim();
+    const valid=!m || /^[A-Za-z0-9_-]{1,10}$/.test(m);
+    mesa.setCustomValidity(valid?'':'Usa letras sin tildes, números o guiones.');
+    for(const node of [img,link,svg,urlText,copy])node.hidden=!valid;
+    if(!valid){mesa.reportValidity();return;}
+    const q=m?'?mesa='+encodeURIComponent(m):'';
+    const filename='qr-'+(siteRoot.slice(3)||'carta')+(m?'-mesa-'+m:'');
+    img.src=link.href=siteRoot+'/api/admin/qr'+q;
+    svg.href=link.href+(m?'&':'?')+'format=svg';
+    link.download=filename+'.png';
+    svg.download=filename+'.svg';
+    urlText.value=url+q;
+    copy.textContent='Copiar enlace';
   };
-  mesa.addEventListener('input', update);
+  mesa.addEventListener('input',update);
+  update();
 
   const cur = el('input', { type: 'password', autocomplete: 'current-password' });
   const nxt = el('input', { type: 'password', autocomplete: 'new-password', minlength: '8' });
@@ -616,20 +660,21 @@ async function renderSettings() {
   });
 
   const teamCard = await renderTeam();
-  const langCard = await renderLanguageSettings();
-  const kiriForm = await renderKiriSettings();
-  const workerCard = await renderWorkerSettings();
+  const langCard = canDesign() && await renderLanguageSettings();
+  const kiriForm = !siteRoot && state.me?.isOwner && await renderKiriSettings();
+  const workerCard = state.me?.isOwner && await renderWorkerSettings();
   return el('section', { class: 'stack' },
     el('h1', { text: 'Ajustes y QR' }),
-    form,
+    canDesign() && form,
     teamCard,
     langCard,
     workerCard,
     kiriForm,
     el('div', { class: 'card grid qr' },
-      el('h2', { text: 'Código QR' }),
+      el('h2', { text: 'QR permanente' }),
       field('Mesa', mesa, 'Cada mesa puede tener su QR; así ves desde qué mesa se abre la carta.'),
-      img, urlText, el('div', { class: 'row' }, link)),
+      el('p',{class:'hint',text:'Puedes cambiar el nombre, los precios y el diseño sin volver a imprimir el QR. Conserva el dominio del enlace.'}),
+      img, urlText, el('div', { class: 'row' }, link,svg,copy)),
     el('div', { class: 'card grid' },
       el('h2', { text: 'Enlaces útiles' }),
       el('a', { href: '/guia.html', target: '_blank', rel: 'noopener', text: 'Guía para escanear platos' }),
@@ -1353,7 +1398,7 @@ async function renderRecording(dish) {
     if (height.value) data.set('heightCm', height.value);
     data.set('engine', engine);
     const xhr = new XMLHttpRequest();
-    xhr.open('POST', `/api/admin/dishes/${encodeURIComponent(dish.id)}/scan`);
+    xhr.open('POST', scoped(`/api/admin/dishes/${encodeURIComponent(dish.id)}/scan`));
     send.disabled = true; recBtn.disabled = true;
     xhr.upload.onprogress = (ev) => {
       if (!ev.lengthComputable) return;
@@ -1445,7 +1490,7 @@ async function renderTeam() {
     const msg = el('div');
     const form = el('form', { class: 'grid' },
       el('div', { class: 'cols' }, field('Correo', email), field('Nombre', name)),
-      el('label', { class: 'check' }, owner, 'Puede gestionar el equipo (invitar y quitar personas)'),
+      el('label', { class: 'check' }, owner, 'Propietario con gestión del equipo, diseño y ajustes'),
       msg,
       el('div', { class: 'row end' }, el('button', { class: 'btn', type: 'submit', text: 'Crear enlace de invitación' })));
     form.addEventListener('submit', async (e) => {
@@ -1468,7 +1513,7 @@ async function renderTeam() {
           if (!ok) return;
           try { const r = await api(`/api/admin/users/${u.id}/invite`, { method: 'POST' }); await draw(inviteBox(r.user, r.link)); } catch (err) { rowMsg.replaceChildren(notice('error', err.message)); }
         } }),
-        el('button', { class: 'btn ghost small', type: 'button', text: u.isOwner ? 'Quitar gestión del equipo' : 'Dar gestión del equipo', onclick: async () => {
+        el('button', { class: 'btn ghost small', type: 'button', text: u.isOwner ? 'Cambiar a equipo' : 'Hacer propietario', onclick: async () => {
           try { await api(`/api/admin/users/${u.id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ isOwner: !u.isOwner }) }); await draw(); } catch (err) { rowMsg.replaceChildren(notice('error', err.message)); }
         } }),
         el('button', { class: 'btn danger small', type: 'button', text: 'Quitar acceso', onclick: async () => {
@@ -1489,7 +1534,7 @@ async function renderTeam() {
 
     box.replaceChildren(...[
       el('h2', { text: 'Equipo' }),
-      el('p', { class: 'hint', text: 'Cada persona entra con su correo y su propia contraseña, y su sesión queda abierta 90 días en su móvil. Todos pueden editar la carta; solo los propietarios invitan o quitan personas. La clave del ordenador (escaneo 3D) es una sola para todo el restaurante.' }),
+      el('p', { class: 'hint', text: 'Cada persona entra con su correo y su propia contraseña, y su sesión queda abierta 90 días en su móvil. El equipo puede gestionar platos y escaneos. Los propietarios también gestionan accesos y la clave del motor. La clave del ordenador (escaneo 3D) es una sola para todo el restaurante.' }),
       flash || null,
       el('div', { class: 'stack' }, rows),
       el('h3', { text: 'Invitar a alguien' }),
@@ -1533,7 +1578,7 @@ async function renderDesign() {
     .filter(([src]) => src)
     .map(([src, label], i) => el('button', {
       type: 'button', class: 'seg-btn', 'aria-pressed': String(i === 0), text: label,
-      onclick: (e) => { pageBtns.forEach((b) => b.setAttribute('aria-pressed', String(b === e.currentTarget))); frame.src = src; },
+      onclick: (e) => { pageBtns.forEach((b) => b.setAttribute('aria-pressed', String(b === e.currentTarget))); frame.src = scoped(src); },
     }));
   const replayBtn = el('button', { type: 'button', class: 'btn ghost small', text: '▶ Ver animación', onclick: () => send(true) });
   const previewBox = el('div', { class: 'preview' },
@@ -1599,7 +1644,7 @@ async function renderDesign() {
   const logoFile = el('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp' });
   const logoDel = el('button', { type: 'button', class: 'btn ghost small', text: 'Quitar logo' });
   const logoMsg = el('div');
-  const showLogo = () => { logoImg.hidden = !logoUrl; if (logoUrl) logoImg.src = `${logoUrl}?v=${Date.now()}`; logoDel.hidden = !logoUrl; };
+  const showLogo = () => { logoImg.hidden = !logoUrl; if (logoUrl) logoImg.src = `${scoped(logoUrl)}?v=${Date.now()}`; logoDel.hidden = !logoUrl; };
   logoFile.addEventListener('change', async () => {
     const file = logoFile.files?.[0];
     if (!file) return;
@@ -1764,10 +1809,13 @@ async function renderLanguageSettings() {
 
 async function renderWorkerSettings() {
   const w = await workerStatus();
+  if(w?.central)return el('div',{class:'card grid'},el('h2',{text:'Motor 3D central'}),
+    el('p',{text:w.paired?workerLine(w):'Solicita al administrador que vuelva a vincular el motor.'}),
+    el('p',{class:'muted',text:w.waiting+' en cola · '+w.processing+' en proceso'}));
   const msg = el('div');
   const card = el('div', { class: 'card grid' },
     el('h2', { text: 'Mi ordenador: escaneo 3D gratis' }),
-    el('p', { class: 'hint', text: 'Tu ordenador con tarjeta NVIDIA procesa las grabaciones con Meshroom (gratis, código abierto) y devuelve el modelo a la carta. Instrucciones en workers/reconstruction/LEEME.md del repositorio.' }),
+    el('p', { class: 'hint', text: 'Configura Gastro IQ Motor 3D con la clave de este restaurante y la dirección ' + location.origin + siteRoot + '. Solo procesará los escaneos de esta carta.' }),
     el('p', { class: `badge ${w?.online ? 'on' : w?.paired ? 'warn' : ''}`, text: workerLine(w) }),
     w && (w.waiting || w.processing) ? el('p', { class: 'hint', text: `En cola: ${w.waiting} · procesándose: ${w.processing}` }) : null,
     msg,
@@ -1847,12 +1895,12 @@ function readHash() {
     scan: h.get('escanear'),
     add: h.has('nuevo'),
     design: h.has('diseno'),
-    back: back && back.startsWith('/') && !back.startsWith('//') ? back : null,
+    back: back && back.startsWith(siteRoot + '/') && /^(?:index[.]html|plato[.]html)?(?:[?].*)?$/.test(back.slice(siteRoot.length+1)) ? back : null,
   };
 }
 
 async function start() {
-  const s = await fetch('/api/admin/session', { cache: 'no-store' }).then((r) => r.json()).catch(() => null);
+  const s = await localFetch('/api/admin/session', { cache: 'no-store' }).then((r) => r.json()).catch(() => null);
   if (!s) { view.replaceChildren(notice('error', 'No se puede conectar con el servidor. Si acaba de arrancar, espera un minuto y recarga.')); return; }
   if (!s.enabled) { view.replaceChildren(notice('error', 'El panel no está configurado en el servidor.')); return; }
   const hash = readHash();
@@ -1865,6 +1913,8 @@ async function start() {
   }
   if (!s.loggedIn) { renderLogin(); return; }
   state.me = s.user;
+  state.tab = s.user?.superadmin ? 'restaurantes' : 'platos';
+  if (siteRoot) document.querySelector('.brand .muted').textContent = '· ' + siteRoot.slice(3);
   const who = document.getElementById('who');
   if (who) who.textContent = s.user?.name || s.user?.email || '';
   state.returnTo = hash.back;
@@ -1884,8 +1934,222 @@ async function start() {
       if (hash.add || dish) { openForm(dish || undefined); return; }
     } catch { /* si falla, se muestra la lista */ }
   }
-  if (hash.design) { history.replaceState(null, '', location.pathname); state.tab = 'diseno'; }
+  if (hash.design && canDesign()) { history.replaceState(null, '', location.pathname); state.tab = 'diseno'; }
   route();
 }
 
 start();
+
+// Administración de plataforma. Los enlaces a los paneles exigen la cuenta del local.
+async function restaurantsView() {
+  const root = '/api/admin/restaurants';
+  const write = (path, method, data) => api(root + path, {
+    method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data),
+  });
+  const list = el('div', { class: 'stack' });
+  const message = el('div', { 'aria-live': 'polite' });
+  const name = el('input', { required: true, maxlength: 80, placeholder: 'La Terraza' });
+  const email = el('input', { required: true, type: 'email', autocomplete: 'off' });
+  const slug = el('input', { required: true, minlength: 2, maxlength: 48, pattern: '[a-z0-9]+(?:-[a-z0-9]+)*', placeholder: 'la-terraza' });
+  const create = el('button', { type: 'submit', class: 'btn', text: 'Crear e invitar' });
+  const form = el('form', { class: 'card grid' },
+    el('h2', { text: 'Nuevo restaurante' }), field('Nombre comercial', name),
+    field('Dirección de la carta', slug, 'Se usará en el QR permanente. Por ejemplo, /r/la-terraza/'),
+    field('Correo del propietario', email), el('div', { class: 'row end' }, create));
+  let manual = false;
+  slug.oninput = () => { manual = !!slug.value; };
+  name.oninput = () => {
+    if (!manual) slug.value = name.value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-').slice(0,48).replace(/^-|-$/g, '');
+  };
+  async function run(button, action) {
+    button.disabled = true;
+    message.replaceChildren();
+    try {
+      message.append(await action());
+      await refresh();
+    } catch (error) { message.append(notice('error', error.message)); }
+    finally { button.disabled = false; message.scrollIntoView({block:'nearest'}); }
+  }
+  form.onsubmit = event => {
+    event.preventDefault();
+    run(create, async () => {
+      const payload = {name:name.value, slug:slug.value, email:email.value.trim()};
+      const result = await write('', 'POST', payload);
+      form.reset();
+      manual = false;
+      return inviteBox({email:payload.email}, result.link);
+    });
+  };
+  const link = (href, text) => el('a', { class:'btn ghost small', href, text, target:'_blank', rel:'noopener' });
+  function card(site) {
+    const enable=!site.connected;
+    const label=site.connected?'Desvincular motor':site.central?'Volver a vincular':'Vincular motor 3D';
+    const motor=el('button',{class:'btn ghost small',text:label});
+    motor.onclick=async()=>{
+      if(!await confirmDialog(label+' · '+site.name, enable ?
+        'El ordenador con la clave actual de Gastro IQ podrá descargar las capturas y publicar modelos de este local. Confirma que solo tu laptop tiene esa clave.' :
+        'El ordenador central dejará de recibir los trabajos del local.',label))return;
+      run(motor,async()=>{
+        await write('/'+site.slug+'/motor','PUT',{enabled:enable});
+        return notice('ok',site.name+(enable?' vinculado al motor central.':' desvinculado.'));
+      });
+    };
+    const stats=el('button',{class:'btn small',text:'Estadísticas',onclick:async()=>{
+      try { const page=await renderStats(site); if(stats.isConnected){ shell(page); window.scrollTo(0,0); } }
+      catch(err){message.replaceChildren(notice('error',err.message));}
+    }});
+    const action = site.active ? 'Suspender' : 'Reactivar';
+    const toggle = el('button', { class:'btn ghost small', text:action });
+    toggle.onclick = async () => {
+      if (!await confirmDialog(action+' '+site.name+'?', site.active ?
+        'Se cerrarán las sesiones y el QR dejará de mostrar la carta. Se conservarán los datos.' :
+        'La carta volverá a estar disponible con el mismo QR.', action)) return;
+      run(toggle, async () => {
+        await write('/'+site.slug, 'PATCH', {active:!site.active});
+        return notice('ok', site.name + (site.active ? ' suspendido.' : ' reactivado.'));
+      });
+    };
+    const owners = site.owners.map(owner => {
+      const renew = el('button', {class:'btn ghost small', text:'Renovar invitación'});
+      renew.onclick = async () => {
+        if (!await confirmDialog('¿Renovar invitación?', 'El enlace anterior de '+owner.email+' quedará anulado.', 'Renovar')) return;
+        run(renew, async () => inviteBox(owner, (await write('/'+site.slug+'/invite','POST',{id:owner.id})).link));
+      };
+      return el('div',{class:'row'}, el('span',{text:owner.email + (owner.activated ? ' · Propietario' : ' · Pendiente')}),
+        !owner.activated && site.active && renew);
+    });
+    return el('article', {class:'card grid'},
+      el('div',{class:'row'},el('h2',{text:site.name}),el('span',{class:site.active?'badge on':'badge',text:site.active?'Activo':'Suspendido'})),
+      el('p',{class:'muted',text:'/r/'+site.slug+'/ · '+site.dishes+' platos publicados · '+site.members+' cuentas activadas'}),
+      el('p',{text:'30 días · '+site.opens+' aperturas · '+site.clicks+' pulsaciones de AR'}),
+      el('p',{class:'muted',text:(site.connected?'Motor central':site.central?'Motor pendiente de reconexión':'Sin motor central')+' · '+site.waiting+' en cola'}),
+      owners, el('div',{class:'row'},stats,el('button',{class:'btn ghost small',text:'Consumo 3D',onclick:()=>openUsage(site.slug)}),site.active && motor,site.active && link(site.menu,'Ver carta'), site.active && link(site.panel,'Acceso del local'), toggle));
+  }
+  async function refresh() {
+    const {restaurants} = await api(root);
+    list.replaceChildren(...restaurants.map(card));
+    if (!restaurants.length) list.append(el('p',{class:'muted',text:'Aquí aparecerá tu primer restaurante.'}));
+  }
+  await refresh();
+  return el('section',{class:'stack'}, el('h1',{text:'Restaurantes'}),
+    el('p',{class:'muted',text:'Crea el local y comparte la invitación en privado. El propietario podrá personalizar su carta y descargar el QR en Ajustes y QR.'}),
+    form, message, list);
+}
+
+const usageLabels={models:'Modelos',mb:'Archivos (MB)',minutes:'Minutos',repeats:'Regeneraciones',watts:'Potencia media (W)',tariff:'Precio por kWh'};
+const fmtUsage=(n,unit='')=>n==null?'—':Number(n).toLocaleString('es-ES',{maximumFractionDigits:2})+unit;
+const dateUsage=d=>d?new Date(d).toLocaleString('es-ES',{dateStyle:'medium',timeStyle:'short'}):'—';
+const bytesUsage=n=>n==null?'—':mb(Number(n));
+const usageTable=(headers,rows)=>el('div',{class:'scroll'},el('table',{},
+  el('thead',{},el('tr',{},headers.map(text=>el('th',{text})))),
+  el('tbody',{},rows.map(row=>el('tr',{},row.map(v=>el('td',{},v??'—')))))));
+const usageButton=(text,onclick)=>el('button',{type:'button',class:'btn small ghost',text,onclick});
+function usageAlerts(r){
+  return r.alerts.map(a=>notice(a.level===100?'error':'warn',r.name+' · '+usageLabels[a.key]+' al '+a.level+' % o más. El procesamiento sigue activo.'));
+}
+async function openUsage(slug){
+  state.tab='consumo';
+  const wait=el('p',{text:'Consultando producción…'});
+  shell(wait);
+  try{wait.replaceWith(await usagePage(slug));window.scrollTo(0,0);}
+  catch(err){wait.replaceWith(notice('error',err.message));}
+}
+function usageLimits(r,path){
+  const fields={};
+  const form=el('form',{class:'grid'});
+  const currency=el('select',{},['EUR','PEN'].map(c=>el('option',{value:c,text:c,selected:r.limits.currency===c})));
+  for(const [key,label] of Object.entries(usageLabels)){
+    const input=el('input',{type:'number',min:0,max:1e9,step:['models','repeats'].includes(key)?1:'any',value:r.limits[key]||''});
+    fields[key]=input;
+    form.append(field(label,input));
+  }
+  const message=el('div');
+  form.append(field('Moneda',currency),el('button',{type:'submit',class:'btn',text:'Guardar límites'}),message);
+  form.onsubmit=async e=>{
+    e.preventDefault();
+    try{
+      const values=Object.fromEntries(Object.entries(fields).map(([key,input])=>[key,Number(input.value)]));
+      await api(path+'/limits',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({...values,currency:currency.value})});
+      await openUsage(r.slug);
+    }catch(err){message.replaceChildren(notice('error',err.message));}
+  };
+  return el('details',{class:'card'},el('summary',{text:'Límites y coste eléctrico'}),
+    el('p',{class:'hint',text:'Los avisos al 80 % y 100 % no bloquean trabajos. Deja en blanco para desactivar un límite. Para estimar el coste, indica la potencia media medida del equipo y tu tarifa eléctrica.'}),form);
+}
+function usageProduct(d,r,path){
+  const msg=el('div'),viewer=el('div'),actions=el('div',{class:'row'});
+  const info=el('div',{class:'grid'},el('p',{class:'hint',text:'Alta · '+dateUsage(d.created_at)+'   /   Modelo · '+dateUsage(d.processed)}));
+  const url=path+'/model/'+d.model_id;
+  const own=state.me?.superadmin||state.me?.isOwner;
+  if(d.model_id){
+    actions.append(usageButton('Ver 3D',async()=>{
+      if(viewer.childElementCount){viewer.replaceChildren();return;}
+      try{await loadViewer();viewer.replaceChildren(el('model-viewer',{src:url,'camera-controls':true,alt:d.name,...perspectiva({bottle:d.bottle,dimensions:{widthCm:d.width_cm,heightCm:d.height_cm,depthCm:d.depth_cm}})}));}
+      catch{msg.replaceChildren(notice('error','No se pudo cargar el visor.'));}
+    }),el('a',{class:'btn small ghost',href:url,download:d.id+'.glb',text:'Descargar GLB'}));
+    if(own&&!d.reviewed_at)actions.append(usageButton('Marcar revisado',async e=>{
+      const btn=e.currentTarget;try{await api(path+'/review/'+d.model_id,{method:'POST'});btn.remove();msg.replaceChildren(notice('ok','Revisión registrada.'));}
+      catch(err){msg.replaceChildren(notice('error',err.message));}
+    }));
+    const rows=[['GLB recibido / optimizado / móvil',[d.input_bytes,d.size_bytes,d.mobile_bytes].map(bytesUsage).join(' / ')],
+      ['Medidas en cm (ancho × fondo × alto)',[d.width_cm,d.depth_cm,d.height_cm].map(x=>fmtUsage(x)).join(' × ')],
+      ['Motor · tiempo',d.engine+' · '+fmtUsage(d.seconds,' s')],['Textura · triángulos',(d.texture||'—')+' · '+fmtUsage(d.triangles)],
+      ['Fotogramas recibidos / usados',fmtUsage(d.frames)+' / '+fmtUsage(d.selected)],['Revisado',dateUsage(d.reviewed_at)]];
+    if(state.me?.superadmin)rows.push(['CPU · GPU · RAM máxima',[fmtUsage(d.cpu,'%'),fmtUsage(d.gpu,'%'),fmtUsage(d.ram,' GiB')].join(' · ')]);
+    info.append(usageTable(['Ficha técnica','Valor'],rows));
+  }
+  if(own&&d.photo&&!d.bottle)actions.append(usageButton('Regenerar desde foto',async e=>{
+    const btn=e.currentTarget;
+    if(!await confirmDialog('Regenerar '+d.name+'?', 'Se usará la foto de carta para crear una aproximación con IA. Al publicar el resultado se sustituirá el modelo actual.','Enviar al motor'))return;
+    btn.disabled=true;
+    try{await api(path+'/regenerate/'+encodeURIComponent(d.id),{method:'POST'});msg.replaceChildren(notice('ok','Enviado a la cola.'));}
+    catch(err){btn.disabled=false;msg.replaceChildren(notice('error',err.message));}
+  }));
+  const versions=r.versions.filter(x=>x.dish_id===d.id);
+  const scans=r.scans.filter(x=>x.dish_id===d.id);
+  const band=d.score==null?'Sin medición':d.score<65?'Nueva captura':d.warning||d.score<80?'Revisión manual':d.score>=90?'Excelente':'Buena';
+  if(d.score!=null){
+    const badge=el('strong',{text:fmtUsage(d.score,'/100')+' · '+band});
+    badge.style.color=d.score<65?'#a61729':d.warning||d.score<80?'#865200':'#166536';
+    info.prepend(badge);
+  }
+  info.append(actions,msg,viewer);
+  if(versions.length)info.append(usageTable(['Versión','Motor','Peso','Calidad'],versions.map(v=>[dateUsage(v.created_at),v.engine,bytesUsage(v.size_bytes),fmtUsage(v.score,'/100')])));
+  if(scans.length)info.append(usageTable(['Captura','Estado','Fotos','Detalle'],scans.map(v=>[dateUsage(v.created_at),v.status,v.frames,v.error])));
+  return el('details',{class:'card'},el('summary',{},el('div',{},el('strong',{text:d.name+' · '+(d.published?'Publicado':'Borrador')}),
+    el('div',{class:'muted',text:(d.model_id?bytesUsage(d.size_bytes)+' · '+fmtUsage(d.score,'/100')+' · '+band+' · '+dateUsage(d.processed):'Sin modelo · '+dateUsage(d.created_at))}))),info);
+}
+async function usagePage(slug){
+  const global=state.me?.superadmin;
+  const page=el('section',{class:'stack'});
+  if(global&&slug===undefined){
+    const all=await api('/api/admin/usage/all');
+    page.append(el('h1',{text:'Consumo y producción 3D'}),el('p',{class:'muted',text:'Mes actual (UTC) · Selecciona un establecimiento para ver su inventario y configurar los avisos.'}),
+      el('div',{class:'card'},usageTable(['Establecimiento','Modelos','MB actuales','Minutos','Calidad','Fallidos','Electricidad est.'],all.map(r=>{
+        const t=r.totals;
+        return [usageButton(r.name+' · '+(r.slug||'Principal'),()=>openUsage(r.slug)),t.models,fmtUsage(t.mb),fmtUsage(t.minutes),fmtUsage(t.quality,'/100'),t.failures,fmtUsage(t.cost,' '+r.limits.currency)];
+      }))),...all.flatMap(usageAlerts));
+    return page;
+  }
+  const path=slug?'/api/admin/restaurants/'+slug+'/usage':'/api/admin/usage';
+  const r=await api(path),t=r.totals;
+  if(global)page.append(usageButton('Todos los establecimientos',()=>openUsage()));
+  const kpi=(key,label,unit='')=>el('div',{class:'kpi'},el('span',{text:label}),el('b',{text:fmtUsage(t[key],unit)}),
+    r.limits[key]?el('small',{text:'de '+r.limits[key]}):null);
+  page.append(el('h1',{text:r.name}),el('p',{class:'muted',text:'Producción del mes (UTC) · Archivos e inventario actuales'}),
+    ...usageAlerts(r),el('div',{class:'kpis'},kpi('models','Modelos añadidos'),kpi('mb','Archivos (MB)'),kpi('minutes','Minutos medidos'),
+    kpi('quality','Calidad media','/100'),kpi('repeats','Regeneraciones'),kpi('failures','Escaneos fallidos'),kpi('attempts','Intentos medidos'),kpi('errors','Intentos con error'),
+    global&&[kpi('cpu','CPU media',' %'),kpi('gpu','GPU media',' %'),kpi('ram','RAM máxima',' GiB'),kpi('cost','Electricidad est.',' '+r.limits.currency)]),
+    el('p',{class:'hint',text:'Fotos y modelos · '+bytesUsage(t.media)+'   /   Copias móviles · '+bytesUsage(t.mobile)+'   /   Capturas temporales · '+bytesUsage(t.inputs)+'. El guion indica que no hay medición.'}));
+  if(global)page.append(el('p',{class:'hint',text:'Los porcentajes son medias de los trabajos medidos en el equipo completo. El coste usa los minutos registrados, la potencia y la tarifa configuradas.'}),usageLimits(r,path));
+  const search=el('input',{type:'search',placeholder:'Buscar producto','aria-label':'Buscar producto'});
+  const list=el('div',{class:'stack'});
+  search.oninput=()=>list.replaceChildren(...r.products.filter(d=>d.name.toLowerCase().includes(search.value.trim().toLowerCase())).map(d=>usageProduct(d,r,path)));
+  search.oninput();
+  page.append(el('h2',{text:'Inventario · '+t.products+' productos · '+t.inventory+' con modelo'}),search,list);
+  if(r.runs.length)page.append(el('h2',{text:'Intentos del mes'}),usageTable(['Producto','Fecha','Motor','Resultado','Segundos','Calidad',...(global?['CPU','GPU','RAM máx.']:[])],
+    r.runs.map(x=>[x.dish_id,dateUsage(x.recorded_at),x.engine,x.failed?'Error':x.warning?'Alerta':'Procesado',fmtUsage(x.seconds),fmtUsage(x.score,'/100'),
+      ...(global?[fmtUsage(x.cpu,'%'),fmtUsage(x.gpu,'%'),fmtUsage(x.ram,' GiB')]:[])])));
+  return page;
+}

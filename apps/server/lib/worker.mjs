@@ -4,8 +4,9 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { Zip, ZipPassThrough } from 'fflate';
 import sharp from 'sharp';
-import { q, one, getSetting, setSetting, deleteSetting, toBuffer } from './db.mjs';
+import { restaurant, tx, q, one, getSetting, setSetting, deleteSetting, toBuffer } from './db.mjs';
 import { UploadError, savePhoto, deleteOrphanMedia } from './media.mjs';
+import {recordRun} from './usage.mjs';
 import { attachScanModel } from './kiri.mjs';
 
 const sha = (s) => createHash('sha256').update(String(s)).digest('hex');
@@ -13,11 +14,28 @@ const WORKER_ENGINES = ['local', 'ia', 'real'];
 export const REAL_MIN_FRAMES = 20; // con menos imágenes la fotogrametría no es fiable: se usa la IA
 const STALE = '3 hours'; // si el ordenador se apaga a mitad, el escaneo vuelve a la cola
 
+async function centralInfo(){
+  if(!restaurant())return null;
+  const row=await one(`SELECT r.motor_hash=(SELECT value FROM public.settings WHERE key='worker_token_hash') AS paired,
+    (SELECT value FROM public.settings WHERE key='worker_info') AS info,
+    (SELECT value FROM public.settings WHERE key='worker_last_seen') AS seen
+    FROM public.giq_restaurants r WHERE id=$1 AND active AND motor_hash IS NOT NULL`,[restaurant().id]);
+  if(!row)return null;
+  const machine=row.paired&&row.info?JSON.parse(row.info):null;
+  if(machine)machine.name='Gastro IQ';
+  return {paired:!!row.paired,seen:row.paired?row.seen:null,machine};
+}
 export async function createWorkerToken() {
-  const token = `giq-w-${randomBytes(24).toString('base64url')}`;
-  await setSetting('worker_token_hash', sha(token));
-  await deleteSetting('worker_last_seen');
-  return token;
+  return tx(async()=>{
+    if(restaurant()){
+      const row=await one('SELECT motor_hash FROM public.giq_restaurants WHERE id=$1 FOR UPDATE',[restaurant().id]);
+      if(row.motor_hash)throw new UploadError('El local usa el motor central.',409);
+    }
+    const token = `giq-w-${randomBytes(24).toString('base64url')}`;
+    await setSetting('worker_token_hash', sha(token));
+    await deleteSetting('worker_last_seen');
+    return token;
+  });
 }
 
 export async function revokeWorkerToken() {
@@ -32,12 +50,14 @@ export async function workerInfo() {
                 COUNT(*) FILTER (WHERE status = 'procesando')::int AS processing
            FROM scans WHERE engine IN ('local', 'ia', 'real')`),
   ]);
-  const seen = lastSeen ? new Date(lastSeen) : null;
+  const central=await centralInfo();
+  const stamp=central?central.seen:lastSeen;
+  const seen=stamp?new Date(stamp):null;
   return {
-    paired: Boolean(hash),
+    central:!!central, paired: central?central.paired:Boolean(hash),
     lastSeen: seen ? seen.toISOString() : null,
     online: Boolean(seen && Date.now() - seen.getTime() < 2 * 60_000),
-    machine: info ? JSON.parse(info) : null,
+    machine: central?central.machine:info ? JSON.parse(info) : null,
     waiting: queue.waiting,
     processing: queue.processing,
   };
@@ -51,6 +71,7 @@ export async function requireWorker(req, res, next) {
     if (!stored || !token) return res.status(401).json({ error: 'Clave del ordenador no válida. Genera una nueva en Panel → Ajustes.' });
     const a = Buffer.from(sha(token)); const b = Buffer.from(stored);
     if (a.length !== b.length || !timingSafeEqual(a, b)) return res.status(401).json({ error: 'Clave del ordenador no válida. Genera una nueva en Panel → Ajustes.' });
+    if(!restaurant())req.rootMotor=stored;
     await setSetting('worker_last_seen', new Date().toISOString());
     next();
   } catch (err) {
@@ -107,12 +128,13 @@ export async function claimScan(engines, scanId = null) {
  */
 export async function workerQueue() {
   const rows = await q(
-    `SELECT s.id, s.dish_id, s.engine, s.status, s.frames, s.width_cm, s.error, s.created_at, s.updated_at, s.locked_at,
+    `SELECT s.id, s.dish_id, s.engine,
+            CASE WHEN s.status='procesando' AND s.locked_at < now()-$1::interval THEN 'en_cola' ELSE s.status END AS status, s.frames, s.width_cm, s.error, s.created_at, s.updated_at, s.locked_at,
             d.name AS dish_name, d.photo_id
        FROM scans s JOIN dishes d ON d.id = s.dish_id
       WHERE s.engine IN ('local', 'ia', 'real')
         AND (s.status IN ('en_cola', 'procesando') OR (s.status IN ('listo', 'fallido') AND s.updated_at > now() - interval '7 days'))
-      ORDER BY s.id DESC LIMIT 60`,
+      ORDER BY s.id DESC`,[STALE],
   );
   const item = (r) => ({
     id: Number(r.id), dishId: r.dish_id, dishName: r.dish_name, engine: r.engine, status: r.status, frames: r.frames,
@@ -121,8 +143,8 @@ export async function workerQueue() {
   });
   const all = rows.map(item);
   return {
-    pending: all.filter((s) => s.status === 'en_cola').reverse(),
-    processing: all.filter((s) => s.status === 'procesando'),
+    pending: all.filter(s=>s.status==='en_cola').reverse(),
+    processing: all.filter(s=>s.status==='procesando'),
     recent: all.filter((s) => s.status === 'listo' || s.status === 'fallido').slice(0, 15),
   };
 }
@@ -140,7 +162,7 @@ export async function releaseScan(id) {
 }
 
 async function workerCan(engine) {
-  try { return (JSON.parse(await getSetting('worker_info') || '{}').engines || []).includes(engine); } catch { return false; }
+  try { return (await workerInfo()).machine?.engines?.includes(engine) || false; } catch { return false; }
 }
 const engineFor = async (frames) => (frames >= REAL_MIN_FRAMES && await workerCan('real') ? 'real' : 'ia');
 
@@ -162,7 +184,7 @@ export async function startPhotoScan(dishId, body = {}, { auto = false, photos =
   const widthCm = Number.isFinite(n) && n > 0 && n <= 200 ? n : dish.width_cm || DEFAULT_PLATE_CM;
   const files = photos.filter((f) => f?.buffer?.length).slice(0, MAX_PHOTO_FRAMES);
   const why = !files.length && !dish.photo_id ? 'Haz una foto o sube fotos o un vídeo del plato.'
-    : !await getSetting('worker_token_hash') ? 'Primero conecta tu ordenador: Ajustes y QR → Mi ordenador.'
+    : !(await workerInfo()).paired ? 'Primero conecta tu ordenador: Ajustes y QR → Mi ordenador.'
       : null;
   const busy = await one(`SELECT id FROM scans WHERE dish_id = $1 AND status IN ('enviando', 'en_cola', 'procesando')`, [dishId]);
   if (auto) {
@@ -203,7 +225,7 @@ export async function startCapture(dishId) {
   await q(`DELETE FROM scans WHERE status = 'enviando' AND engine IN ('ia', 'real') AND updated_at < now() - interval '2 hours'`);
   const dish = await one('SELECT id FROM dishes WHERE id = $1', [dishId]);
   if (!dish) throw new UploadError('Ese plato no existe', 404);
-  if (!await getSetting('worker_token_hash')) throw new UploadError('Primero conecta tu ordenador: Ajustes y QR → Mi ordenador.', 409);
+  if (!(await workerInfo()).paired) throw new UploadError('Primero conecta tu ordenador: Ajustes y QR → Mi ordenador.', 409);
   if (await one(`SELECT id FROM scans WHERE dish_id = $1 AND status IN ('en_cola', 'procesando')`, [dishId])) {
     throw new UploadError('Este plato ya tiene un 3D en proceso. Espera a que termine.', 409);
   }
@@ -316,6 +338,15 @@ export async function submitResult(id, file, body) {
   const scan = await lockedScan(id);
   if (!file?.buffer?.length) throw new UploadError('Falta el modelo GLB');
   if (scan.bottle && body?.engineUsed !== 'real') throw new UploadError('Esta botella requiere fotogrametría.');
+  let run=null;
+  if(body?.usage){
+    let metrics;
+    try { metrics=JSON.parse(body.usage); } catch { throw new UploadError('Medición inválida.'); }
+    if(body.automatic==='true' && (!Number.isInteger(metrics?.score)||metrics.score<80||metrics.warning||metrics.failed))
+      throw new UploadError('El modelo requiere revisión manual.',409);
+    await recordRun(id,metrics);
+    run=metrics.id;
+  }
   // La IA indica qué foto usó (la mejor): pasa a ser la foto del plato si se subieron fotos nuevas.
   const best = Number(body?.bestFrame);
   if (scan.set_photo && Number.isInteger(best) && best >= 0 && best < scan.frames) {
@@ -329,7 +360,7 @@ export async function submitResult(id, file, body) {
   }
   // Fotogrametría que falló y se resolvió con la IA: la carta debe decir que es aproximado.
   const status = scan.engine === 'real' ? (body?.engineUsed === 'ia' ? 'ia' : 'escaneado') : null;
-  const model = await attachScanModel(scan, file.buffer, { up: body?.up === 'z' ? 'z' : 'y', flip: body?.flip === 'true', status });
+  const model = await attachScanModel(scan, file.buffer, { up: body?.up === 'z' ? 'z' : 'y', flip: body?.flip === 'true', status, run });
   return { ok: true, dishId: scan.dish_id, model: model ? { widthCm: model.widthCm, heightCm: model.heightCm, triangles: model.triangles } : null };
 }
 

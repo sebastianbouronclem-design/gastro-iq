@@ -17,10 +17,10 @@ let T = {};           // textos del idioma actual
 const t = (key, vars = {}) => String(T[key] ?? dict?.languages?.es?.[key] ?? key).replace(/\{(\w+)\}/g, (_, k) => vars[k] ?? '');
 
 function storedLang() {
-  try { return localStorage.getItem('giq_lang'); } catch { return null; }
+  try { return localStorage.getItem('giq_lang' + (location.pathname.match(/^\/r\/[^/]+/)?.[0] || '')); } catch { return null; }
 }
 function storeLang(code) {
-  try { localStorage.setItem('giq_lang', code); } catch { /* sin almacenamiento */ }
+  try { localStorage.setItem('giq_lang' + (location.pathname.match(/^\/r\/[^/]+/)?.[0] || ''), code); } catch { /* sin almacenamiento */ }
 }
 
 function pickLang(available) {
@@ -133,10 +133,12 @@ async function loadMenu() {
 // editar, ocultar y añadir platos. Quien escanea el QR no tiene sesión y solo ve la carta.
 let owner = false;
 
+let canDesign = false;
 async function checkOwner() {
   if (!apiAvailable || preview) return false;
   try {
-    const s = await fetch('/api/admin/session', { cache: 'no-store', credentials: 'same-origin' }).then((r) => r.json());
+    const s = await fetch('api/admin/session', { cache: 'no-store', credentials: 'same-origin' }).then((r) => r.json());
+    canDesign = !location.pathname.startsWith('/r/') || s.user?.isOwner;
     return s.loggedIn === true;
   } catch {
     return false;
@@ -144,22 +146,22 @@ async function checkOwner() {
 }
 
 const here = () => location.pathname + location.search;
-const editUrl = (id) => `/panel/#editar=${encodeURIComponent(id)}&volver=${encodeURIComponent(here())}`;
-const scanUrl = (id) => `/panel/#escanear=${encodeURIComponent(id)}&volver=${encodeURIComponent(here())}`;
+const editUrl = (id) => `panel/#editar=${encodeURIComponent(id)}&volver=${encodeURIComponent(here())}`;
+const scanUrl = (id) => `panel/#escanear=${encodeURIComponent(id)}&volver=${encodeURIComponent(here())}`;
 
 function ownerBar() {
   return el('div', { class: 'owner-bar', role: 'region', 'aria-label': 'Modo edición' },
     el('span', { text: 'Modo edición · solo tú ves estos botones' }),
     el('div', { class: 'owner-actions' },
-      el('a', { class: 'btn btn-sm', href: `/panel/#nuevo&volver=${encodeURIComponent(here())}`, text: '+ Añadir plato' }),
-      el('a', { class: 'btn btn-sm ghost-light', href: '/panel/#diseno', text: 'Diseño' }),
-      el('a', { class: 'btn btn-sm ghost-light', href: '/panel/', text: 'Panel' }),
+      el('a', { class: 'btn btn-sm', href: `panel/#nuevo&volver=${encodeURIComponent(here())}`, text: '+ Añadir plato' }),
+      canDesign ? el('a', { class: 'btn btn-sm ghost-light', href: 'panel/#diseno', text: 'Diseño' }) : null,
+      el('a', { class: 'btn btn-sm ghost-light', href: 'panel/', text: 'Panel' }),
     ),
   );
 }
 
 async function hideDish(dish, item) {
-  const res = await fetch(`/api/admin/dishes/${encodeURIComponent(dish.id)}/published`, {
+  const res = await fetch(`api/admin/dishes/${encodeURIComponent(dish.id)}/published`, {
     method: 'PATCH', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ published: false }),
   });
   if (!res.ok) throw new Error('No se pudo ocultar');
@@ -171,10 +173,17 @@ async function hideDish(dish, item) {
 function track(type, dishId) {
   if (!apiAvailable || owner || preview) return;
   try {
+    const qr=type==='menu_open' && params.get('qr')==='1';
+    if(qr){
+      params.delete('qr');
+      const url=new URL(location.href);
+      url.searchParams.delete('qr');
+      history.replaceState(history.state,'',url);
+    }
     fetch('api/events', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ type, dishId, mesa: table || undefined }),
+      body: JSON.stringify({ type, dishId, qr, mesa: table || undefined }),
       keepalive: true,
     }).catch(() => {});
   } catch { /* la medición nunca debe romper la carta */ }

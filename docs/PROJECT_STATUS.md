@@ -2,6 +2,41 @@
 
 **Versión:** v0.02 (en curso, 15-12-2026) · **Fase actual:** 0 — Laboratorio 3D y AR · **Coste acumulado:** 0 €
 
+## Inventario y medición de producción · Motor 0.14.0 · 23 de diciembre de 2026
+
+- Consumo 3D en el panel web muestra los productos, fechas, medidas, versiones, archivos y escaneos. La vista global y los costes requieren SUPERADMIN_USER_ID en la raíz. Cada local ve solo su actividad. El motor muestra la raíz y los locales vinculados a su clave, y permite actualizar la consulta desde Consumo.
+- Mes calendario UTC. Los modelos se cuentan por versión creada. Las regeneraciones cuentan nuevas versiones de un producto con versión previa. Los archivos se miden por bytes de medios, derivados móviles y capturas temporales actuales, sin incluir la sobrecarga de PostgreSQL. Se conservan metadatos de versiones, no copias de modelos sustituidos. La regeneración desde la foto disponible es aproximada y no reconstruye los fotogramas eliminados.
+- Los intentos se identifican por UUID para no duplicar el envío al publicar. Se mide el tiempo de reconstrucción sin revisión humana. Las muestras de CPU/GPU y el máximo de RAM corresponden al equipo completo durante cada trabajo de la app de escritorio. Los trabajos cortos o anteriores pueden no tener lecturas. Los datos antiguos no se imputan. El coste estimado usa horas medidas × potencia indicada en kW × tarifa actual. Sin potencia o tarifa no se estima.
+- Avisos informativos al 80 y 100 por ciento. Publicación automática habilitada por el operador solo con puntuación de 80 o más y sin alertas técnicas. Por debajo de 65 se recomienda otra captura. La revisión y la publicación manual son decisiones separadas.
+- Antes de publicar la rama motor-estable comprobar el manifiesto de actualización, las pruebas del servidor y del motor. Prueba integrada en Chromium con PGlite y motor en modo de ejemplo. Quedan pendientes la GPU real y las pruebas físicas en los locales.
+
+## Piloto multirrestaurante · 23 de diciembre de 2026
+
+Se conservan las direcciones originales de carta, panel y Motor 3D. El restaurante anterior permanece en el esquema public. Los pilotos se crean vacíos y sin platos de demostración.
+
+### Puesta en marcha
+
+1. Antes del despliegue, verificar copia de seguridad, permisos de creación de esquemas en PostgreSQL y la identidad del propietario en public.users. Mantener SESSION_SECRET estable y configurar PUBLIC_URL con el origen HTTPS de la plataforma sin ruta.
+2. Asignar SUPERADMIN_USER_ID al ID de una cuenta propietaria existente y activada de la raíz. Si se omite, la gestión de restaurantes queda cerrada. No elegir el primer ID por defecto. El acceso se comprueba en el servidor.
+3. Entrar en /panel/ → Restaurantes. Indicar nombre, dirección estable y correo del propietario. Entregar en privado el enlace de un uso con validez de siete días. Se puede renovar mientras siga pendiente. No se envían correos automáticamente.
+4. El propietario entra por /r/<slug>/panel/, gestiona el equipo y el diseño, y descarga el QR general o por mesa desde Ajustes y QR. La carta pública está en /r/<slug>/. Los miembros del equipo pueden gestionar platos y capturas y consultar estadísticas. Los cambios de identidad, idiomas, accesos y clave del motor requieren al propietario del local.
+5. Comprobar en un móvil sin sesión que el QR solo abre la carta publicada correcta. Probar carga, escaneo y AR con el motor vinculado a ese local antes de entregar la prueba. Suspender bloquea las nuevas solicitudes y revoca sesiones web sin borrar datos. Reactivar conserva dirección y QR.
+
+### Aislamiento y límites del piloto
+
+- Registro public.giq_restaurants y un esquema giq_site_<id> por alta. El ID procede del registro y se valida antes de formar el identificador SQL. SET LOCAL limita la ruta de búsqueda a la transacción y evita reutilizar el contexto al devolver conexiones al pool. No hay RLS ni roles PostgreSQL por local. El servidor comparte una credencial, por lo que debe mantenerse el contexto al añadir rutas y trabajos de fondo.
+- El alta de esquema, ajustes e invitación se confirma en una sola transacción. Al arrancar se aplica schema.sql a cada local. Incluir todos los esquemas en copias de seguridad y migraciones. Revertir la aplicación deja los esquemas intactos pero sin rutas de acceso.
+- El superadministrador gestiona altas, invitaciones pendientes, suspensión y reactivación. Abrir el panel de otro local exige credenciales de ese local. No hay suplantación. Las sesiones usan firma y versión de restaurante. La clave de la raíz y los créditos KIRI no se comparten con los pilotos.
+- Las colas y los datos siguen separados. El superadministrador puede asignar el motor central de forma individual.
+
+### QR, motor compartido y actividad comercial · 23 de diciembre de 2026
+
+- En Ajustes y QR se descarga PNG o SVG de la carta general o de una mesa. Los QR nuevos abren /q/<uuid> o /q/carta para la raíz. La redirección temporal sin caché conserva la mesa. Mantener PUBLIC_URL, el dominio y el campo qr_key al restaurar o migrar. Los QR anteriores con ruta directa siguen funcionando, pero no permiten distinguir el origen QR.
+- En la raíz, conectar el motor con la clave de Ajustes y QR y activar la cola automática en la laptop. Verificar que esa clave sea exclusiva del equipo de confianza. Desde Restaurantes → Vincular motor 3D, habilitar solo los locales autorizados. Si ya tienen un motor propio, el propietario debe desconectarlo antes. El alcance incluye descargar fotos, revisar y publicar modelos. Al rotar la clave central se requiere vincular de nuevo. Esperar a terminar los trabajos antes de rotarla o suspender un local.
+- Los identificadores numéricos del motor reservan bloques de 1.000.000.000 por restaurante, con el bloque cero para la raíz. Se valida el rango entero seguro. La cola combina los pendientes por antigüedad y muestra el identificador del local junto al plato. Las reservas siguen siendo atómicas en el esquema de origen. Los locales suspendidos se excluyen.
+- Estadísticas por establecimiento en el panel del local y en Restaurantes → Estadísticas. Ventanas móviles de 7, 30 o 90 días frente al periodo anterior. Incluye aperturas, enlaces QR, vistas, pulsaciones AR, sesiones WebXR, errores y desglose por plato y mesa. Se miden eventos anónimos, sin deduplicar personas. El QR mide aperturas del enlace etiquetado, que también puede compartirse. Sin ventas, ingresos ni integración con TPV.
+- Validado con 32 pruebas del servidor, PGlite, Chromium a 390 px y el motor 0.13.1 en modo --modelo-ejemplo --una-vez para dos establecimientos con un plato homónimo. Pendientes de validación física la lectura impresa, la reconstrucción en GPU y AR. Sin despliegue en Neon o Render.
+
 ## Motor 0.13.1 y zoom por visita · 22 de diciembre de 2026
 
 - El zoom se conserva durante la visualización. Cerrar Objeto, pulsar Escape o recuperar la página desde la caché de navegación restablece órbita y campo de visión. No se guarda en almacenamiento web ni en la ficha. WebXR inicia en escala 1:1 en la primera colocación de cada sesión. Quick Look y Scene Viewer mantienen el control de sus sesiones nativas.

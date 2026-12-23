@@ -10,14 +10,17 @@ import multer from 'multer';
 import QRCode from 'qrcode';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
-import { initDb, q } from './lib/db.mjs';
+import { platformOwner, platformRoutes, prefix, resolveSite } from './lib/restaurants.mjs';
+import { initDb, q, one, tx, restaurant, inRestaurant } from './lib/db.mjs';
 import { createAuth, rateLimit, sameOrigin, AuthError, userOut } from './lib/auth.mjs';
 import { UploadError, LIMITS, getMedia, getMobile, backfillMobile } from './lib/media.mjs';
 import {
   publicMenu, adminDishes, createDish, updateDish, deleteDish, setPublished, getSettings, saveSettings, seedIfEmpty,
 } from './lib/dishes.mjs';
 import { recordEvent, stats, saveFeedback, listFeedback } from './lib/insights.mjs';
-import { createWorkerToken, revokeWorkerToken, workerInfo, requireWorker, heartbeat, claimScan, framesZip, submitResult, failScan, cancelScan, workerQueue, keepScan, releaseScan, startPhotoScan, MAX_PHOTO_FRAMES, startCapture, addCaptureFrames, finishCapture, cancelCapture } from './lib/worker.mjs';
+import {usageRoutes,overview,recordRun} from './lib/usage.mjs';
+import {fleetClaim,fleetQueue,bindJob} from './lib/fleet.mjs';
+import { createWorkerToken, revokeWorkerToken, workerInfo, requireWorker, heartbeat, framesZip, submitResult, failScan, cancelScan, keepScan, releaseScan, startPhotoScan, MAX_PHOTO_FRAMES, startCapture, addCaptureFrames, finishCapture, cancelCapture } from './lib/worker.mjs';
 import { reorientDish } from './lib/dishes.mjs';
 import { configureI18n, languageSettings, saveLanguageSettings, translateMissing, saveCategoryTranslations, exchangeRates } from './lib/i18n.mjs';
 import { designInfo, saveTheme, saveLogo, deleteLogo, currentThemeCss } from './lib/design.mjs';
@@ -69,28 +72,74 @@ export async function createApp(env = process.env) {
       : err.code === 'LIMIT_FILE_COUNT' || err.code === 'LIMIT_UNEXPECTED_FILE' ? `Máximo ${MAX_FRAMES} fotos por escaneo` : 'No se pudo leer la subida';
     res.status(413).json({ error: msg });
   });
-  const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
+  const wrap = (fn) => (req,res,next) => {
+    const run=()=>Promise.resolve(fn(req,res,next)).catch(next);
+    return req.giqSite?inRestaurant(req.giqSite,run):run();
+  };
 
+  const site=express.Router();
+  // El QR apunta a una identidad permanente. La redirección se resuelve en cada visita.
+  const tableLabel=m=>typeof m==='string' && /^[a-zA-Z0-9_-]{1,10}$/.test(m)?m:'';
+  app.get('/q/:key',wrap(async(req,res)=>{
+    res.set('Cache-Control','no-store');
+    const key=req.params.key;
+    let path='/';
+    if(key!=='carta'){
+      if(!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(key))return res.sendStatus(404);
+      const row=await one('SELECT slug,active FROM public.giq_restaurants WHERE qr_key=$1',[key]);
+      if(!row)return res.sendStatus(404);
+      if(!row.active)return res.status(403).send('Restaurante no disponible.');
+      path='/r/'+row.slug+'/';
+    }
+    const mesa=tableLabel(req.query.mesa);
+    res.redirect(302,path+'?qr=1'+(mesa?'&mesa='+mesa:''));
+  }));
+  app.use('/r/:slug',wrap(async(req,res,next)=>{
+    const local=await resolveSite(req.params.slug);
+    if(!local || req.baseUrl!=='/r/'+local.slug)return res.status(404).end();
+    if(!local.active)return res.status(403).send('Restaurante no disponible.');
+    if(req.originalUrl.split('?')[0]===req.baseUrl)return res.redirect(308,req.baseUrl+'/'+req.originalUrl.slice(req.baseUrl.length));
+    req.giqSite=local;
+    return inRestaurant(local,()=>site(req,res,err=>err?next(err):res.status(404).end()));
+  }));
+  app.use(site);
+  site.use('/api/admin',(req,res,next)=>{res.set('Cache-Control','no-store');next();});
+  // Los pilotos nunca usan la clave KIRI ni los enlaces de activación del laboratorio.
+  site.use(['/api/kiri','/api/admin/setup','/api/admin/kiri','/api/admin/dishes/:id/scan'],(req,res,next)=>{
+    if(!restaurant())return next();
+    if(req.method==='GET' && req.baseUrl.endsWith('/kiri'))return res.json({configured:false});
+    res.status(404).end();
+  });
   // ---------- Público ----------
-  app.get('/healthz', wrap(async (req, res) => {
+  site.get('/healthz', wrap(async (req, res) => {
     await q('SELECT 1');
-    res.json({ ok: true });
+    res.json({ ok: true, version:'0.14.0' });
   }));
 
   const sendMenu = wrap(async (req, res) => {
     res.set('Cache-Control', 'no-cache');
-    res.json(await publicMenu(typeof req.query.lang === 'string' ? req.query.lang : undefined));
+    res.json(await tx(()=>publicMenu(typeof req.query.lang === 'string' ? req.query.lang : undefined)));
   });
-  app.get('/api/rates', wrap(async (req, res) => {
+  site.get('/api/rates', wrap(async (req, res) => {
     const r = await exchangeRates();
     res.set('Cache-Control', 'public, max-age=3600');
     res.json({ base: 'EUR', date: r.date, rates: r.values || {} });
   }));
-  app.get('/api/menu', sendMenu);
-  app.get('/menu.json', sendMenu); // la carta lee menu.json: aquí sale de la base de datos
+  site.get('/api/menu', sendMenu);
+  site.get('/menu.json', sendMenu); // la carta lee menu.json: aquí sale de la base de datos
 
-  app.get('/quick/:id.usdz', rateLimit({ windowMs: 60000, max: 100 }), quickRoute(getMobile));
-  app.get(['/media/:file', '/mobile/:file'], wrap(async (req, res) => {
+  const visibleMedia = wrap(async(req,res,next)=>{
+    if(!restaurant())return next();
+    const id=req.params.id || req.params.file.split('.')[0];
+    if(!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(id))return res.status(404).end();
+    const visible=await one(`SELECT 1 FROM dishes WHERE published AND (photo_id=$1::uuid OR model_id=$1::uuid)
+      UNION ALL SELECT 1 FROM settings WHERE key='logo_id' AND value=$1::uuid::text LIMIT 1`,[id]);
+    if(!visible && !await auth.sessionUser(req))return res.status(404).end();
+    res.locals.mediaCache=visible?'public, no-cache':'private, no-store';
+    next();
+  });
+  site.get('/quick/:id.usdz', visibleMedia, rateLimit({ windowMs: 60000, max: 100 }), quickRoute(getMobile));
+  site.get(['/media/:file', '/mobile/:file'], visibleMedia, wrap(async (req, res) => {
     const m = /^([0-9a-f-]{36})\.(glb|webp)$/.exec(req.params.file);
     if (!m) return res.status(404).end();
     const mobile = req.path.startsWith('/mobile/');
@@ -98,7 +147,7 @@ export async function createApp(env = process.env) {
     const media = await (mobile ? getMobile : getMedia)(m[1]);
     if (!media) return res.status(404).end();
     const etag = `"${media.sha256}"`;
-    res.set({ 'Content-Type': media.mime, 'Cache-Control': 'public, max-age=31536000, immutable', ETag: etag });
+    res.set({ 'Content-Type': media.mime, 'Cache-Control': res.locals.mediaCache || 'public, max-age=31536000, immutable', ETag: etag });
     if (req.headers['if-none-match'] === etag) return res.status(304).end();
     const bytes=Buffer.isBuffer(media.bytes)?media.bytes:Buffer.from(media.bytes);
     if(media.mime==='model/gltf-binary'){
@@ -109,13 +158,13 @@ export async function createApp(env = process.env) {
   }));
 
   const eventsLimit = rateLimit({ windowMs: 60_000, max: 120 });
-  app.post('/api/events', eventsLimit, json, wrap(async (req, res) => {
+  site.post('/api/events', eventsLimit, json, wrap(async (req, res) => {
     await recordEvent(req.body);
     res.status(204).end();
   }));
 
   const feedbackLimit = rateLimit({ windowMs: 3_600_000, max: 10, message: 'Has enviado varias respuestas. Prueba más tarde.' });
-  app.post('/api/feedback', feedbackLimit, json, wrap(async (req, res) => {
+  site.post('/api/feedback', feedbackLimit, json, wrap(async (req, res) => {
     if (!sameOrigin(req)) return res.status(403).json({ error: 'Envía el cuestionario desde la página de Gastro IQ.' });
     await saveFeedback(req.body);
     res.status(201).json({ ok: true });
@@ -123,7 +172,7 @@ export async function createApp(env = process.env) {
 
   // KIRI avisa aquí cuando termina un escaneo. No se confía en el contenido: solo sirve para despertar
   // el servidor y volver a consultar el estado a KIRI con nuestra clave.
-  app.post('/api/kiri/webhook', rateLimit({ windowMs: 60_000, max: 30 }), (req, res) => {
+  site.post('/api/kiri/webhook', rateLimit({ windowMs: 60_000, max: 30 }), (req, res) => {
     syncScans().catch(() => {});
     res.status(200).json({ ok: true });
   });
@@ -131,23 +180,32 @@ export async function createApp(env = process.env) {
   // ---------- Ordenador del propietario (motor 3D local) ----------
   const workerRouter = express.Router();
   workerRouter.use(rateLimit({ windowMs: 60_000, max: 120 }), requireWorker);
+  workerRouter.get('/usage',wrap(async(req,res)=>{
+    res.set('Cache-Control','private, no-store');
+    res.json(await overview(req,true));
+  }));
   workerRouter.post('/heartbeat', json, wrap(async (req, res) => res.json(await heartbeat(req.body))));
   workerRouter.post('/claim', json, wrap(async (req, res) => {
-    const scan = await claimScan(req.body?.engines, req.body?.scanId);
+    const scan = await fleetClaim(req);
     if (!scan) return res.status(204).end();
     res.json(scan);
   }));
-  workerRouter.get('/queue', wrap(async (req, res) => res.json(await workerQueue())));
-  workerRouter.post('/scans/:id/keep', wrap(async (req, res) => { await keepScan(Number(req.params.id)); res.json({ ok: true }); }));
-  workerRouter.post('/scans/:id/release', wrap(async (req, res) => { await releaseScan(Number(req.params.id)); res.json({ ok: true }); }));
+  workerRouter.get('/queue', wrap(async (req, res) => res.json(await fleetQueue(req))));
+  workerRouter.use('/scans/:id',wrap(bindJob));
+  workerRouter.post('/scans/:id/usage',json,wrap(async(req,res)=>{
+    await recordRun(req.scanId,req.body);
+    res.json({ok:true});
+  }));
+  workerRouter.post('/scans/:id/keep', wrap(async (req, res) => { await keepScan(req.scanId); res.json({ ok: true }); }));
+  workerRouter.post('/scans/:id/release', wrap(async (req, res) => { await releaseScan(req.scanId); res.json({ ok: true }); }));
   workerRouter.get('/scans/:id/frames.zip', wrap(async (req, res) => {
-    const zip = await framesZip(Number(req.params.id));
+    const zip = await framesZip(req.scanId);
     res.set({ 'Content-Type': 'application/zip', 'Cache-Control': 'no-store' });
     await pipeline(zip,res);
   }));
-  workerRouter.post('/scans/:id/result', withUpload, wrap(async (req, res) => res.json(await submitResult(Number(req.params.id), req.files?.model?.[0], req.body))));
-  workerRouter.post('/scans/:id/fail', json, wrap(async (req, res) => { await failScan(Number(req.params.id), req.body); res.json({ ok: true }); }));
-  app.use('/api/worker', workerRouter);
+  workerRouter.post('/scans/:id/result', withUpload, wrap(async (req, res) => res.json(await submitResult(req.scanId, req.files?.model?.[0], req.body))));
+  workerRouter.post('/scans/:id/fail', json, wrap(async (req, res) => { await failScan(req.scanId, req.body); res.json({ ok: true }); }));
+  site.use('/api/worker', workerRouter);
 
   // ---------- Panel ----------
   const loginLimit = rateLimit({ windowMs: 15 * 60_000, max: 10, failuresOnly: true, message: 'Demasiados intentos fallidos. Espera 15 minutos.' });
@@ -161,7 +219,7 @@ export async function createApp(env = process.env) {
     return true;
   };
 
-  app.post('/api/admin/login', loginLimit, json, wrap(async (req, res) => {
+  site.post('/api/admin/login', loginLimit, json, wrap(async (req, res) => {
     if (!guard(req, res)) return;
     const user = await auth.login(req.body?.email, req.body?.password);
     if (!user) return res.status(401).json({ error: 'Correo o contraseña incorrectos' });
@@ -169,37 +227,42 @@ export async function createApp(env = process.env) {
     res.json({ ok: true, user: meOut(user) });
   }));
   // Enlace de activación (primer propietario o recuperación de su cuenta).
-  app.post('/api/admin/setup', setupLimit, json, wrap(async (req, res) => {
+  site.post('/api/admin/setup', setupLimit, json, wrap(async (req, res) => {
     if (!guard(req, res)) return;
     const user = await auth.setup(req.body?.code, req.body?.email, req.body?.password, req.body?.name);
     auth.issue(res, user, req.secure);
     res.json({ ok: true, user: meOut(user) });
   }));
   // Invitación de un miembro del equipo: ver para quién es y crear la contraseña.
-  app.get('/api/admin/invite', inviteLimit, wrap(async (req, res) => {
+  site.get('/api/admin/invite', inviteLimit, wrap(async (req, res) => {
     res.set('Cache-Control', 'no-store');
     const user = await auth.findInvite(req.query.code);
     if (!user) return res.status(404).json({ error: 'La invitación no es válida o ha caducado. Pide un enlace nuevo.' });
     res.json({ email: user.email, name: user.name });
   }));
-  app.post('/api/admin/invite', inviteLimit, json, wrap(async (req, res) => {
+  site.post('/api/admin/invite', inviteLimit, json, wrap(async (req, res) => {
     if (!guard(req, res)) return;
     const user = await auth.acceptInvite(req.body?.code, req.body?.password);
     auth.issue(res, user, req.secure);
     res.json({ ok: true, user: meOut(user) });
   }));
-  app.post('/api/admin/logout', (req, res) => { auth.clear(res); res.json({ ok: true }); });
-  app.get('/api/admin/session', wrap(async (req, res) => {
+  site.post('/api/admin/logout', (req, res) => { auth.clear(res); res.json({ ok: true }); });
+  site.get('/api/admin/session', wrap(async (req, res) => {
     res.set('Cache-Control', 'no-store');
     const user = await auth.sessionUser(req);
     res.json({
       enabled: auth.enabled, loggedIn: Boolean(user), needsSetup: auth.enabled && !await auth.configured(),
-      user: user ? meOut(user) : null,
+      user: user ? {...meOut(user),superadmin:platformOwner(user,env)} : null,
     });
   }));
 
   const admin = express.Router();
   admin.use(auth.requireAdmin);
+  usageRoutes(admin,{wrap,json,superUser:user=>platformOwner(user,env),resolveSite,regenerate:startPhotoScan});
+  platformRoutes(admin,{env,auth,wrap,json,publicBase});
+  admin.use(['/worker/token','/kiri'],auth.requireOwner);
+  admin.use(['/design','/settings','/languages','/categories/i18n','/translate-missing'],(req,res,next)=>
+    restaurant() && req.method!=='GET'?auth.requireOwner(req,res,next):next());
   admin.get('/dishes', wrap(async (req, res) => res.json(await adminDishes())));
   // Foto nueva sin modelo: antes se pedía solo un 3D con IA. Desde el 14-12-2026 el 3D se hace solo con
   // el escaneo guiado (decisión del propietario); se puede reactivar con AUTO_FOTO_3D=1.
@@ -221,7 +284,13 @@ export async function createApp(env = process.env) {
     res.json({ ok: true });
   }));
   // Equipo: solo propietarios. Las invitaciones son enlaces que el propietario comparte (no se envían correos).
-  const inviteLink = (req, code) => `${publicBase(req)}/panel/#invitacion=${code}`;
+  const inviteLink = (req, code) => `${publicBase(req)}${prefix()}/panel/#invitacion=${code}`;
+  // Otra cuenta del laboratorio no puede regenerar el acceso del administrador de plataforma.
+  admin.use('/users/:id',(req,res,next)=>{
+    if(!restaurant() && env.SUPERADMIN_USER_ID && Number(req.params.id)===Number(env.SUPERADMIN_USER_ID))
+      return res.status(403).json({error:'Cuenta de plataforma protegida.'});
+    next();
+  });
   admin.get('/users', auth.requireOwner, wrap(async (req, res) => res.json({ users: await auth.listUsers(req.user) })));
   admin.post('/users', auth.requireOwner, json, wrap(async (req, res) => {
     const { user, code } = await auth.inviteUser(req.body || {});
@@ -257,7 +326,7 @@ export async function createApp(env = process.env) {
   admin.delete('/capturas/:id', wrap(async (req, res) => { await cancelCapture(req.params.id); res.status(204).end(); }));
   admin.post('/dishes/:id/scan', withFrames, wrap(async (req, res) => res.status(202).json(await startScan(req.params.id, req.body, req.files))));
   admin.get('/scans', wrap(async (req, res) => {
-    await syncScans().catch(() => {});
+    if(!restaurant())await syncScans().catch(() => {});
     res.json(await listScans(typeof req.query.dish === 'string' ? req.query.dish : null));
   }));
   admin.get('/worker', wrap(async (req, res) => res.json(await workerInfo())));
@@ -281,30 +350,35 @@ export async function createApp(env = process.env) {
   admin.post('/design/logo', withUpload, wrap(async (req, res) => res.json(await saveLogo(req.files?.photo?.[0]?.buffer))));
   admin.delete('/design/logo', wrap(async (req, res) => res.json(await deleteLogo())));
   admin.get('/settings', wrap(async (req, res) => res.json(await getSettings())));
-  admin.put('/settings', json, wrap(async (req, res) => res.json(await saveSettings(req.body))));
+  admin.put('/settings', json, wrap(async (req, res) => res.json(await tx(()=>saveSettings(req.body)))));
   admin.get('/stats', wrap(async (req, res) => res.json(await stats(req.query.days))));
   admin.get('/feedback', wrap(async (req, res) => res.json(await listFeedback())));
+  const qrBase=req=>publicBase(req)+'/q/'+(restaurant()?.qr_key||'carta');
+  admin.get('/qr/link',(req,res)=>res.json({url:qrBase(req)}));
   admin.get('/qr', wrap(async (req, res) => {
-    const base = (env.PUBLIC_URL || `${req.protocol}://${req.get('host')}`).replace(/\/$/, '');
-    const mesa = typeof req.query.mesa === 'string' && /^[\w-]{1,10}$/.test(req.query.mesa) ? req.query.mesa : '';
-    const url = mesa ? `${base}/?mesa=${encodeURIComponent(mesa)}` : `${base}/`;
-    const png = await QRCode.toBuffer(url, { errorCorrectionLevel: 'H', margin: 2, width: 1024 });
-    res.set({ 'Content-Type': 'image/png', 'Content-Disposition': `inline; filename="qr-${mesa ? `mesa-${mesa}` : 'carta'}.png"` });
-    res.send(png);
+    const mesa=tableLabel(req.query.mesa);
+    if(req.query.mesa!==undefined&&!mesa)return res.status(400).json({error:'Mesa no válida.'});
+    const url=qrBase(req)+(mesa?'?mesa='+mesa:'');
+    const options={errorCorrectionLevel:'H',margin:2,width:1024};
+    const svg=req.query.format==='svg';
+    const filename='qr-'+(restaurant()?.slug||'carta')+(mesa?'-mesa-'+mesa:'')+(svg?'.svg':'.png');
+    res.set({'Content-Disposition':'inline; filename="'+filename+'"','Cache-Control':'private, no-store'});
+    if(svg)return res.type('image/svg+xml').send(await QRCode.toString(url,{...options,type:'svg'}));
+    res.type('image/png').send(await QRCode.toBuffer(url,options));
   }));
-  app.use('/api/admin', admin);
+  site.use('/api/admin', admin);
 
   // ---------- Archivos estáticos ----------
   // Diseño elegido en el panel. no-cache + ETag: los cambios se ven en la siguiente visita.
-  app.get('/theme.css', wrap(async (req, res) => {
+  site.get('/theme.css', wrap(async (req, res) => {
     res.set('Cache-Control', 'no-cache');
     res.type('text/css').send(await currentThemeCss());
   }));
-  app.use('/fonts', express.static(join(CARTA_DIR, 'fonts'), { maxAge: '30d', immutable: true }));
-  app.use('/panel', express.static(PANEL_DIR, { maxAge: '5m' }));
-  app.use(express.static(CARTA_DIR, { maxAge: '5m', index: 'index.html' }));
+  site.use('/fonts', express.static(join(CARTA_DIR, 'fonts'), { maxAge: '30d', immutable: true }));
+  site.use('/panel', express.static(PANEL_DIR, { maxAge: '5m' }));
+  site.use(express.static(CARTA_DIR, { maxAge: '5m', index: 'index.html' }));
 
-  app.use('/api', (req, res) => res.status(404).json({ error: 'No encontrado' }));
+  site.use('/api', (req, res) => res.status(404).json({ error: 'No encontrado' }));
 
   // ---------- Errores ----------
   // eslint-disable-next-line no-unused-vars
