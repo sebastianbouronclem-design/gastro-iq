@@ -48,7 +48,7 @@ export function normalizeEmail(value) {
   return email;
 }
 
-function checkNewPassword(password) {
+export function checkNewPassword(password) {
   if (typeof password !== 'string' || password.length < MIN_PASSWORD) {
     throw new AuthError(`La contraseña debe tener al menos ${MIN_PASSWORD} caracteres.`);
   }

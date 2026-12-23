@@ -10,7 +10,7 @@ import multer from 'multer';
 import QRCode from 'qrcode';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
-import { platformOwner, platformRoutes, prefix, resolveSite } from './lib/restaurants.mjs';
+import { platformOwner, platformRoutes, registerSite, directoryLogin, prefix, resolveSite } from './lib/restaurants.mjs';
 import { initDb, q, one, tx, restaurant, inRestaurant } from './lib/db.mjs';
 import { createAuth, rateLimit, sameOrigin, AuthError, userOut } from './lib/auth.mjs';
 import { UploadError, LIMITS, getMedia, getMobile, backfillMobile } from './lib/media.mjs';
@@ -102,6 +102,8 @@ export async function createApp(env = process.env) {
     req.giqSite=local;
     return inRestaurant(local,()=>site(req,res,err=>err?next(err):res.status(404).end()));
   }));
+  app.get('/registro',(_req,res)=>res.redirect(302,'/panel/?registro'));
+  app.get('/entrar',(_req,res)=>res.redirect(302,'/panel/?entrar'));
   app.use(site);
   site.use('/api/admin',(req,res,next)=>{res.set('Cache-Control','no-store');next();});
   // Los pilotos nunca usan la clave KIRI ni los enlaces de activación del laboratorio.
@@ -113,7 +115,7 @@ export async function createApp(env = process.env) {
   // ---------- Público ----------
   site.get('/healthz', wrap(async (req, res) => {
     await q('SELECT 1');
-    res.json({ ok: true, version:'0.16.0' });
+    res.json({ ok: true, version:'0.17.0' });
   }));
 
   const sendMenu = wrap(async (req, res) => {
@@ -219,9 +221,23 @@ export async function createApp(env = process.env) {
     return true;
   };
 
+  const signupLimit=rateLimit({windowMs:15*60_000,max:8,message:'Demasiados registros desde esta red. Inténtalo en 15 minutos.'});
+  function enterSite(req,res,{site:local,user},status=200){
+    inRestaurant(local,()=>auth.issue(res,user,req.secure));
+    res.status(status).json({ok:true,panel:'/r/'+local.slug+'/panel/'});
+  }
+  site.post('/api/admin/register',signupLimit,json,wrap(async(req,res)=>{
+    if(restaurant())return res.sendStatus(404);
+    if(!guard(req,res))return;
+    enterSite(req,res,await registerSite(req.body),201);
+  }));
   site.post('/api/admin/login', loginLimit, json, wrap(async (req, res) => {
     if (!guard(req, res)) return;
-    const user = await auth.login(req.body?.email, req.body?.password);
+    const user = !restaurant() && req.body?.directory===true ? null : await auth.login(req.body?.email, req.body?.password);
+    if(!user && !restaurant()){
+      const match=await directoryLogin(auth,req.body?.email,req.body?.password);
+      if(match)return enterSite(req,res,match);
+    }
     if (!user) return res.status(401).json({ error: 'Correo o contraseña incorrectos' });
     auth.issue(res, user, req.secure);
     res.json({ ok: true, user: meOut(user) });
