@@ -2,6 +2,13 @@
 
 **Versión:** v0.02 (en curso, 15-12-2026) · **Fase actual:** 0 — Laboratorio 3D y AR · **Coste acumulado:** 0 €
 
+## Registro público de restaurantes · Web 0.17.0 · 23 de diciembre de 2026
+
+- Compartir /registro para crear un restaurante. Correo normalizado y contraseña de al menos ocho caracteres. Nombre comercial opcional. El correo es un identificador sin verificación por correo en esta versión. Se permite un alta de autoservicio por correo, con un límite de ocho intentos por IP en quince minutos.
+- La creación del esquema, del propietario y de la vinculación con el motor central es transaccional. Se emite una sesión solo para el nuevo local. El nombre y el correo nunca conceden acceso a otro establecimiento. El operador puede suspenderlo desde Restaurantes.
+- /entrar permite volver a un local creado por registro público. Los equipos invitados y los locales privados conservan su panel propio. La carta pública y sus QR siguen abiertos a los comensales. Se mantiene la gestión de claves del motor en la plataforma. Si cambia su clave hay que volver a vincular los locales en Restaurantes.
+- Pruebas con dos altas independientes, colisión de correo, sesión, permisos, suspensión, cola central y Chromium con pantalla de móvil. No se crean cuentas de prueba en producción.
+
 ## Captura guiada y envío independiente · Web 0.16.0 · 23 de diciembre de 2026
 
 - Tres fases de 36 vistas para platos y botellas. La elevación se expresa sobre la mesa. El anillo mide sectores de orientación únicos. Para cerrar una fase automática se exige volver al rumbo de la primera vista y recuperar un encuadre visual parecido. Es una estimación, el teléfono debe desplazarse alrededor del producto. Si falla la orientación, el modo manual requiere confirmaciones cada nueve vistas y al regresar al inicio. No certifica cobertura.
