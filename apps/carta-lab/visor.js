@@ -44,6 +44,9 @@ export function escalaXR(viewer,scene,overlay,label){
     if(key)xr=viewer[key]?.arRenderer;
   }
   if(!xr || xr.presentedScene!==scene || typeof xr.setScale!=='function')return ()=>{};
+  // Solo en la primera colocación de cada sesión. No modificar el GLB ni su escala.
+  xr.goalScale=1;
+  scene.scenePivot?.scale?.setScalar?.(1);
   const original=xr.setScale,own=Object.hasOwn(xr,'setScale');
   function pinch(distance){
     if(this.presentedScene!==scene || this.isWorldSpaceReady?.())return original.call(this,distance);
@@ -145,7 +148,7 @@ function modoObjeto(box, viewer, dish, el, t, toggle, foto) {
   const onKey=e=>{
     if(e.key==='Escape'){e.preventDefault();leave();}
   };
-  function leave(){
+  function leave(dispose=false){
     if(bar.hidden)return;
     document.removeEventListener('keydown',onKey);
     for(const node of restore.splice(0))node.inert=false;
@@ -154,7 +157,10 @@ function modoObjeto(box, viewer, dish, el, t, toggle, foto) {
     bar.hidden=true;
     open.hidden=false;
     viewer.setAttribute('touch-action','pan-y');
-    open.focus({preventScroll:true});
+    if(!dispose){
+      resetView();
+      open.focus({preventScroll:true});
+    }
   }
   open.addEventListener('click',()=>{
     if(!bar.hidden)return;
@@ -176,18 +182,26 @@ function modoObjeto(box, viewer, dish, el, t, toggle, foto) {
     document.addEventListener('keydown',onKey);
     close.focus({preventScroll:true});
   });
-  close.addEventListener('click',leave);
-  reset.addEventListener('click',()=>{
-    const target=perspectiva(dish,viewer.getDimensions());
+  close.addEventListener('click',()=>leave());
+  function resetView(){
+    const target=perspectiva(dish,viewer.getDimensions?.());
     clearTimeout(viewer._spinTimer);
     viewer.removeAttribute('auto-rotate');
     viewer.cameraOrbit=target['camera-orbit'];
     viewer.fieldOfView='auto';
     viewer.resetTurntableRotation?.();
     viewer.jumpCameraToGoal?.();
-  });
+  }
+  reset.addEventListener('click',resetView);
+  // La caché de navegación puede restaurar el mismo visor con el zoom anterior.
+  // Cambiar de pestaña o soltar los dedos sigue siendo la misma visita.
+  const onReturn=e=>{if(e.persisted)resetView();};
+  window.addEventListener('pageshow',onReturn);
   if(new URLSearchParams(window.location?.search).get('objeto')==='1')open.click();
-  return ()=>{leave();open.remove();bar.remove();reset.remove();};
+  return ()=>{
+    window.removeEventListener('pageshow',onReturn);
+    leave(true);open.remove();bar.remove();reset.remove();
+  };
 }
 
 // La foto funciona incluso si el módulo 3D no se registra o falla la GPU.
@@ -220,7 +234,11 @@ export function montarVisor({ box, dish, note, el, t, track, spinModel, gpu = ad
       'camera-controls': true, 'touch-action': 'pan-y', 'interaction-prompt': 'auto',
       ...perspectiva(dish), 'xr-environment': true, 'disable-pan': true, loading: 'eager',
     });
-    let limit=75, resetXR=()=>{}, removeObject=()=>{};
+    let limit=75, resetXR=null, removeObject=()=>{};
+    function endXR(){
+      resetXR?.();
+      resetXR=null;
+    }
     current = viewer;
     // Safari puede recibir el USDZ ya preparado. Nunca bloquear la vista GLB.
     const match = /^mobile\/([a-f0-9-]{36})\.glb$/.exec(src);
@@ -251,7 +269,7 @@ export function montarVisor({ box, dish, note, el, t, track, spinModel, gpu = ad
     function visibilidad() { if (document.hidden) finalizarAR(); }
     function fallo() {
       if (current !== viewer) return;
-      resetXR();
+      endXR();
       removeObject();
       current = null;
       clearTimeout(timer);
@@ -331,10 +349,9 @@ export function montarVisor({ box, dish, note, el, t, track, spinModel, gpu = ad
     viewer.addEventListener('ar-status', e => {
       if (current !== viewer) return;
       finalizarAR();
-      if(e.detail.status==='object-placed'){
-        resetXR();
+      if(e.detail.status==='object-placed' && !resetXR){
         resetXR=protegerXR(viewer,limit,t('raisePhone',{angle:limit}),t('resetView'));
-      } else if(['not-presenting','failed'].includes(e.detail.status))resetXR();
+      } else if(['session-started','not-presenting','failed'].includes(e.detail.status))endXR();
       if (e.detail.status === 'session-started') track('ar_session', dish.id);
       if (e.detail.status === 'failed') {
         viewer.removeAttribute?.('ios-src');

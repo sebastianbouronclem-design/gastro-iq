@@ -2,6 +2,12 @@
 
 **Versión:** v0.02 (en curso, 15-12-2026) · **Fase actual:** 0 — Laboratorio 3D y AR · **Coste acumulado:** 0 €
 
+## Motor 0.13.1 y zoom por visita · 22 de diciembre de 2026
+
+- El zoom se conserva durante la visualización. Cerrar Objeto, pulsar Escape o recuperar la página desde la caché de navegación restablece órbita y campo de visión. No se guarda en almacenamiento web ni en la ficha. WebXR inicia en escala 1:1 en la primera colocación de cada sesión. Quick Look y Scene Viewer mantienen el control de sus sesiones nativas.
+- Tarjetas de hardware más bajas y menos espacio entre producción, cola y revisión. Con 1468 px de ancho en Chromium la altura de las métricas pasó de 145 a 86 px y la cola en reposo subió 197 px. Se conservan todos los controles y gráficas.
+- Verificadas 40 pruebas del visor y motor. Gestos táctiles, restauración de página y cola simulados en Chromium. Pendiente validación física de AR en el teléfono.
+
 ## Motor 0.13.0 · 22 de diciembre de 2026
 
 - Centro de producción de escritorio claro, adaptable a la ventana, con animaciones que respetan el movimiento reducido. Ajustes reúne cola automática, publicación, actualización y apagado. Estilos en app/index.html para mantener el paquete de 13 archivos.
