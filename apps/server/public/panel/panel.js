@@ -516,25 +516,48 @@ async function showSaved(result, text) {
 
 /* ---------------- Estadísticas ---------------- */
 
-async function renderStats() {
-  const s = await api('/api/admin/stats?days=30');
+async function renderStats(site = null, days = 30) {
+  const path = site ? '/api/admin/restaurants/' + site.slug + '/stats' : '/api/admin/stats';
+  const s = await api(path + '?days=' + days);
   const t = s.totals;
-  const kpi = (n, label) => el('div', { class: 'kpi' }, el('b', { text: String(n || 0) }), el('span', { text: label }));
-  const rows = s.perDish.map((d) => el('tr', {},
-    el('td', { text: d.name }), el('td', { class: 'num', text: String(d.views) }), el('td', { class: 'num', text: String(d.ar_clicks) }),
-    el('td', { class: 'num', text: String(d.ar_sessions) }), el('td', { class: 'num', text: String(d.errors) })));
-  return el('section', {},
-    el('div', { class: 'head' }, el('div', {}, el('h1', { text: 'Estadísticas' }), el('span', { class: 'muted', text: `Últimos ${s.days} días` }))),
-    el('div', { class: 'kpis' },
-      kpi(t.menu_open, 'Aperturas de carta'), kpi(t.dish_view, 'Fichas de plato vistas'),
-      kpi(t.ar_click, 'Pulsaciones «Ver en mi mesa»'), kpi(t.ar_session, 'Sesiones de AR iniciadas')),
-    el('div', { class: 'scroll' }, el('table', {},
-      el('thead', {}, el('tr', {}, el('th', { text: 'Plato' }), el('th', { class: 'num', text: 'Vistas' }), el('th', { class: 'num', text: 'Pulsan AR' }), el('th', { class: 'num', text: 'AR iniciada' }), el('th', { class: 'num', text: 'Errores' }))),
-      el('tbody', {}, rows))),
-    el('p', { class: 'hint', text: 'Datos anónimos: no se guardan IP, cookies ni datos personales. «AR iniciada» solo se mide en Android (WebXR); en iPhone la AR se abre en una app de Apple que no informa a la web. Vistas y pulsaciones no son ventas.' }),
-  );
+  const dashboard = el('section', {class:'stack'});
+  const period = el('div',{class:'row'}, [7,30,90].map(n=>el('button',{
+    class:'btn small'+(days===n?'':' ghost'), text:n+' días', 'aria-pressed':String(days===n),
+    onclick:async()=>{
+      try { dashboard.replaceWith(await renderStats(site,n)); }
+      catch(err){ dashboard.prepend(notice('error',err.message)); }
+    }
+  })));
+  function kpi(key,label){
+    const value=t[key]||0;
+    const before=s.previous[key]||0;
+    const change=before?Math.round((value/before-1)*100):null;
+    const delta=change===null?'Antes · 0':(change>0?'+':'')+change+' % · antes '+before;
+    return el('div',{class:'kpi'},el('span',{text:label}),el('b',{text:value}),el('small',{class:'muted',text:delta}));
+  }
+  function table(headers,data,empty){
+    if(!data.length)return el('p',{class:'muted',text:empty});
+    return el('div',{class:'scroll'},el('table',{},
+      el('thead',{},el('tr',{},headers.map((text,i)=>el('th',{class:i?'num':'',text})))),
+      el('tbody',{},data.map(row=>el('tr',{},row.map((text,i)=>el('td',{class:i?'num':'',text})))))));
+  }
+  const views=t.dish_view||0;
+  const interest=views?((t.ar_click||0)*100/views).toLocaleString('es-ES',{maximumFractionDigits:1}):'—';
+  dashboard.append(
+    el('div',{class:'head'},el('h1',{text:site?site.name:'Estadísticas comerciales'}),period),
+    el('p',{class:'muted',text:'Últimos '+days+' días frente a los '+days+' anteriores.'}),
+    el('div',{class:'kpis'},kpi('menu_open','Aperturas de carta'),kpi('qr','Desde enlace QR'),
+      kpi('dish_view','Vistas de platos'),kpi('ar_click','Pulsaciones en AR'),
+      kpi('ar_session','Inicios WebXR'),kpi('model_error','Errores del visor')),
+    el('article',{class:'card grid'},el('h2',{text:'Interés por los platos'}),
+      el('p',{text:views?interest+' pulsaciones de AR por cada 100 vistas de platos.':'Aún no hay vistas de platos.'}),
+      table(['Plato','Vistas','Pulsaciones AR','WebXR','Errores'],s.perDish.map(d=>[d.name,d.views,d.ar_clicks,d.ar_sessions,d.errors]),'Aún no hay platos.')),
+    el('article',{class:'card grid'},el('h2',{text:'Actividad por mesa'}),
+      table(['Mesa','Aperturas','Desde QR','Vistas','Pulsaciones AR'],s.tables.map(r=>[r.mesa,r.opens,r.qr,r.views,r.clicks]),'Utiliza el QR de cada mesa para distinguir su actividad.')),
+    el('p',{class:'hint',text:'Se cuentan acciones anónimas, incluidas las repetidas. Las aperturas desde enlaces QR ya están incluidas en el total. WebXR solo informa de sesiones compatibles. Estos datos no indican clientes únicos ni ventas.'}));
+  if(site)dashboard.prepend(el('button',{class:'btn ghost small',text:'Volver a restaurantes',onclick:route}));
+  return dashboard;
 }
-
 /* ---------------- Cuestionarios ---------------- */
 
 const FEEDBACK_LABELS = {
@@ -593,16 +616,30 @@ async function renderSettings() {
   const mesa = el('input', { type: 'text', placeholder: 'Ej.: 4 (vacío = carta general)', maxlength: 10, pattern: '[A-Za-z0-9_-]*' });
   const img = el('img', { alt: 'Código QR', src: '/api/admin/qr' });
   const link = el('a', { class: 'btn ghost small', href: '/api/admin/qr', download: 'qr-carta.png', text: 'Descargar PNG' });
-  const urlText = el('p', { class: 'hint', text: `${location.origin}${siteRoot}/` });
-  const update = () => {
-    const m = mesa.value.trim().replace(/[^\w-]/g, '').slice(0, 10);
-    const q = m ? `?mesa=${encodeURIComponent(m)}` : '';
-    img.src = `${siteRoot}/api/admin/qr${q}`;
-    link.href = `${siteRoot}/api/admin/qr${q}`;
-    link.download = m ? `qr-mesa-${m}.png` : 'qr-carta.png';
-    urlText.textContent = `${location.origin}${siteRoot}/${q}`;
+  const {url}=await api('/api/admin/qr/link');
+  const svg=el('a',{class:'btn ghost small',text:'SVG para imprenta'});
+  const urlText=el('input',{type:'text',readonly:true,'aria-label':'Enlace permanente'});
+  const copy=el('button',{class:'btn small',text:'Copiar enlace',onclick:async()=>{
+    try { await navigator.clipboard.writeText(urlText.value); copy.textContent='Copiado'; }
+    catch { urlText.select(); copy.textContent='Copia el texto seleccionado'; }
+  }});
+  const update=()=>{
+    const m=mesa.value.trim();
+    const valid=!m || /^[A-Za-z0-9_-]{1,10}$/.test(m);
+    mesa.setCustomValidity(valid?'':'Usa letras sin tildes, números o guiones.');
+    for(const node of [img,link,svg,urlText,copy])node.hidden=!valid;
+    if(!valid){mesa.reportValidity();return;}
+    const q=m?'?mesa='+encodeURIComponent(m):'';
+    const filename='qr-'+(siteRoot.slice(3)||'carta')+(m?'-mesa-'+m:'');
+    img.src=link.href=siteRoot+'/api/admin/qr'+q;
+    svg.href=link.href+(m?'&':'?')+'format=svg';
+    link.download=filename+'.png';
+    svg.download=filename+'.svg';
+    urlText.value=url+q;
+    copy.textContent='Copiar enlace';
   };
-  mesa.addEventListener('input', update);
+  mesa.addEventListener('input',update);
+  update();
 
   const cur = el('input', { type: 'password', autocomplete: 'current-password' });
   const nxt = el('input', { type: 'password', autocomplete: 'new-password', minlength: '8' });
@@ -632,9 +669,10 @@ async function renderSettings() {
     workerCard,
     kiriForm,
     el('div', { class: 'card grid qr' },
-      el('h2', { text: 'Código QR' }),
+      el('h2', { text: 'QR permanente' }),
       field('Mesa', mesa, 'Cada mesa puede tener su QR; así ves desde qué mesa se abre la carta.'),
-      img, urlText, el('div', { class: 'row' }, link)),
+      el('p',{class:'hint',text:'Puedes cambiar el nombre, los precios y el diseño sin volver a imprimir el QR. Conserva el dominio del enlace.'}),
+      img, urlText, el('div', { class: 'row' }, link,svg,copy)),
     el('div', { class: 'card grid' },
       el('h2', { text: 'Enlaces útiles' }),
       el('a', { href: '/guia.html', target: '_blank', rel: 'noopener', text: 'Guía para escanear platos' }),
@@ -1769,6 +1807,9 @@ async function renderLanguageSettings() {
 
 async function renderWorkerSettings() {
   const w = await workerStatus();
+  if(w?.central)return el('div',{class:'card grid'},el('h2',{text:'Motor 3D central'}),
+    el('p',{text:w.paired?workerLine(w):'Solicita al administrador que vuelva a vincular el motor.'}),
+    el('p',{class:'muted',text:w.waiting+' en cola · '+w.processing+' en proceso'}));
   const msg = el('div');
   const card = el('div', { class: 'card grid' },
     el('h2', { text: 'Mi ordenador: escaneo 3D gratis' }),
@@ -1940,6 +1981,22 @@ async function restaurantsView() {
   };
   const link = (href, text) => el('a', { class:'btn ghost small', href, text, target:'_blank', rel:'noopener' });
   function card(site) {
+    const enable=!site.connected;
+    const label=site.connected?'Desvincular motor':site.central?'Volver a vincular':'Vincular motor 3D';
+    const motor=el('button',{class:'btn ghost small',text:label});
+    motor.onclick=async()=>{
+      if(!await confirmDialog(label+' · '+site.name, enable ?
+        'El ordenador con la clave actual de Gastro IQ podrá descargar las capturas y publicar modelos de este local. Confirma que solo tu laptop tiene esa clave.' :
+        'El ordenador central dejará de recibir los trabajos del local.',label))return;
+      run(motor,async()=>{
+        await write('/'+site.slug+'/motor','PUT',{enabled:enable});
+        return notice('ok',site.name+(enable?' vinculado al motor central.':' desvinculado.'));
+      });
+    };
+    const stats=el('button',{class:'btn small',text:'Estadísticas',onclick:async()=>{
+      try { const page=await renderStats(site); if(stats.isConnected){ shell(page); window.scrollTo(0,0); } }
+      catch(err){message.replaceChildren(notice('error',err.message));}
+    }});
     const action = site.active ? 'Suspender' : 'Reactivar';
     const toggle = el('button', { class:'btn ghost small', text:action });
     toggle.onclick = async () => {
@@ -1963,7 +2020,9 @@ async function restaurantsView() {
     return el('article', {class:'card grid'},
       el('div',{class:'row'},el('h2',{text:site.name}),el('span',{class:site.active?'badge on':'badge',text:site.active?'Activo':'Suspendido'})),
       el('p',{class:'muted',text:'/r/'+site.slug+'/ · '+site.dishes+' platos publicados · '+site.members+' cuentas activadas'}),
-      owners, el('div',{class:'row'},site.active && link(site.menu,'Ver carta'), site.active && link(site.panel,'Acceso del local'), toggle));
+      el('p',{text:'30 días · '+site.opens+' aperturas · '+site.clicks+' pulsaciones de AR'}),
+      el('p',{class:'muted',text:(site.connected?'Motor central':site.central?'Motor pendiente de reconexión':'Sin motor central')+' · '+site.waiting+' en cola'}),
+      owners, el('div',{class:'row'},stats,site.active && motor,site.active && link(site.menu,'Ver carta'), site.active && link(site.panel,'Acceso del local'), toggle));
   }
   async function refresh() {
     const {restaurants} = await api(root);

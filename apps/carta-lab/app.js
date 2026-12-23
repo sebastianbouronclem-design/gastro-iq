@@ -173,10 +173,17 @@ async function hideDish(dish, item) {
 function track(type, dishId) {
   if (!apiAvailable || owner || preview) return;
   try {
+    const qr=type==='menu_open' && params.get('qr')==='1';
+    if(qr){
+      params.delete('qr');
+      const url=new URL(location.href);
+      url.searchParams.delete('qr');
+      history.replaceState(history.state,'',url);
+    }
     fetch('api/events', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ type, dishId, mesa: table || undefined }),
+      body: JSON.stringify({ type, dishId, qr, mesa: table || undefined }),
       keepalive: true,
     }).catch(() => {});
   } catch { /* la medición nunca debe romper la carta */ }
