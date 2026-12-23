@@ -2,6 +2,14 @@
 
 **Versión:** v0.02 (en curso, 15-12-2026) · **Fase actual:** 0 — Laboratorio 3D y AR · **Coste acumulado:** 0 €
 
+## Captura guiada y envío independiente · Web 0.16.0 · 23 de diciembre de 2026
+
+- Tres fases de 36 vistas para platos y botellas. La elevación se expresa sobre la mesa. El anillo mide sectores de orientación únicos. Para cerrar una fase automática se exige volver al rumbo de la primera vista y recuperar un encuadre visual parecido. Es una estimación, el teléfono debe desplazarse alrededor del producto. Si falla la orientación, el modo manual requiere confirmaciones cada nueve vistas y al regresar al inicio. No certifica cobertura.
+- Se conserva el protocolo de fotogramas JPEG del motor 0.15.0. La importación desde galería no usa la guía por fases.
+- Tras abrir la captura en el servidor, el panel guarda las imágenes en IndexedDB y envía tandas en orden, con reintentos de red, 408, 429 y 5xx. Si falla el almacenamiento se permiten hasta 64 MiB en memoria. La pestaña debe permanecer abierta. No se recupera una captura tras cerrar la pestaña. Los archivos confirmados se eliminan, el cierre limpia la sesión y al iniciar se purgan restos de más de dos horas.
+- El servidor valida la posición de cada tanda en una transacción y compara los bytes al repetirla. El cierre valida el total y admite confirmaciones duplicadas. Se mantienen las llamadas antiguas sin posición.
+- Validación con Node, PGlite y Chromium con vídeo y orientación sintéticos. Queda por comprobar en móviles físicos la precisión del rumbo, los reflejos y la capacidad disponible con capturas de alta resolución.
+
 ## Calidad de vista y captura por alturas · Motor 0.15.0 · 23 de diciembre de 2026
 
 - La carta con dos GLB ofrece Automática, Estándar y HD. En táctil empieza con la copia ligera y al ampliar pide el original salvo ahorro de datos o conexión 2G. El parámetro detalle=1 abre el original. Se conservan la órbita, la rotación, el centro y el campo visual durante el cambio. No se guarda la selección.

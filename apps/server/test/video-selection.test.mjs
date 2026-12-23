@@ -64,10 +64,16 @@ test('108 fotogramas por tandas llegan ordenados a la cola de fotogrametría', a
         const buffer=await sharp({create:{width:64,height:64,channels:3,background:{r:j*2,g:50,b:70}}}).jpeg().toBuffer();
         batch.push({buffer});
       }
-      await addCaptureFrames(capture.id,batch);
+      await addCaptureFrames(capture.id,batch,i);
+      if(!i){
+        assert.equal((await addCaptureFrames(capture.id,batch,0)).frames,8);
+        await assert.rejects(addCaptureFrames(capture.id,batch.slice(4),0),/Conflicto/);
+        await assert.rejects(finishCapture(capture.id,{expected:108}),/incompleta/);
+      }
     }
     await assert.rejects(addCaptureFrames(capture.id,[{buffer:Buffer.from('x')}]),/Máximo/);
-    const result=await finishCapture(capture.id,{widthCm:26});
+    const result=await finishCapture(capture.id,{widthCm:26,expected:108});
+    assert.equal((await finishCapture(capture.id,{expected:108})).frames,108);
     assert.equal(result.engine,'real');
     assert.equal(result.frames,108);
     assert.equal(result.status,'en_cola');
@@ -189,7 +195,7 @@ test('alturas, cobertura y encuadre según tipo de captura',async()=>{
   const {planCaptura}=await import('../public/panel/angles.mjs');
   const {encuadrePlato}=await import('../public/panel/video-selection.mjs');
   assert.deepEqual(planCaptura(),{target:108,sectors:36,tilts:[[10,25],[40,55],[70,80]]});
-  assert.deepEqual(planCaptura(true),{target:60,sectors:30,tilts:[[36,61],[67,94]]});
+  assert.deepEqual(planCaptura(true),{target:108,sectors:36,tilts:[[36,55],[56,74],[75,90]]});
   for(const [loop,ratio] of [1.05,1.42,2.8].entries()){
     function sample(width,center=.5){
       const p=new Uint8ClampedArray(160*160*4);
@@ -204,4 +210,56 @@ test('alturas, cobertura y encuadre según tipo de captura',async()=>{
     assert.equal(sample(.76,.57),'Centra el plato');
     assert.equal(sample(0),'');
   }
+});
+
+test('36 sectores sin repeticiones, cierre angular y visual obligatorio',async()=>{
+  const {Orbit,sectorDe}=await import('../public/panel/angles.mjs');
+  assert.equal(sectorDe(359),0);
+  assert.equal(sectorDe(6),1);
+  const o=new Orbit();
+  for(let i=0;i<36;i++)if(i!==8)assert.ok(o.add(i,[i,i]));
+  assert.equal(o.add(2,[80,80]),false);
+  assert.equal(o.closure(0,[0,0]),false);
+  o.add(8,[8,8]);
+  assert.equal(o.closure(null,[0,0]),false);
+  assert.equal(o.closure(349,[0,0]),false);
+  assert.equal(o.closure(359,[35,35]),false);
+  assert.ok(o.closure(359,[1,1]));
+  const fixed=new Orbit();
+  for(let i=0;i<36;i++)fixed.add(i,[0,0]);
+  assert.equal(fixed.closure(0,[0,0]),false);
+});
+
+test('108 capturas locales con el primer envío detenido, borrado solo tras confirmar',async()=>{
+  const {uploadQueue}=await import('../public/panel/upload.mjs');
+  const memory=new Map(),received=[];
+  let release;
+  const hold=new Promise(resolve=>{release=resolve;});
+  const queue=uploadQueue({put:(i,b)=>memory.set(i,b),get:i=>memory.get(i),remove:i=>memory.delete(i),close(){}},
+    async(batch,offset)=>{
+      await hold;
+      assert.equal(offset,received.length);
+      received.push(...batch);
+      return {frames:received.length};
+    },()=>{});
+  for(let i=0;i<108;i++)await queue.add(i);
+  assert.equal(memory.size,108);
+  release();await queue.finish();await queue.close();
+  assert.equal(memory.size,0);
+  assert.deepEqual(received,Array.from({length:108},(_,i)=>i));
+});
+
+test('reintentos para desconexión y 503, sin bucle en conflictos ni al cancelar',async()=>{
+  const {retryUpload}=await import('../public/panel/upload.mjs');
+  const controller=new AbortController();
+  let n=0;
+  const result=await retryUpload(async()=>{
+    if(++n===1)throw Error('offline');
+    if(n===2)throw Object.assign(Error(),{status:503});
+    return true;
+  },controller.signal,()=>{},1);
+  assert.equal(result,true);
+  await assert.rejects(retryUpload(()=>{throw Object.assign(Error('conflicto'),{status:409});},controller.signal,()=>{},1),/conflicto/);
+  controller.abort();
+  await assert.rejects(retryUpload(()=>true,controller.signal,()=>{}),/abort/i);
 });
