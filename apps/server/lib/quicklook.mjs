@@ -110,12 +110,12 @@ def Xform "Gastro" {
 export function quickRoute(getMobile){
   const cache=new Map(),pending=new Map();
   let size=0;
-  async function build(id){
+  async function build(id,key){
     const media=await getMobile(id);
     if(!media)return null;
     const data=await quickLook(media.bytes);
     if(data.length>6000000)return null;
-    cache.set(id,data);
+    cache.set(key,data);
     size+=data.length;
     while(size>12000000||cache.size>16){
       const key=cache.keys().next().value;
@@ -127,18 +127,19 @@ export function quickRoute(getMobile){
   return async(req,res)=>{
     const id=req.params.id;
     if(!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(id))return res.status(404).end();
-    let data=cache.get(id);
+    const key=(req.baseUrl||'')+'/'+id;
+    let data=cache.get(key);
     if(!data){
-      if(!pending.has(id)){
+      if(!pending.has(key)){
         if(pending.size>=2)return res.status(503).end();
-        pending.set(id,build(id).catch(()=>null).finally(()=>pending.delete(id)));
+        pending.set(key,build(id,key).catch(()=>null).finally(()=>pending.delete(key)));
       }
-      data=await pending.get(id);
+      data=await pending.get(key);
     }
     if(!data)return res.status(404).end();
     // El identificador del GLB es inmutable. No usar el ETag de un rango parcial.
     res.set('ETag','"usdz-v2-'+id+'"');
-    res.set({'Content-Type':'model/vnd.usdz+zip','Cache-Control':'public, max-age=86400','Accept-Ranges':'bytes'});
+    res.set({'Content-Type':'model/vnd.usdz+zip','Cache-Control':res.locals?.mediaCache||'public, max-age=86400','Accept-Ranges':'bytes'});
     sendRanges(req,res,data);
   };
 }

@@ -7,10 +7,11 @@
 //   contraseña, al restablecerla o al quitar el acceso, las sesiones abiertas dejan de valer en todos los dispositivos.
 import { createHmac, createHash, timingSafeEqual, scrypt as scryptCb, randomBytes } from 'node:crypto';
 import { promisify } from 'node:util';
-import { q, one, getSetting, setSetting, deleteSetting } from './db.mjs';
+import { restaurant, tx, q, one, getSetting, setSetting, deleteSetting } from './db.mjs';
 
 const scrypt = promisify(scryptCb);
-const COOKIE = 'giq_session';
+const cookieName=()=>restaurant()?'giq_site_'+restaurant().id:'giq_session';
+const cookiePath=()=>restaurant()?'/r/'+restaurant().slug+'/':'/';
 const MAX_AGE_S = 90 * 24 * 3600;
 const INVITE_DAYS = 7;
 export const MIN_PASSWORD = 8;
@@ -76,23 +77,27 @@ export async function createSetupCode() {
 
 export function createAuth({ envPassword, secret }) {
   const enabled = Boolean(secret);
-  const sign = (payload) => b64url(createHmac('sha256', secret).update(payload).digest());
+  const sign = payload=>{
+    const site=restaurant();
+    const message=site?'site/'+site.id+'/'+site.epoch+'/'+payload:payload;
+    return b64url(createHmac('sha256',secret).update(message).digest());
+  };
   const userCount = async () => Number((await one('SELECT count(*)::int AS n FROM users WHERE hash IS NOT NULL')).n);
 
   /** ¿Hay alguna forma de entrar? (si no, el panel pide el enlace de activación). */
   async function configured() {
-    return (await userCount()) > 0 || Boolean(envPassword) || Boolean(await getSetting('admin_hash'));
+    return (await userCount()) > 0 || (!restaurant() && Boolean(envPassword)) || Boolean(await getSetting('admin_hash'));
   }
 
   function issue(res, user, secure) {
     const payload = b64url(JSON.stringify({ u: Number(user.id), v: user.session_version, exp: Math.floor(Date.now() / 1000) + MAX_AGE_S }));
-    res.cookie(COOKIE, `${payload}.${sign(payload)}`, { httpOnly: true, sameSite: 'lax', secure, maxAge: MAX_AGE_S * 1000, path: '/' });
+    res.cookie(cookieName(), `${payload}.${sign(payload)}`, { httpOnly: true, sameSite: 'lax', secure, maxAge: MAX_AGE_S * 1000, path: cookiePath() });
   }
 
   /** Usuario de la sesión, o null. Comprueba firma, caducidad, que el usuario existe y la versión de sesión. */
   async function sessionUser(req) {
     if (!enabled) return null;
-    const raw = parseCookies(req.headers.cookie)[COOKIE];
+    const raw = parseCookies(req.headers.cookie)[cookieName()];
     if (!raw) return null;
     const [payload, sig] = raw.split('.');
     if (!payload || !sig || !sameHex(sign(payload), sig)) return null;
@@ -120,7 +125,7 @@ export function createAuth({ envPassword, secret }) {
       return user;
     }
     // Paso desde la versión con contraseña única: el primero que entra con ella pasa a ser el propietario.
-    if ((await userCount()) === 0) {
+    if (!restaurant() && (await userCount()) === 0) {
       const legacy = await getSetting('admin_hash');
       const ok = legacy ? await verifyHash(password, legacy)
         : envPassword ? sameHex(sha256hex(password), sha256hex(envPassword)) : false;
@@ -140,7 +145,8 @@ export function createAuth({ envPassword, secret }) {
 
   /** Enlace de activación (primera vez o recuperación): crea o restablece la cuenta de un propietario. */
   async function setup(code, emailRaw, password, name) {
-    const stored = await getSetting('setup_code_hash');
+    if (restaurant()) throw new AuthError('Usa la invitación de tu restaurante.',403);
+    const stored = (await one("SELECT value FROM settings WHERE key='setup_code_hash' FOR UPDATE"))?.value;
     if (!stored || typeof code !== 'string' || !code || !sameHex(sha256hex(code), stored)) {
       throw new AuthError('El enlace de activación no es válido o ya se usó.', 403);
     }
@@ -184,8 +190,8 @@ export function createAuth({ envPassword, secret }) {
 
   async function inviteUser({ email: emailRaw, name, isOwner }) {
     const email = normalizeEmail(emailRaw);
-    if (await one('SELECT id FROM users WHERE email = $1', [email])) throw new AuthError('Ese correo ya tiene acceso.', 409);
-    const created = await one('INSERT INTO users (email, name, is_owner) VALUES ($1, $2, $3) RETURNING id', [email, cleanName(name), isOwner === true]);
+    const created = await one('INSERT INTO users (email, name, is_owner) VALUES ($1, $2, $3) ON CONFLICT (email) DO NOTHING RETURNING id', [email, cleanName(name), isOwner === true]);
+    if (!created) throw new AuthError('Ese correo ya tiene acceso.', 409);
     return newInvite(created.id);
   }
 
@@ -233,15 +239,17 @@ export function createAuth({ envPassword, secret }) {
     const user = await findInvite(code);
     if (!user) throw new AuthError('La invitación no es válida o ha caducado. Pide un enlace nuevo.', 403);
     checkNewPassword(password);
-    return one(
+    const accepted = await one(
       `UPDATE users SET hash = $2, invite_hash = NULL, invite_expires = NULL, session_version = session_version + 1, last_login_at = now()
-       WHERE id = $1 RETURNING *`,
-      [user.id, await hashPassword(password)],
+       WHERE id = $1 AND hash IS NULL AND invite_hash=$3 AND invite_expires>now() RETURNING *`,
+      [user.id, await hashPassword(password),sha256hex(code)],
     );
+    if(!accepted)throw new AuthError('El enlace ya no está disponible.',403);
+    return accepted;
   }
 
   function clear(res) {
-    res.clearCookie(COOKIE, { path: '/' });
+    res.clearCookie(cookieName(), { path: cookiePath() });
   }
 
   /** Exige sesión. En peticiones que cambian datos, exige además que vengan del propio sitio (CSRF). */
@@ -259,13 +267,22 @@ export function createAuth({ envPassword, secret }) {
   }
 
   function requireOwner(req, res, next) {
-    if (!req.user?.is_owner) return res.status(403).json({ error: 'Solo los propietarios pueden gestionar el equipo.' });
+    if (!req.user?.is_owner) return res.status(403).json({ error: 'Esta acción requiere permisos de propietario.' });
     next();
   }
 
+  // Serializa las decisiones sobre los últimos propietarios y vuelve a validar al actor.
+  const ownerAction = fn => (me, ...args) => tx(async () => {
+    await q('LOCK TABLE users IN SHARE ROW EXCLUSIVE MODE');
+    const current = await getUser(me.id);
+    if (!current.hash || !current.is_owner || current.session_version !== me.session_version)
+      throw new AuthError('Vuelve a iniciar sesión.', 403);
+    return fn(me, ...args);
+  });
   return {
-    enabled, configured, issue, sessionUser, login, setup, changePassword, clear, requireAdmin, requireOwner,
-    listUsers, inviteUser, resetUser, updateUser, removeUser, findInvite, acceptInvite,
+    enabled, configured, issue, sessionUser, login, setup:(...args)=>tx(()=>setup(...args)), changePassword, clear, requireAdmin, requireOwner,
+    listUsers, inviteUser:body=>tx(()=>inviteUser(body)), resetUser, updateUser:ownerAction(updateUser),
+    removeUser:ownerAction(removeUser), findInvite, acceptInvite,
   };
 }
 

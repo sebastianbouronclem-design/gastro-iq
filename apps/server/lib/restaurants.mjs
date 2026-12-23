@@ -1,0 +1,80 @@
+// El registro es de plataforma. Las consultas de negocio se ejecutan dentro del esquema del local.
+import {one,q,tx,inRestaurant,provision,restaurant} from './db.mjs';
+import {AuthError,normalizeEmail} from './auth.mjs';
+import {getSettings,saveSettings} from './dishes.mjs';
+
+const slugPattern=/^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+export const prefix=()=>restaurant()?'/r/'+restaurant().slug:'';
+export function platformOwner(user,env){
+  return !restaurant() && !!user?.is_owner && String(user.id)===String(env.SUPERADMIN_USER_ID||'');
+}
+export async function resolveSite(slug){
+  if(!slugPattern.test(slug)||slug.length>48)return null;
+  return one('SELECT id,slug,active,epoch FROM public.giq_restaurants WHERE slug=$1',[slug]);
+}
+
+export function platformRoutes(admin,{env,auth,wrap,json,publicBase}){
+  const path='/restaurants';
+  admin.use(path,(req,res,next)=>{
+    if(!platformOwner(req.user,env))return res.status(403).json({error:'Solo administración de plataforma.'});
+    next();
+  });
+  const links=(req,site)=>{
+    const menu=publicBase(req)+'/r/'+site.slug+'/';
+    return {menu,panel:menu+'panel/'};
+  };
+  admin.get(path,wrap(async(req,res)=>{
+    const rows=await q('SELECT id,slug,active FROM public.giq_restaurants ORDER BY created_at DESC');
+    const restaurants=[];
+    for(const site of rows){
+      const urls=links(req,site);
+      restaurants.push(await inRestaurant(site,()=>tx(async()=>{
+        const settings=await getSettings();
+        const counts=await one(`SELECT
+          (SELECT count(*)::int FROM dishes WHERE published) dishes,
+          (SELECT count(*)::int FROM users WHERE hash IS NOT NULL) members`);
+        const owners=await q('SELECT id,email,hash IS NOT NULL AS activated FROM users WHERE is_owner ORDER BY id');
+        return {slug:site.slug,active:site.active,name:settings.name,...urls,...counts,owners};
+      })));
+    }
+    res.json({restaurants});
+  }));
+  admin.post(path,json,wrap(async(req,res)=>{
+    const name=String(req.body?.name||'').trim(), slug=String(req.body?.slug||'').trim().toLowerCase();
+    const email=normalizeEmail(req.body?.email);
+    if(!name || name.length>80 || slug.length<2 || slug.length>48 || !slugPattern.test(slug))
+      throw new AuthError('Indica un nombre y una dirección de 2 a 48 caracteres con letras, números o guiones.');
+    const result=await tx(async()=>{
+      const site=await one('INSERT INTO public.giq_restaurants(slug,name) VALUES($1,$2) ON CONFLICT DO NOTHING RETURNING id,slug,epoch',[slug,name]);
+      if(!site)throw new AuthError('Esta dirección ya existe.',409);
+      const urls=links(req,site);
+      return provision(site,async()=>{
+        await saveSettings({name,demo:false});
+        const {code}=await auth.inviteUser({email,isOwner:true});
+        return {...urls,slug,link:urls.panel+'#invitacion='+code};
+      });
+    });
+    res.status(201).json(result);
+  }));
+  admin.patch(path+'/:slug',json,wrap(async(req,res)=>{
+    const active=req.body?.active;
+    if(typeof active!=='boolean')throw new AuthError('Estado no válido.');
+    const row=await one(`UPDATE public.giq_restaurants SET epoch=epoch+CASE WHEN active<>$1 THEN 1 ELSE 0 END,
+      active=$1 WHERE slug=$2 RETURNING slug,active`,[active,req.params.slug]);
+    if(!row)throw new AuthError('Restaurante desconocido.',404);
+    res.json(row);
+  }));
+  admin.post(path+'/:slug/invite',json,wrap(async(req,res)=>{
+    const site=await resolveSite(req.params.slug);
+    if(!site?.active)throw new AuthError('Restaurante no disponible.',404);
+    const urls=links(req,site);
+    const id=Number(req.body?.id);
+    if(!Number.isSafeInteger(id)||id<=0)throw new AuthError('Cuenta no válida.');
+    const {code}=await inRestaurant(site,()=>tx(async()=>{
+      const owner=await one('SELECT id FROM users WHERE id=$1 AND is_owner AND hash IS NULL FOR UPDATE',[id]);
+      if(!owner)throw new AuthError('La invitación ya no está pendiente.',409);
+      return auth.resetUser({id:0},id);
+    }));
+    res.json({link:urls.panel+'#invitacion='+code});
+  }));
+}

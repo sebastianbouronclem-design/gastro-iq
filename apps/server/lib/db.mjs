@@ -2,54 +2,90 @@
 // En local y en pruebas: PGlite, un Postgres embebido (DATABASE_URL=pglite:./carpeta o pglite:memory).
 import { readFile } from 'node:fs/promises';
 
-let impl = null;
+import { AsyncLocalStorage } from 'node:async_hooks';
 
-export async function initDb(url) {
-  if (!url) throw new Error('Falta DATABASE_URL (usa pglite:memory para probar en local)');
-  if (url.startsWith('pglite:')) {
-    const { PGlite } = await import('@electric-sql/pglite');
-    const dir = url.slice('pglite:'.length);
-    const db = dir === 'memory' ? new PGlite() : new PGlite(dir);
+const context=new AsyncLocalStorage();
+let impl=null;
+let schema;
+export const restaurant=()=>context.getStore()?.site;
+export const inRestaurant=(site,fn)=>context.run({site},fn);
+function namespace(site){
+  const id=String(site.id);
+  if(!/^[1-9][0-9]{0,18}$/.test(id))throw Error('Identificador de restaurante inválido');
+  return 'giq_site_'+id;
+}
+
+export async function initDb(url){
+  if(!url)throw Error('Falta DATABASE_URL');
+  if(url.startsWith('pglite:')){
+    const {PGlite}=await import('@electric-sql/pglite');
+    const dir=url.slice(7);
+    const db=dir==='memory'?new PGlite():new PGlite(dir);
     await db.waitReady;
-    impl = {
-      query: (text, params) => db.query(text, params),
-      exec: (text) => db.exec(text),
-      close: () => db.close(),
-    };
-  } else {
-    const { default: pg } = await import('pg');
-    const pool = new pg.Pool({ connectionString: url, max: 4, idleTimeoutMillis: 30_000 });
-    pool.on('error', (err) => console.error('[db] error en conexión inactiva:', err.message));
-    impl = {
-      query: (text, params) => pool.query(text, params),
-      exec: (text) => pool.query(text),
-      close: () => pool.end(),
+    impl=db;
+  }else{
+    const {default:pg}=await import('pg');
+    const pool=new pg.Pool({connectionString:url,max:4,idleTimeoutMillis:30000});
+    pool.on('error',err=>console.error('[db]',err.message));
+    impl={
+      query:(sql,params)=>pool.query(sql,params),
+      close:()=>pool.end(),
+      async transaction(fn){
+        const client=await pool.connect();
+        let discard=false;
+        try{
+          await client.query('BEGIN');
+          const out=await fn({query:(sql,params)=>client.query(sql,params),exec:sql=>client.query(sql)});
+          await client.query('COMMIT');
+          return out;
+        }catch(err){
+          try{await client.query('ROLLBACK');}catch{discard=true;}
+          throw err;
+        }finally{client.release(discard);}
+      }
     };
   }
-  const schema = await readFile(new URL('./schema.sql', import.meta.url), 'utf8');
-  await impl.exec(schema);
+  schema=await readFile(new URL('./schema.sql',import.meta.url),'utf8');
+  await impl.transaction(async client=>{
+    await client.exec(`CREATE TABLE IF NOT EXISTS public.giq_restaurants(
+      id bigserial PRIMARY KEY,slug text UNIQUE NOT NULL,name text NOT NULL,
+      active boolean NOT NULL DEFAULT true, epoch integer NOT NULL DEFAULT 1,
+      created_at timestamptz NOT NULL DEFAULT now());
+      SET LOCAL search_path TO public;`);
+    await client.exec(schema);
+  });
+  const sites=await q('SELECT id FROM public.giq_restaurants');
+  for(const site of sites)await inRestaurant(site,()=>tx(()=>context.getStore().client.exec(schema)));
 }
 
-export async function q(text, params = []) {
-  const res = await impl.query(text, params);
-  return res.rows;
+// Una conexión por transacción. SET LOCAL caduca al confirmar o revertir.
+// El esquema de cada restaurante no incluye public como alternativa.
+export async function tx(fn){
+  if(context.getStore()?.client)return fn();
+  const site=restaurant();
+  return impl.transaction(async client=>{
+    await client.exec('SET LOCAL search_path TO '+(site?namespace(site):'public'));
+    return context.run({site,client},fn);
+  });
 }
 
-export async function one(text, params = []) {
-  const rows = await q(text, params);
-  return rows[0] || null;
+export async function provision(site,fn){
+  const client=context.getStore()?.client;
+  if(!client || restaurant())throw Error('Alta fuera de la transacción de plataforma');
+  const name=namespace(site);
+  await client.exec('CREATE SCHEMA '+name+'; SET LOCAL search_path TO '+name);
+  await client.exec(schema);
+  return context.run({site,client},fn);
 }
 
-export async function tx(fn) {
-  await impl.query('BEGIN');
-  try {
-    const out = await fn();
-    await impl.query('COMMIT');
-    return out;
-  } catch (err) {
-    await impl.query('ROLLBACK').catch(() => {});
-    throw err;
-  }
+export async function q(text,params=[]){
+  const ctx=context.getStore();
+  if(ctx?.site && !ctx.client)return tx(()=>q(text,params));
+  const result=await (ctx?.client||impl).query(text,params);
+  return result.rows;
+}
+export async function one(text,params=[]){
+  return (await q(text,params))[0]||null;
 }
 
 export async function getSetting(key) {
