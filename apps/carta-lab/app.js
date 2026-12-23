@@ -205,7 +205,7 @@ function demoBanner(menu) {
 function anim(node, i = 0) {
   if (!node) return node;
   node.classList.add('anim');
-  node.style.setProperty('--i', String(Math.min(i, 12)));
+  node.style.setProperty('--i', String(Math.min(i, 5)));
   return node;
 }
 
@@ -277,6 +277,7 @@ function thumbNode(dish) {
 function renderMenu(menu, root) {
   const price = priceFormatter(menu);
   document.title = `${menu.restaurant.name} · Carta`;
+  root.classList.add('menu-gallery');
 
   const banner = demoBanner(menu);
   if (banner) document.body.prepend(banner);
@@ -308,6 +309,7 @@ function renderMenu(menu, root) {
 
   function card(dish, i) {
     const thumb = thumbNode(dish);
+    if(dish.poster && i<=5)thumb.querySelector('img').loading='eager';
     const item = anim(el('li', {},
       el('a', { class: 'card', href: withTable(`plato.html?id=${encodeURIComponent(dish.id)}`) },
         el('div', {},
@@ -343,7 +345,8 @@ function renderMenu(menu, root) {
       const dishes = menu.dishes.filter((d) => d.category === cat.id);
       if (!dishes.length) continue;
       sections.append(
-        anim(el('h2', { class: 'section-title', text: cat.name }), order++),
+        anim(el('h2', { class: 'section-title' }, cat.name,
+          el('span',{class:'dish-count',text:String(dishes.length),'aria-hidden':'true'})), order++),
         el('ul', { class: 'list' }, dishes.map((d) => card(d, order++))),
       );
     }

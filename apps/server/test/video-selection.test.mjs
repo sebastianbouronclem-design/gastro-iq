@@ -148,3 +148,39 @@ test('la cola y el ZIP conservan 4K, orientación, orden y tamaño de fuentes pe
     }
   }finally{await closeDb();}
 });
+
+import {diagnostico,regionGuia,suficiente} from '../public/panel/video-selection.mjs';
+test('retículo dentro del vídeo en ambas orientaciones',()=>{
+  for(const [w,h] of [[3840,2160],[1080,1920]])for(const [vw,vh] of [[390,844],[844,390]])for(const bottle of [true,false]){
+    const [x,y,a,b]=regionGuia(w,h,vw,vh,bottle);
+    assert.ok(x>=0&&y>=0&&x+a<=w&&y+b<=h);
+    assert.ok(bottle?b>a:a===b);
+    assert.equal(x+a/2,w/2);
+  }
+});
+test('contraluz, detalle por altura y sombras',()=>{
+  const p=new Uint8ClampedArray(160*160*4);
+  assert.equal(diagnostico(p,160,true).alert,'Más luz');
+  for(let i=0;i<160*160;i++)p.fill(i<160*54?115:i%2?65:165,i*4,i*4+4);
+  assert.equal(diagnostico(p,160,true).alert,'Revisa · Tapón');
+  assert.equal(diagnostico(p,160,false).alert,'');
+  p.fill(255,0,160*45*4);
+  assert.equal(diagnostico(p,160,true).alert,'Evita reflejos');
+});
+test('la vía rápida exige una vista distinta, nítida y sin alertas',()=>{
+  const h=Array(5).fill({score:12,signature:[1]});
+  const f=[{score:10,signature:[8]},{score:14,signature:[11]}];
+  assert.ok(suficiente(f,h));
+  assert.ok(!suficiente(f,h.slice(1)));
+  assert.ok(!suficiente(f,[...h,f[1]]));
+  f[1].alert='Evita reflejos';
+  assert.ok(!suficiente(f,h));
+});
+import {rumbo} from '../public/panel/video-selection.mjs';
+test('ruta más corta, cruce por cero y ausencia de brújula',()=>{
+  assert.deepEqual(rumbo([1,1,1,0],0),{destino:3,grados:90,sentido:'antihorario'});
+  assert.equal(rumbo([0,1,1,1],3).destino,0);
+  assert.equal(rumbo([1,1],0),null);
+  assert.equal(rumbo([1,0],null),null);
+  assert.equal(rumbo([1,0],1),null);
+});

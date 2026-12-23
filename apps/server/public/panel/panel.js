@@ -1,5 +1,5 @@
 import { perspectiva, ajustarVista } from '/visor.js';
-import { Selector, medirVideo, maximaResolucion, mejorVista } from './video-selection.mjs';
+import { Selector, medirVideo, maximaResolucion, mejorVista, regionGuia, diagnostico, suficiente, rumbo } from './video-selection.mjs?v=012';
 import { inclinacion, cobertura } from './angles.mjs';
 // Gastro IQ · Panel del restaurante (laboratorio)
 // Sin build ni dependencias. Todo el texto entra con textContent (nunca innerHTML).
@@ -721,9 +721,15 @@ async function* videoFrames(file, n, onCount, bottle=false) {
       for(const fraction of [.18,.5,.82]){
         const time=(i+fraction)*v.duration/n;
         await seek(time);
-        ctx.drawImage(v,(w-crop)/2,(h-crop)/2,crop,crop,0,0,side,side);
-        const frame=medirVideo(ctx.getImageData(0,0,side,side).data,side);
-        if(frame)candidates.push({...frame,time});
+        const ch=bottle ? .86*h : crop,cw=bottle?Math.min(.64*w,.5*ch):crop;
+        ctx.drawImage(v,(w-cw)/2,(h-ch)/2,cw,ch,0,0,side,side);
+        const pixels=ctx.getImageData(0,0,side,side).data;
+        const frame=medirVideo(pixels,side);
+        if(frame){
+          const {alert,factor}=diagnostico(pixels,side,bottle);
+          candidates.push({...frame,time,alert,score:frame.score*factor});
+          if(fraction===.5 && suficiente(candidates,history))break;
+        }
       }
       const best=mejorVista(candidates,history);
       if(!best)continue;
@@ -788,10 +794,13 @@ async function* guidedCapture(compassOk, bottle = false) {
   const done = el('button', { class: 'btn accent', type: 'button', text: 'Listo', disabled: true });
   const cancel = el('button', { class: 'btn ghost', type: 'button', text: 'Cancelar' });
   const manual = el('button', { class: 'btn ghost', type: 'button', text: 'Seguir sin sensores', hidden: true });
-  const overlay = el('div', { class: 'guide', role: 'dialog', 'aria-label': 'Escaneo guiado del plato' },
-    video, el('div', { class: 'guide-target' }), ring,
-    el('div', { class: 'guide-top' }, loopTag, el('div', {}, counter, el('span', { text: ` / ${GUIDE_TARGET} fotogramas` }), resolution)),
-    el('div', { class: 'guide-bottom' }, tip, el('div', { class: 'row' }, cancel, manual, done)));
+  const meter=el('progress',{class:'capture-meter',max:GUIDE_TARGET,value:0,'aria-label':'Fotogramas guardados'});
+  const angle=el('span'),signal=el('span',{text:'Buscando enfoque'});
+  const target=el('div',{class:'guide-target','aria-hidden':'true'});
+  const overlay = el('div', { class: bottle?'guide bottle-mode':'guide', role: 'dialog', 'aria-label': 'Escaneo guiado del plato' },
+    video, target, ring,
+    el('div', { class: 'guide-top' }, loopTag, el('div', {}, counter, el('span', { text: ` / ${GUIDE_TARGET} fotogramas` }), resolution),meter),
+    el('div', { class: 'guide-bottom' }, el('div',{class:'capture-stats'},angle,signal),tip, el('div', { class: 'row' }, cancel, manual, done)));
   document.body.append(overlay);
   document.body.classList.add('guide-open');
   let lock = null;
@@ -858,17 +867,38 @@ async function* guidedCapture(compassOk, bottle = false) {
   const winnerCanvas = document.createElement('canvas');
   const side = work.width = work.height = 160;
   const ctx = work.getContext('2d', { willReadFrequently:true });
+  let lastSample=-Infinity,activeSector=null,destino=null;
+  const guideStatus=(text,ok=false)=>{
+    if(signal.textContent!==text)signal.textContent=text;
+    const status=ok?'ok':'wait';
+    if(overlay.dataset.status!==status)overlay.dataset.status=status;
+  };
   let lastTime = -1;
   const tick = async () => {
     if (finished || busy || !video.videoWidth || count >= GUIDE_TARGET) return;
-    if(queue.length>=4){tip.textContent='Subiendo imágenes. Mantén el móvil quieto un momento.';selector.best=null;return;}
+    if(queue.length>=4){guideStatus('Enviando');tip.textContent='Subiendo imágenes. Mantén el móvil quieto un momento.';selector.best=null;return;}
     const now = performance.now();
-    if (now < resumeAt || video.readyState < 2 || lastTime === video.currentTime) return;
+    if (now-lastSample<65 || now < resumeAt || video.readyState < 2 || lastTime === video.currentTime) return;
+    lastSample=now;
     lastTime = video.currentTime;
     const conf = LOOPS[loop];
     if ((tilt != null || heading != null) && now - (last || startedAt) > 6500) manual.hidden = false;
     const valid = tilt == null || (tilt >= conf.tilt[0] && tilt <= conf.tilt[1]);
     const sector = heading == null ? null : Math.floor(heading / (360 / GUIDE_SECTORS)) % GUIDE_SECTORS;
+    const angleText=tilt==null?'Guía manual':Math.round(tilt)+'° · objetivo '+conf.tilt.join('–')+'°';
+    if(angle.textContent!==angleText)angle.textContent=angleText;
+    if(sector!==activeSector){
+      if(activeSector!=null)sectors[activeSector].classList.remove('current');
+      if(sector!=null)sectors[sector].classList.add('current');
+      activeSector=sector;
+    }
+    ring.hidden=sector==null;
+    const pendiente=rumbo(perSector,sector);
+    if(destino!==(pendiente?.destino??null)){
+      if(destino!=null)sectors[destino].classList.remove('goal');
+      destino=pendiente?.destino??null;
+      if(destino!=null)sectors[destino].classList.add('goal');
+    }
     const winner = selector.cerrar(now, valid ? sector : -1);
     if (winner) {
       busy = true;
@@ -886,6 +916,8 @@ async function* guidedCapture(compassOk, bottle = false) {
         sectors[winner.sector].dataset.n = '2';
       }
       counter.textContent = String(count);
+      meter.value=count;
+      guideStatus('✓ Guardado',true);
       if (loopCount >= PER_LOOP) {
         if (loop === 0) nextLoop();
         else { finished = true; wake?.(); }
@@ -895,17 +927,24 @@ async function* guidedCapture(compassOk, bottle = false) {
       return;
     }
     if (!valid) {
+      guideStatus('Ajusta la inclinación');
       tip.textContent = tilt < conf.tilt[0] ? conf.high : conf.low;
       return;
     }
     if (sector != null && perSector[sector]) {
-      tip.textContent = 'Sigue hacia los tramos sin marcar del círculo.';
+      guideStatus('Zona cubierta',true);
+      tip.textContent = pendiente
+        ? 'Rodea el objeto unos '+pendiente.grados+'° en sentido '+pendiente.sentido+' hasta la marca amarilla.'
+        : 'Sigue hacia los tramos sin marcar del círculo.';
       return;
     }
     const w = video.videoWidth, h = video.videoHeight;
-    const crop = Math.min(w,h)*(bottle ? .54 : .82);
-    ctx.drawImage(video,(w-crop)/2,(h-crop)/2,crop,crop,0,0,side,side);
-    const frame = medirVideo(ctx.getImageData(0,0,side,side).data,side);
+    const region=regionGuia(w,h,window.innerWidth,window.innerHeight,bottle);
+    ctx.drawImage(video,...region,0,0,side,side);
+    const pixels=ctx.getImageData(0,0,side,side).data;
+    const {alert,factor}=diagnostico(pixels,side,bottle);
+    const frame=medirVideo(pixels,side);
+    if(frame)frame.score*=factor;
     // Un recorte sin reducir discrimina el desenfoque fino que desaparece en la miniatura.
     if(frame && w>=side && h>=side){
       ctx.drawImage(video,Math.floor((w-side)/2),Math.floor((h-side)/2),side,side,0,0,side,side);
@@ -914,14 +953,17 @@ async function* guidedCapture(compassOk, bottle = false) {
     }
     const result = selector.evaluar(frame,sector,now);
     if (result === 'calidad') {
+      guideStatus(alert||'Enfoca de nuevo');
       tip.textContent = 'Muévete más despacio y comprueba la luz y el enfoque.';
       return;
     }
     if (result === 'repetido') {
-      tip.textContent = 'Avanza un poco alrededor del plato para cambiar de vista.';
+      guideStatus(alert||'Vista repetida');
+      tip.textContent = 'Avanza un poco para cambiar de vista.';
       return;
     }
-    tip.textContent = conf.tip;
+    guideStatus(alert||'Enfoque correcto',!alert);
+    tip.textContent = alert==='Evita reflejos'?'Usa luz difusa y evita apuntar al foco.':conf.tip;
     if (result !== 'guardar') return;
     const k = Math.min(1, CAPTURE_SIDE / Math.max(w,h));
     const width = Math.round(w*k), height = Math.round(h*k);
@@ -989,12 +1031,22 @@ async function renderScan(dish) {
   const bottle = el('input', { type:'checkbox' });
   const measure = () => el('input', { type:'number', inputmode:'decimal', min:1, step:'any', placeholder:'cm' });
   const diameter = measure(), height = measure();
+  const units=el('select',{},el('option',{value:'1',text:'Centímetros (cm)'}),el('option',{value:'10',text:'Milímetros (mm)'}));
+  const preview=el('output',{class:'size-preview'});
+  function showSize(){
+    const d=diameter.valueAsNumber/Number(units.value),h=height.valueAsNumber/Number(units.value);
+    diameter.placeholder=height.placeholder=units.value==='1'?'cm':'mm';
+    preview.textContent=d>0&&h>0?'En mesa · Ø '+d+' × '+h+' cm'+(d>18||h>55?' · Revisa las unidades y mide el ancho, no el contorno.':''):'Mide de lado a lado por la parte más ancha.';
+  }
+  for(const input of [diameter,height,units])input.addEventListener('input',showSize);
+  showSize();
   const plateSize = el('div', { class:'grid' },
     el('span', { class:'hint', text:'Tamaño del plato (para la realidad aumentada)' }),
     el('div', { class:'seg' }, sizeBtns));
   const bottleSize = el('div', { class:'grid', hidden:true },
-    el('label', {}, 'Diámetro máximo del cuerpo (cm)', diameter),
-    el('label', {}, 'Altura hasta el tapón (cm)', height),
+    el('label', {}, 'Unidad de medida', units),
+    el('label', {}, 'Diámetro máximo del cuerpo', diameter),
+    el('label', {}, 'Altura hasta el tapón', height),preview,
     el('p', { class:'hint', text:'Solo envases redondos de pie. Usa luz difusa y evita reflejos. En vidrio transparente pueden faltar detalles.' }));
   const lead = el('p', { class:'lead' });
   const tips = el('ul', { class:'tips' });
@@ -1017,12 +1069,12 @@ async function renderScan(dish) {
   let dimensions;
   // La cámara guiada y la galería comparten cola, medidas y validación.
   const guideBtn = canGuide()
-    ? el('button', { class: 'btn accent big-choice wide', type: 'button' }, el('span', { class: 'big-ico', text: '🎯' }), el('span', { text: 'Escanear con vídeo' }))
+    ? el('button', { class: 'btn accent big-choice wide', type: 'button' }, el('span', { class: 'scan-icon', 'aria-hidden':'true' }), el('span', { text: 'Escanear con vídeo' }))
     : null;
   function validarMedidas() {
     if (bottle.checked) {
       if (!worker?.machine?.bottle) { updateGuide(); return; }
-      const d = diameter.valueAsNumber, h = height.valueAsNumber;
+      const d = diameter.valueAsNumber/Number(units.value), h = height.valueAsNumber/Number(units.value);
       if (!(d >= 1 && d <= 50 && h <= 150 && h/d >= 1.4 && h/d <= 9)) {
         msg.replaceChildren(notice('error', 'Comprueba el diámetro y la altura en centímetros. La altura debe ser entre 1,4 y 9 veces el diámetro.'));
         return;
@@ -1158,8 +1210,8 @@ async function renderScan(dish) {
     el('div', { class: 'head' },
       el('h1', { text: `3D de «${dish.name}»` }),
       el('button', { class: 'btn ghost small', type: 'button', text: 'Cancelar', onclick: leaveForm })),
-    el('div', { class: 'card grid' },
-      el('label', {}, bottle, ' Botella redonda'),
+    el('div', { class: 'card grid scan-studio' },
+      el('label', {class:'scan-mode'}, bottle, ' Botella redonda'),
       lead, plateSize, bottleSize,
       guideBtn || notice('warn', 'Abre el panel en el móvil para usar la cámara.'),
       importBtn, videoFile, thumbs, progress, status, msg, tips),
