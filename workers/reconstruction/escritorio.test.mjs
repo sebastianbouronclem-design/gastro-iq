@@ -51,3 +51,16 @@ test('puntuación desglosada sin modificar las advertencias',()=>{
  assert.equal(puntuar(null,scan,'real',1),null);
  assert.equal(q.review,true);
 });
+
+import {meter,canPublish} from './app/servidor.mjs';
+test('control de calidad y muestras tomadas solo durante el procesamiento',()=>{
+ const hw={at:10,gpuAt:5,cpu:40,gpu:77,used:8};
+ const finish=meter(hw,6);
+ const record=finish({engine:'ia'},null,2506);
+ assert.equal(record.seconds,2.5);
+ assert.equal(record.cpu,40);
+ assert.equal(record.gpu,null);
+ assert.equal(record.ram,8);
+ assert.equal(canPublish({score:80}),true);
+ for(const x of [{score:79},{score:92,warning:true},{score:99,failed:true},{score:null}])assert.equal(canPublish(x),false);
+});

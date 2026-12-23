@@ -185,6 +185,7 @@ function renderReview(st) {
           el('dt', { text: 'Tamaño' }), el('dd', { text: `${j.scan.widthCm} cm de ancho${j.result ? ` · ${j.result.sizeMB} MB` : ''}` }),
           el('dt', { text: 'Tiempo' }), el('dd', { text: mins(j.seconds) || '—' })),
         ready ? scorecard(j) : null,
+        ready && j.rating?.score<80 ? el('p',{class:'note bad',text:j.rating.score<65?'Nueva captura recomendada.':'Revisión manual por puntuación.'}):null,
         ready && quality ? el('p',{class:quality.review?'note bad':'note', text:
           'Control 3D · '+quality.triangles+' triángulos · '+(quality.review?'Revisión manual. '+quality.warnings.join(' '):'Sin alertas automáticas.')}) : null,
         fallback ? el('p', { class: 'note', text: 'Con estas fotos no salió el 3D real; este modelo es de IA y la carta lo indicará. Si no te convence, descártalo y vuelve a escanear.' }) : null,
@@ -257,3 +258,32 @@ $('off').addEventListener('click', () => {
 
 refresh();
 const timer = setInterval(refresh, 1500);
+
+async function showUsage(){
+  const button=$('loadUsage'),box=$('usageRows');
+  if(button.disabled)return;
+  button.disabled=true;
+  const fmt=(n,unit='')=>n==null?'—':Number(n).toLocaleString('es-ES',{maximumFractionDigits:2})+unit;
+  const table=(labels,rows)=>el('table',{},el('thead',{},el('tr',{},labels.map(text=>el('th',{text})))),
+    el('tbody',{},rows.map(row=>el('tr',{},row.map(text=>el('td',{text}))))));
+  try{
+    const res=await fetch('/api/consumo',{cache:'no-store'});
+    if(!res.ok)throw Error('Comprueba la conexión con el servidor de Gastro IQ.');
+    const data=await res.json();
+    const expanded=Array.from(box.querySelectorAll('details[open]'),item=>item.dataset.local);
+    box.replaceChildren(...data.map(({name,slug,totals:t,products,limits,alerts})=>el('details',{'data-local':slug,open:expanded.includes(slug)},
+      el('summary',{text:name+' · '+(slug||'Principal')+' · '+t.models+' modelos del mes · '+fmt(t.mb,' MB')+' · '+fmt(t.minutes,' min')+(alerts.length?' · Revisar límites':'')}),
+      table(['Calidad','Intentos','Fallidos','Repeticiones','CPU','GPU','RAM máx.','Electricidad est.'],[
+        [fmt(t.quality,'/100'),t.attempts,t.failures,t.repeats,fmt(t.cpu,'%'),fmt(t.gpu,'%'),fmt(t.ram,' GiB'),fmt(t.cost,' '+limits.currency)]]),
+      table(['Producto','Fecha de modelo','Peso','Calidad','Motor','Duración','CPU','GPU','RAM máx.'],products.map(d=>[
+        d.name,d.processed?new Date(d.processed).toLocaleString('es-ES'):'—',fmt(d.size_bytes==null?null:d.size_bytes/1e6,' MB'),
+        fmt(d.score,'/100'),d.model_id?d.engine:'Sin modelo',fmt(d.seconds,' s'),fmt(d.cpu,'%'),fmt(d.gpu,'%'),fmt(d.ram,' GiB')])))));
+  }catch(err){box.textContent=err.message;}
+  finally{button.disabled=false;}
+}
+$('loadUsage').onclick=showUsage;
+document.querySelector('a[href="#usage"]').onclick=showUsage;
+setTimeout(showUsage,3000);
+setInterval(()=>{
+  if(!document.hidden && $('usage').getBoundingClientRect().top<innerHeight)showUsage();
+},60000);

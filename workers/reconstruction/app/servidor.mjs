@@ -11,6 +11,7 @@
  * Solo escucha en 127.0.0.1. Las acciones exigen la cabecera X-Gastro-App (otra web abierta en el
  * navegador no puede enviarla sin permiso CORS, que este servidor nunca da).
  */
+import {randomUUID} from 'node:crypto';
 import { promisify } from 'node:util';
 import { controlCalidad, puntuar } from '../movil.mjs';
 import http from 'node:http';
@@ -125,6 +126,40 @@ export function estimacion(job,history,now=Date.now()){
   return {elapsed,remaining:timed,learned:times.length};
 }
 
+
+// Muestras del equipo durante la reconstrucción. El tiempo de revisión humana queda fuera.
+export function meter(hardware={},start=Date.now()){
+  const id=randomUUID();
+  let used=null, cpu=0, gpu=0, n=0, g=0, lastCpu=start, lastGpu=start;
+  function sample(){
+    if(hardware.at>lastCpu){
+      lastCpu=hardware.at;
+      if(Number.isFinite(hardware.cpu)){ cpu+=hardware.cpu; n++; }
+      if(Number.isFinite(hardware.used))used=Math.max(used||0,hardware.used);
+    }
+    if(hardware.gpuAt>lastGpu && Number.isFinite(hardware.gpu)){
+      lastGpu=hardware.gpuAt; gpu+=hardware.gpu; g++;
+    }
+  }
+  const timer=setInterval(sample,1000);
+  timer.unref();
+  return (scan,out,now=Date.now())=>{
+    clearInterval(timer);
+    sample();
+    const engine=out?.engineUsed||scan.engine;
+    const q=out?.quality;
+    const rating=q?puntuar(q,scan,engine,out.glb.length/1048576):null;
+    return {id,seconds:Math.max(0,now-start)/1000,failed:!out,
+      cpu:n?Math.round(cpu/n):null,gpu:g?Math.round(gpu/g):null,ram:used,
+      texture:q?.texture,score:rating?.score??null,warning:q?.review===true,
+      selected:out?.selected??(out&&engine==='ia'?1:null),
+      engine:out?.note==='Ejemplo'?'Ejemplo':engine==='ia'?'TripoSR':engine==='local'?'Meshroom':out?.note};
+  };
+}
+export function canPublish(usage){
+  return !!usage && Number.isInteger(usage.score) && usage.score>=80 && usage.score<=100 && !usage.warning && !usage.failed;
+}
+
 export async function startApp(ctx) {
   const { cfg, api, log } = ctx;
   const base = join(cfg.workDir, 'app');
@@ -137,6 +172,20 @@ export async function startApp(ctx) {
   const jobs = new Map();
   const {hardware,stop}=monitor();
   const history=[];
+  async function measured(job,build){
+    const finish=meter(hardware);
+    let out;
+    try {
+      out=await build();
+      out.quality??=await controlCalidad(out.glb,job.scan,out.engineUsed||job.scan.engine);
+    }catch(err){
+      await ctx.sendUsage(job.scan,finish(job.scan,null));
+      throw err;
+    }
+    out.usage=finish(job.scan,out);
+    await ctx.sendUsage(job.scan,out.usage);
+    return out;
+  }
   function remember(job){
     const result=job.result,scan=job.scan;
     if(!result || !scan || history.some(h=>h.id===scan.id))return;
@@ -217,7 +266,7 @@ export async function startApp(ctx) {
       await save(job);
       const t0 = Date.now();
       try {
-        const out = await ctx.buildResult(scan, join(jobDir(id), 'proceso'));
+        const out = await measured(job,()=>ctx.buildResult(scan, join(jobDir(id), 'proceso')));
         await finishBuild(job, out, t0);
       } catch (err) {
         log(`❌ ${err.message}`);
@@ -237,12 +286,12 @@ export async function startApp(ctx) {
     await writeFile(glbFile(job.scan.id), out.glb);
     job.result = {
       sizeMB: +(out.glb.length / 1048576).toFixed(2), bestFrame: out.bestFrame, engineUsed: out.engineUsed || job.scan.engine,
-      note: out.note || null, quality,
+      note: out.note || null, quality, usage:out.usage,
     };
     Object.assign(job, { state: 'revision', step: 'Listo para revisar', pct: 1, seconds: Math.round((Date.now() - t0) / 1000), keptAt: Date.now() });
     log(`👀 «${job.scan.dishName}» listo para revisar (${job.result.sizeMB} MB, ${Math.round(job.seconds / 60)} min)`);
     await save(job);
-    if (settings.autoPublish && !quality.review) await publishJob(job.scan.id);
+    if (settings.autoPublish && canPublish(out.usage)) await publishJob(job.scan.id,true);
   }
 
   // Copia de los últimos trabajos (fotos y modelo) para poder revisarlos o mejorar el proceso.
@@ -266,13 +315,13 @@ export async function startApp(ctx) {
     }
   }
 
-  async function publishJob(id) {
+  async function publishJob(id,automatic=false) {
     const job = jobs.get(id);
     if (!job || job.state !== 'revision') throw new Error('Ese trabajo no está listo para publicar');
     job.state = 'publicando';
     try {
       const glb = await readFile(glbFile(id));
-      await ctx.publish(job.scan, { glb, bestFrame: job.result.bestFrame, engineUsed: job.result.engineUsed });
+      await ctx.publish(job.scan, { glb, bestFrame: job.result.bestFrame, engineUsed: job.result.engineUsed, usage:job.result.usage, automatic });
       remember(job);
       await keepCopy(job, 'publicado');
       jobs.delete(id);
@@ -294,7 +343,7 @@ export async function startApp(ctx) {
     Object.assign(job, { state: 'procesando', step: 'Repitiendo con IA', startedAt:new Date().toISOString(), tool:'TripoSR',stage:2,pct:.19, error: null });
     const t0 = Date.now();
     try {
-      await finishBuild(job, await ctx.aiFromJob(join(jobDir(id), 'proceso')), t0);
+      await finishBuild(job, await measured(job,()=>ctx.aiFromJob(join(jobDir(id), 'proceso'))), t0);
     } catch (err) {
       Object.assign(job, { state: 'error', error: err.message.split('\n')[0] });
       await save(job);
@@ -395,6 +444,11 @@ export async function startApp(ctx) {
       const url = new URL(req.url, `http://${req.headers.host}`);
       const path = url.pathname;
       if (req.method === 'GET') {
+        if(path==='/api/consumo'){
+          const upstream=await api('/api/worker/usage');
+          if(!upstream.ok)return send(res,upstream.status,{error:'No se pudo consultar el consumo.'});
+          return send(res,200,await upstream.json());
+        }
         if (path === '/api/estado') return send(res, 200, state());
         let m = /^\/api\/trabajos\/(\d+)\/registro$/.exec(path);
         if (m) return send(res, 200, { lines: jobs.get(Number(m[1]))?.log || [] });

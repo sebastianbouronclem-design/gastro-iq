@@ -135,7 +135,10 @@ export async function controlCalidad(glb,scan,engine){
     }
   }
   if(engine==='real' && !textures.size)warnings.push('Falta textura fotográfica con coordenadas UV.');
+  let texture=null,pixels=0;
   for(const t of textures){
+    const {width,height}=await sharp(t.getImage()).metadata();
+    if(width*height>pixels){pixels=width*height;texture=width+'x'+height;}
     const {data,info}=await sharp(t.getImage()).resize(512,512,{fit:'inside',withoutEnlargement:true}).removeAlpha().greyscale().raw().toBuffer({resolveWithObject:true});
     let sum=0, count=0, saturated=0;
     for(let i=info.width;i<data.length;i++){
@@ -150,7 +153,7 @@ export async function controlCalidad(glb,scan,engine){
   }
   if(detail!==null && detail<1.2)warnings.push('Textura con poco contraste. Comprueba el enfoque.');
   if(clipped>.28)warnings.push('Muchas zonas blancas. Comprueba la luz y los reflejos.');
-  return {edgesChecked:engine==='real' && root.listMeshes().length===1 && root.listMeshes()[0].listPrimitives().length===1,warnings,triangles,detail,clipped,openRatio,irregular,estimatedCm,review:warnings.length>0};
+  return {texture,edgesChecked:engine==='real' && root.listMeshes().length===1 && root.listMeshes()[0].listPrimitives().length===1,warnings,triangles,detail,clipped,openRatio,irregular,estimatedCm,review:warnings.length>0};
 }
 
 // Indicador técnico, no una comparación perceptual con el plato original.
