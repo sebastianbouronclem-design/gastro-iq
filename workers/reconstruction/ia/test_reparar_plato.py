@@ -59,5 +59,32 @@ class Reparacion(unittest.TestCase):
         self.assertEqual(radio_sin_mesa(v,1,.01),1)
 
 
+class Vajilla(unittest.TestCase):
+    def escena(self,n=2,b=.71):
+        x,z=np.mgrid[-1:1:151j,-1:1:151j].reshape(2,-1)
+        r=(abs((x-.1)/.71)**n+abs((z+.1)/b)**n)**(1/n)
+        return np.c_[x,np.where(r<=1,.11+.04*r+.06*(r<.35),0),z]
+
+    def test_ajuste_descentrado_y_pie(self):
+        from reparar_plato import detectar_vajilla, casco_vajilla
+        import trimesh
+        for n,b,k in [(2,.71,.01),(2,.51,1),(6,.62,20)]:
+            a,r,alto,suelo=detectar_vajilla(self.escena(n,b)*k)
+            np.testing.assert_allclose(a[:2]/k,[.1,-.1],atol=.015)
+            np.testing.assert_allclose(sorted(a[2:4]/k),[b,.71],atol=.035)
+            v,f=casco_vajilla(a,alto-suelo)
+            self.assertTrue(trimesh.Trimesh(v,f,process=False).is_volume)
+            self.assertEqual(v[:,1].min(),0)
+
+    def test_datos_incompletos_y_salientes(self):
+        from reparar_plato import detectar_vajilla
+        v=self.escena()
+        self.assertIsNone(detectar_vajilla(v[v[:,0]<.15]))
+        v[v[:,0]>.88,1]=.24
+        self.assertIsNone(detectar_vajilla(v))
+        v[:,1]=0
+        self.assertIsNone(detectar_vajilla(v))
+
+
 if __name__ == '__main__':
     unittest.main()

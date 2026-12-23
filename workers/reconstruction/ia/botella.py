@@ -138,6 +138,8 @@ def detalle_textura(img):
         # Comprimir destellos puntuales neutros sin oscurecer papel blanco uniforme.
         local = np.asarray(gray.filter(ImageFilter.GaussianBlur(sigma*1.8)), dtype=np.float32)
         neutro = np.clip(1-np.ptp(rgb,axis=2)/28,0,1)
+        # Reducir el realce de grano acromático sin borrar el detalle de los bordes.
+        boost *= 1 - .55*neutro*np.clip((10-np.abs(diff))/7,0,1)
         destello = np.clip((lum-220)/30,0,1)*np.clip((lum-local-14)/36,0,1)*neutro
         # Exigir caída a ambos lados para preservar bordes blancos y etiquetas.
         pad = np.pad(lum,2,mode="edge")
@@ -198,5 +200,10 @@ def acabado(img, botella):
     r = (.30 if botella else .68) + (.36 if botella else .20)*np.asarray(energia)/255
     # Evitar sumar un segundo reflejo fuerte sobre las altas luces ya fotografiadas.
     r += (.13 if botella else .075)*brillo
+    if not botella:
+        # Reflejo satinado moderado en zonas lisas de color, sin duplicar destellos.
+        color = img.convert("RGB").resize(base.size,Image.Resampling.LANCZOS)
+        croma = np.ptp(np.asarray(color.filter(ImageFilter.GaussianBlur(2))),axis=2)
+        r -= .095*np.clip(croma/95,0,1)*np.clip((l-50)/90,0,1)*(1-brillo)*(1-np.asarray(energia)/255)
     g = Image.fromarray(np.uint8(np.round(r*255)))
     return Image.merge('RGB',(g,g,g))

@@ -65,3 +65,35 @@ def suavizar(v, caras, radio, ruido):
     out = p.copy()
     out[move,1] += np.clip(.35*delta[move], -limit, limit)
     return out
+
+
+def normales_suaves(v, f, umbral=.64):
+    """Suavizado por posición y ángulo. Conserva los pliegues y cortes del alimento."""
+    p = v[f]
+    cruz = np.cross(p[:,1]-p[:,0],p[:,2]-p[:,0])
+    n = cruz/np.maximum(np.linalg.norm(cruz,axis=1,keepdims=True),1e-24)
+    total = np.zeros_like(v,dtype=float)
+    for i in range(3):
+        np.add.at(total,f[:,i],n)
+    total /= np.maximum(np.linalg.norm(total,axis=1,keepdims=True),1e-20)
+    normal=total[f]
+    ok=(normal*n[:,None,:]).sum(axis=2)>umbral
+    return np.where(ok[:,:,None],normal,n[:,None,:]).reshape(-1,3)
+
+
+def ceramica(img, uv, radios):
+    """Muestrea el esmalte junto al borde. Excluye reflejos quemados y fondos negros."""
+    puntos=uv[(radios>.80)&(radios<.967)]
+    if len(puntos)<12:
+        return None
+    w,h=img.size
+    coords=np.clip(puntos,0,1)
+    values=np.asarray(img)[np.rint((1-coords[:,1])*(h-1)).astype(int),
+                           np.rint(coords[:,0]*(w-1)).astype(int),:3].astype(float)
+    lum=values.mean(axis=1)
+    valid=values[(lum>12)&(lum<248)]
+    if len(valid)<12:
+        return None
+    # Selección robusta frente a motivos impresos multicolores.
+    chroma=np.ptp(valid,axis=1)
+    return np.median(valid[chroma<=np.percentile(chroma,60)],axis=0).astype('uint8')

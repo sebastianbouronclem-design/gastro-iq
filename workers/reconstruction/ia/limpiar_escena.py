@@ -222,13 +222,50 @@ def cargar(entrada):
     return mesh, None, None
 
 
-def exportar(mesh, uv, textura, salida, botella=False):
+def vajilla_hibrida(mesh, uv, img):
+    """Conserva la textura de la cara superior. La cara inferior no toma color del mantel."""
+    from reparar_plato import detectar_vajilla, casco_vajilla
+    from calidad_3d import ceramica
+    if uv is None or img is None or not np.isfinite(uv).all() or uv.min() < -1e-5 or uv.max() > 1.00001:
+        return None
+    result=detectar_vajilla(np.asarray(mesh.vertices))
+    if result is None:
+        return None
+    ajuste, r, alto, suelo=result
+    nivel=suelo
+    h=alto-nivel
+    y=mesh.vertices[:,1]
+    # El umbral sube hacia el labio, donde suele quedar tejido capturado bajo la vajilla.
+    limite=nivel+h*np.interp(r,[0,.68,.84,.94,1],[.095,.095,.24,.55,.78])
+    # Evitar triángulos colgantes por debajo del perfil del soporte.
+    interior=nivel+h*np.interp(r,[0,.54,.57,.71,.88,.975,.99],[.09,.09,.17,.31,.63,.86,.93])
+    limite=np.maximum(limite,interior)
+    mascara=((r<=.987)&(y>=limite))[mesh.faces].all(axis=1)
+    if mascara.sum()<500 or mascara.mean()<.23:
+        return None
+    tone=ceramica(img,uv[mascara],r[mesh.faces[mascara]])
+    if tone is None:
+        return None
+    v=np.asarray(mesh.vertices)-[ajuste[0],nivel,ajuste[1]]
+    f=mesh.faces[mascara]
+    arriba=trimesh.Trimesh(v,f,process=False)
+    arriba.remove_unreferenced_vertices()
+    # Ajustar una banda de apoyo por debajo del alimento, sin tallar la superficie real.
+    base,caras=casco_vajilla(ajuste,h)
+    log(f"vajilla ajustada · {mascara.sum()} caras originales y {len(caras)} de soporte")
+    return arriba,uv[mascara],base,caras,tone
+
+
+def exportar(mesh, uv, textura, salida, botella=False, reparar=False):
     if uv is None:
         mesh.export(salida)
         return
     # Se desdobla cada cara para llevar su propia coordenada de textura.
     from PIL import Image
     img = Image.open(textura).convert("RGB") if isinstance(textura, str) else textura
+    soporte=vajilla_hibrida(mesh,uv,img.convert('RGB')) if reparar and not botella and img is not None else None
+    if soporte is not None:
+        mesh,uv,base,caras,tone=soporte
     img = proteger_atlas(img, uv)
     from botella import acabado, detalle_textura
     img = detalle_textura(img)
@@ -237,7 +274,32 @@ def exportar(mesh, uv, textura, salida, botella=False):
     if botella:
         from botella import normales_botella
         normales = normales_botella(np.asarray(mesh.vertices), np.asarray(mesh.faces))
+    else:
+        from calidad_3d import normales_suaves
+        normales=normales_suaves(np.asarray(mesh.vertices),np.asarray(mesh.faces))
     v = mesh.vertices[mesh.faces].reshape(-1, 3)
+    if soporte is not None:
+        # Franja independiente para el esmalte, sin solapamiento con las islas UV originales.
+        w,h=img.size
+        extra=max(32,h//24)
+        atlas=Image.new("RGB",(w,h+extra),tuple(map(int,tone)))
+        atlas.paste(img,(0,0))
+        atlas.paste(img.crop((0,h-1,w,h)).resize((w,extra//4)),(0,h))
+        img=atlas
+        uv=uv.copy()
+        uv[...,1]=(uv[...,1]*h+extra)/(h+extra)
+        extra_uv=np.full((len(caras),3,2),.5)
+        extra_uv[...,1]=.35*extra/(h+extra)
+        uv=np.concatenate([uv,extra_uv])
+        # Mapa de datos lineal con acabado satinado en el soporte.
+        mw,mh=mapa.size
+        banda=max(2,round(mh*extra/h))
+        rough=Image.new("RGB",(mw,mh+banda),(122,122,122))
+        rough.paste(mapa,(0,0))
+        mapa=rough
+        normales=np.vstack([normales,normales_suaves(base,caras)])
+        v=np.vstack([v,base[caras].reshape(-1,3)])
+        v-=np.array([(v[:,0].max()+v[:,0].min())/2,v[:,1].min(),(v[:,2].max()+v[:,2].min())/2])
     f = np.arange(len(v)).reshape(-1, 3)
     material = trimesh.visual.material.PBRMaterial(baseColorTexture=img, metallicFactor=0.0, roughnessFactor=1.0, metallicRoughnessTexture=mapa)
     visual = trimesh.visual.TextureVisuals(uv=uv.reshape(-1, 2), material=material)
@@ -746,7 +808,7 @@ def modo_final(entrada, salida, ruta_analisis):
     if "botella" in a and (uv is None or textura is None):
         raise ValueError("La botella no tiene textura. Revisa la iluminación y la visibilidad de la etiqueta.")
     a_marco_final(mesh, a)
-    exportar(mesh, uv, textura, salida, botella="botella" in a)
+    exportar(mesh, uv, textura, salida, botella="botella" in a, reparar=True)
     resumen(mesh)
 
 
