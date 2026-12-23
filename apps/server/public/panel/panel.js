@@ -1,6 +1,7 @@
+import {temporaryFrames, uploadQueue, retryUpload} from './upload.mjs?v=016';
 import { perspectiva, ajustarVista } from '/visor.js';
 import { encuadrePlato, Selector, medirVideo, maximaResolucion, mejorVista, regionGuia, diagnostico, suficiente, rumbo } from './video-selection.mjs?v=015';
-import { planCaptura, inclinacion, cobertura } from './angles.mjs?v=015';
+import { planCaptura, inclinacion, Orbit, sectorDe } from './angles.mjs?v=016';
 // Gastro IQ · Panel del restaurante (laboratorio)
 // Sin build ni dependencias. Todo el texto entra con textContent (nunca innerHTML).
 
@@ -38,11 +39,11 @@ const notice = (kind, text) => el('div', { class: `notice ${kind}`, role: kind =
 
 async function api(path, opts = {}) {
   const res = await localFetch(path, { credentials: 'same-origin', ...opts });
-  if (res.status === 401) { renderLogin(); throw new Error('Sesión caducada'); }
+  if (res.status === 401) { renderLogin(); throw Object.assign(new Error('Sesión caducada'),{status:401}); }
   if (res.status === 204) return null;
   const type = res.headers.get('content-type') || '';
   const body = type.includes('json') ? await res.json() : null;
-  if (!res.ok) throw new Error(body?.error || `Error ${res.status}`);
+  if (!res.ok) throw Object.assign(new Error(body?.error || `Error ${res.status}`),{status:res.status});
   return body;
 }
 
@@ -808,7 +809,7 @@ async function askCompass() {
 }
 
 async function* guidedCapture(compassOk, bottle = false) {
-  const {sectors:GUIDE_SECTORS,target:GUIDE_TARGET,tilts}=planCaptura(bottle);
+  const {sectors:GUIDE_SECTORS,tilts}=planCaptura(bottle);
   const stream = await navigator.mediaDevices.getUserMedia({
     audio: false,
     video: { facingMode: { ideal: 'environment' }, width: { ideal: 3840 }, height: { ideal: 2160 }, frameRate: { ideal: 30 } },
@@ -834,17 +835,17 @@ async function* guidedCapture(compassOk, bottle = false) {
     resolution.textContent=' · '+w+'×'+h+(k<1?' → '+Math.round(w*k)+'×'+Math.round(h*k):'');
   });
   const counter = el('strong', { class: 'guide-count', text: '0' });
-  const loopTag = el('span', { class: 'guide-loop', text: 'Vuelta 1 de 3 · superficie' });
-  const tip = el('p', { class: 'guide-tip', text: 'Plato quieto en el centro del círculo. Da una vuelta despacio, con el móvil inclinado mirando el plato desde arriba.' });
-  const done = el('button', { class: 'btn accent', type: 'button', text: 'Listo', disabled: true });
+  const loopTag = el('span', { class: 'guide-loop', text: bottle?'Fase 1 de 3 · Tapón y cuello':'Fase 1 de 3 · Superficie' });
+  const tip = el('p', { class: 'guide-tip', text: 'Centra el producto y espera la cuenta atrás.' });
+  const done = el('button', { class: 'btn accent', type: 'button', text: 'Empezar fase', disabled: true, hidden: true });
   const cancel = el('button', { class: 'btn ghost', type: 'button', text: 'Cancelar' });
-  const manual = el('button', { class: 'btn ghost', type: 'button', text: 'Seguir sin sensores', hidden: true });
-  const meter=el('progress',{class:'capture-meter',max:GUIDE_TARGET,value:0,'aria-label':'Fotogramas guardados'});
+  const manual = el('button', { class: 'btn ghost', type: 'button', text: 'Modo manual', hidden: true });
+  const meter=el('progress',{class:'capture-meter',max:GUIDE_SECTORS,value:0,'aria-label':'Fotogramas guardados'});
   const angle=el('span'),signal=el('span',{text:'Buscando enfoque'});
   const target=el('div',{class:'guide-target','aria-hidden':'true'});
   const overlay = el('div', { class: bottle?'guide bottle-mode':'guide', role: 'dialog', 'aria-label': 'Escaneo guiado del plato' },
     video, target, ring,
-    el('div', { class: 'guide-top' }, loopTag, el('div', {}, counter, el('span', { text: ` / ${GUIDE_TARGET} fotogramas` }), resolution),meter),
+    el('div', { class: 'guide-top' }, loopTag, el('div', {}, counter, resolution),meter),
     el('div', { class: 'guide-bottom' }, el('div',{class:'capture-stats'},angle,signal),tip, el('div', { class: 'row' }, cancel, manual, done)));
   document.body.append(overlay);
   document.body.classList.add('guide-open');
@@ -864,52 +865,77 @@ async function* guidedCapture(compassOk, bottle = false) {
 
   const queue = []; let wake = null; let finished = false; let failure = null;
   const push = (item) => { queue.push(item); wake?.(); };
-  done.onclick = () => { finished = true; wake?.(); };
   cancel.onclick = () => { failure = new Error('Escaneo cancelado.'); finished = true; wake?.(); };
 
-  const PER_LOOP = GUIDE_SECTORS;
-  const LOOPS = bottle ? [
-    { label: 'Vuelta 1 de 2 · tapón y cuello', tip: 'Rodea la botella desde arriba. Mantén visibles el tapón y la base.', tilt: tilts[0], low: 'Sube el móvil hasta ver el tapón.', high: 'Baja un poco para ver el cuello y la etiqueta.' },
-    { label: 'Vuelta 2 de 2 · etiqueta y base', tip: 'Baja hasta la etiqueta y rodea la botella sin cortar la base ni el tapón.', tilt: tilts[1], low: 'Apunta al centro de la etiqueta.', high: 'Baja la cámara hasta la altura de la etiqueta.' },
-  ] : [
-    { label:'Vuelta 1 de 3 · superficie',tip:'Desde arriba, sigue el contorno. Deja un pequeño margen a cada lado.',tilt:tilts[0] },
-    { label:'Vuelta 2 de 3 · volumen',tip:'Baja a media altura. Mantén todo el plato dentro del óvalo.',tilt:tilts[1] },
-    { label:'Vuelta 3 de 3 · borde',tip:'Rodea el plato casi a ras de la mesa. Incluye el borde y el pie.',tilt:tilts[2] },
-  ];
-  if(!bottle)target.style.aspectRatio='1.05';
-  if (bottle) {
-    loopTag.textContent = LOOPS[0].label;
-    tip.textContent = LOOPS[0].tip;
-    const target = overlay.querySelector('.guide-target');
-    target.style.borderRadius = '18%';
-    target.style.width = 'min(41vw, 29vh)';
-    target.style.height = '62vh';
+  const names=bottle?['Tapón y cuello','Etiqueta y cuerpo','Base y parte inferior']:['Superficie','Volumen','Borde y base'];
+  const tips=bottle?['Mira desde arriba e incluye el tapón y la base.','Baja a la etiqueta y mantén la botella entera.','Baja casi al nivel de la mesa y conserva el tapón en pantalla.']:
+    ['Desde arriba, deja margen alrededor del plato.','Baja a media altura y encaja el plato en el óvalo.','Baja casi a ras de mesa para ver el borde y el pie.'];
+  const LOOPS=names.map((name,i)=>({label:'Fase '+(i+1)+' de 3 · '+name,tip:tips[i],tilt:tilts[i]}));
+  const stage=el('div',{class:'phase-card',role:'status'});
+  const stageTitle=el('strong'),instruction=el('span'),clock=el('b');
+  stage.append(stageTitle,instruction,clock);
+  overlay.append(stage);
+  const sync=el('small',{class:'sync-count',text:'0 enviadas'});
+  meter.after(sync);
+  const selector=new Selector();
+  const startedAt=performance.now();
+  let loop=0,loopCount=0,busy=false,last=startedAt;
+  let orbit,perSector,readySince=null,transition=true,checkpoint=false;
+  let manualMode=!compassOk,armed=false;
+  const range=()=>[90-tilts[loop][1],90-tilts[loop][0]].join('–')+'°';
+  function refresh(){
+    counter.textContent=manualMode?'Tramo '+Math.min(4,Math.floor((loopCount-(checkpoint?1:0))/9)+1)+'/4 · '+loopCount+'/36 fotos':loopCount*10+'° / 360° · '+loopCount+'/36';
+    meter.value=loopCount;
   }
-  let loop = 0;
-  let perSector = new Array(GUIDE_SECTORS).fill(0);
-  let loopCount = 0;
-  const selector = new Selector();
-  let count = 0; let last = 0;
-  const startedAt = performance.now();
-
-  let busy = false;
-  let resumeAt = startedAt + 1200;
-  manual.onclick = () => {
-    window.removeEventListener('deviceorientation', onOrient);
-    tilt = heading = null;
-    selector.best = null;
-    manual.hidden = ring.hidden = true;
-    tip.textContent = LOOPS[loop].tip;
-  };
-  const nextLoop = () => {
-    resumeAt = performance.now() + 2500;
+  function phase(){
+    orbit=new Orbit();perSector=orbit.covered;
     selector.reset();
-    loop++; loopCount = 0; perSector = new Array(GUIDE_SECTORS).fill(0);
-    sectors.forEach((s) => delete s.dataset.n);
-    loopTag.textContent = LOOPS[loop].label; tip.textContent = LOOPS[loop].tip;
-    if(!bottle)target.style.aspectRatio=String([1.05,1.42,2.8][loop]);
-    navigator.vibrate?.(120);
+    loopCount=0;readySince=null;transition=true;armed=false;checkpoint=false;
+    start=null;heading=null;last=performance.now();
+    overlay.dataset.phase=String(loop);
+    for(const s of sectors){delete s.dataset.n;s.classList.remove('current','goal');}
+    activeSector=destino=motionSample=null;fast=false;
+    target.style.aspectRatio=bottle?'auto':String([1.05,1.42,2.8][loop]);
+    loopTag.textContent=LOOPS[loop].label;
+    stageTitle.textContent=loop?'✓ Fase '+loop+' terminada':'Prepara la primera vuelta';
+    instruction.textContent=LOOPS[loop].label+' · '+range()+' sobre la mesa';
+    clock.textContent=loop?'↓':'◎';stage.hidden=false;
+    tip.textContent=tips[loop];
+    done.hidden=true;manual.hidden=true;
+    ring.hidden=manualMode;
+    refresh();
+  }
+  function advance(){
+    navigator.vibrate?.([100,75,100]);
+    if(loop===2){finished=true;wake?.();return;}
+    loop++;phase();
+  }
+  function useManual(){
+    manualMode=true;manual.hidden=true;ring.hidden=true;readySince=null;
+    window.removeEventListener('deviceorientation',onOrient);
+    selector.best=null;tilt=heading=null;
+    refresh();
+    if(loopCount===36)requestConfirmation();
+  }
+  manual.onclick=useManual;
+  function requestConfirmation(){
+    checkpoint=true;selector.best=null;refresh();
+    done.hidden=done.disabled=false;
+    done.textContent=loopCount===36?'He vuelto al inicio':'Confirmar ¼';
+    tip.textContent=loopCount===36?'Cobertura sin verificar. Vuelve al punto inicial y confirma solo si rodeaste todo el objeto.':
+      'Sin brújula. Confirma al llegar al '+loopCount/9+'º cuarto de vuelta o continúa caminando hasta la marca.';
+    guideStatus('Confirmación manual');
+  }
+  done.onclick=()=>{
+    if(transition){armed=true;done.hidden=true;return;}
+    if(!checkpoint)return;
+    checkpoint=false;done.hidden=true;refresh();
+    if(loopCount===36)advance();
+    else tip.textContent='Avanza otro cuarto de vuelta en el mismo sentido.';
   };
+  if(bottle){
+    target.style.borderRadius='18%';target.style.width='min(41vw,29vh)';target.style.height='62vh';
+  }
   // Se analiza el flujo local sin crear un archivo de vídeo ni capturar audio.
   const winnerCanvas = document.createElement('canvas');
   const side = work.width = work.height = 160;
@@ -921,25 +947,60 @@ async function* guidedCapture(compassOk, bottle = false) {
     const status=ok?'ok':'wait';
     if(overlay.dataset.status!==status)overlay.dataset.status=status;
   };
+  phase();
   let lastTime = -1;
   const tick = async () => {
-    if (finished || busy || !video.videoWidth || count >= GUIDE_TARGET) return;
-    if(queue.length>=4){guideStatus('Enviando');tip.textContent='Subiendo imágenes. Mantén el móvil quieto un momento.';selector.best=null;return;}
+    if (finished || busy || !video.videoWidth) return;
+
     const now = performance.now();
-    if (now-lastSample<65 || now < resumeAt || video.readyState < 2 || lastTime === video.currentTime) return;
+    if (now-lastSample<65 || video.readyState < 2 || lastTime === video.currentTime) return;
     lastSample=now;
     lastTime = video.currentTime;
-    const conf = LOOPS[loop];
-    if ((tilt != null || heading != null) && now - (last || startedAt) > 6500) manual.hidden = false;
+    const conf=LOOPS[loop];
+    if(!manualMode && (heading==null||tilt==null) && now-last>2500 && !loopCount)useManual();
+    if(!manualMode && now-last>6500 && !busy)manual.hidden=false;
+    if(checkpoint)return;
+    const valid=manualMode || (tilt!=null && tilt>=conf.tilt[0] && tilt<=conf.tilt[1]);
+    angle.textContent=manualMode?'Manual · '+range():tilt==null?'Buscando inclinación':Math.round(90-tilt)+'° · objetivo '+range();
+    if(transition){
+      if(manualMode&&!armed){
+        guideStatus('Sin brújula');
+        tip.textContent=tips[loop]+' Haz cuatro cuartos de vuelta y confirma cada uno.';
+        done.textContent='Empezar fase';done.hidden=done.disabled=false;
+        return;
+      }
+      if(!valid||(!manualMode&&heading==null)){
+        readySince=null;clock.textContent='↕';
+        tip.textContent=tilt==null?tips[loop]:tilt<conf.tilt[0]?'Baja la cámara y apunta al centro.':'Sube la cámara y apunta al centro.';
+        guideStatus('Ajusta la altura');return;
+      }
+      readySince??=now;
+      const remaining=Math.ceil((3000-now+readySince)/1000);
+      if(remaining>0){
+        clock.textContent=String(remaining);guideStatus('Mantén la posición',true);return;
+      }
+      if(!manualMode){start=(start+heading)%360;heading=0;}
+      transition=false;stage.hidden=true;last=now;manual.hidden=true;
+      navigator.vibrate?.(60);
+    }
+    if(!manualMode&&heading==null){manual.hidden=false;guideStatus('Sin orientación');return;}
+    const sector=manualMode?null:sectorDe(heading);
+    if(loopCount===36){
+      if(manualMode){requestConfirmation();return;}
+      ctx.drawImage(video,...regionGuia(video.videoWidth,video.videoHeight,innerWidth,innerHeight,bottle),0,0,side,side);
+      const current=medirVideo(ctx.getImageData(0,0,side,side).data,side);
+      if(valid&&orbit.closure(heading,current?.signature)){advance();return;}
+      guideStatus('Cierra la vuelta');
+      const turn=(orbit.first*10-heading+360)%360;
+      tip.textContent=Math.min(turn,360-turn)<=7?'Repite el encuadre inicial para confirmar el cierre.':'Regresa a la marca inicial · '+Math.round(Math.min(turn,360-turn))+'° '+(turn>180?'en sentido antihorario.':'en sentido horario.');
+      sectors[orbit.first].classList.add('goal');
+      return;
+    }
     if(heading==null)fast=false;
     else if(!motionSample||now-motionSample.at>=400){
       fast=!!motionSample&&Math.abs((heading-motionSample.angle+540)%360-180)*1000/(now-motionSample.at)>32;
       motionSample={angle:heading,at:now};
     }
-    const valid = tilt == null || (tilt >= conf.tilt[0] && tilt <= conf.tilt[1]);
-    const sector = heading == null ? null : Math.floor(heading / (360 / GUIDE_SECTORS)) % GUIDE_SECTORS;
-    const angleText=tilt==null?'Guía manual':Math.round(bottle?tilt:90-tilt)+'° · objetivo '+(bottle?conf.tilt:[90-conf.tilt[1],90-conf.tilt[0]]).join('–')+'°';
-    if(angle.textContent!==angleText)angle.textContent=angleText;
     if(sector!==activeSector){
       if(activeSector!=null)sectors[activeSector].classList.remove('current');
       if(sector!=null)sectors[sector].classList.add('current');
@@ -953,7 +1014,8 @@ async function* guidedCapture(compassOk, bottle = false) {
       if(destino!=null)sectors[destino].classList.add('goal');
     }
     const winner = selector.cerrar(now, valid ? sector : -1);
-    if (winner) {
+    if (winner && (manualMode || winner.sector!=null && !perSector[winner.sector])) {
+      manual.hidden=true;
       busy = true;
       let blob;
       try { blob = await toJpeg(winnerCanvas, .94); }
@@ -963,21 +1025,14 @@ async function* guidedCapture(compassOk, bottle = false) {
       selector.confirmar(winner);
       push(blob);
       last = now;
-      count++; loopCount++;
-      if (winner.sector != null) {
-        perSector[winner.sector] = 1;
-        sectors[winner.sector].dataset.n = '2';
+      loopCount++;
+      if(!manualMode){
+        orbit.add(winner.sector,winner.signature);
+        sectors[winner.sector].dataset.n='2';
       }
-      counter.textContent = String(count);
-      meter.value=count;
+      refresh();
       guideStatus('✓ Guardado',true);
-      if (loopCount >= PER_LOOP) {
-        if (loop < LOOPS.length-1) nextLoop();
-        else { finished = true; wake?.(); }
-      } else if (loop === LOOPS.length-1) {
-        const minimum=Math.ceil(.9*PER_LOOP);
-        done.disabled = heading == null ? loopCount < minimum : !cobertura(perSector, minimum);
-      }
+      if(manualMode&&loopCount%9===0)requestConfirmation();
       return;
     }
     if (!valid) {
@@ -1013,6 +1068,7 @@ async function* guidedCapture(compassOk, bottle = false) {
       if(detail)frame.score*=1+Math.min(.35,detail.score/100);
     }
     const result = selector.evaluar(frame,sector,now);
+    if(sector!=null && ['calidad','repetido'].includes(result))sectors[sector].dataset.n='1';
     if (result === 'calidad') {
       guideStatus(alert||'Enfoca de nuevo');
       tip.textContent = 'Muévete más despacio y comprueba la luz y el enfoque.';
@@ -1131,11 +1187,13 @@ async function renderScan(dish) {
     }
     bottleSize.hidden = !active;
     lead.textContent = active
-      ? 'Da dos vueltas a la botella quieta. Primero enfoca el tapón y el cuello desde arriba. Luego baja a la altura de la etiqueta.'
+      ? 'Haz tres vueltas con la botella quieta. Empieza por el tapón, baja a la etiqueta y termina junto a la base. Mantén la botella entera a la vista. Hasta 108 fotogramas.'
       : 'Haz tres vueltas en unos 90 s con la cámara a 1×. Empieza arriba (65–80°), sigue a media altura (35–50°) y termina en el borde (10–20°). En vertical, ocupa el 75–85 % del ancho de pantalla, sin cortar el plato. Hasta 108 fotogramas.';
     tips.replaceChildren(...[
-      active ? 'Mantén la botella entera en vertical, del tapón a la base. No la gires.' : 'Mantén el plato entero dentro del círculo, quieto y bien iluminado.',
+      active ? 'Mantén la botella entera en vertical, del tapón a la base. No la gires.' : 'Mantén el plato entero dentro de la guía, quieto y bien iluminado.',
       'También puedes elegir un vídeo de la galería. Si tu móvil lo permite, grábalo en 4K con buena luz.',
+      'Permite los sensores para ver la cobertura. Sin brújula, identifica cuatro puntos alrededor de la mesa y confirma al llegar a cada uno.',
+      'Mantén la pantalla abierta hasta terminar el envío. Puedes seguir capturando mientras se suben las imágenes.',
       'Dedica unos 30 segundos a cada vuelta. Evita el zoom y el flash. Solo se suben los fotogramas elegidos, sin audio.',
       worker?.online ? `Ordenador conectado (${worker.machine?.engine || 'IA'}).` : 'Abre Gastro IQ Motor en tu ordenador para procesar la cola.',
     ].map(text => el('li', {text})));
@@ -1214,54 +1272,59 @@ async function renderScan(dish) {
     progress.hidden = false; bar.style.width = '0%';
     const isVideo = !!live || list.some((f) => f.type.startsWith('video/'));
     expected = live ? planCaptura(bottle.checked).target : Math.min(bottle.checked?60:CAPTURE_MAX, list.filter((f) => !f.type.startsWith('video/')).length + (isVideo ? VIDEO_FRAMES : 0));
-    let captureId = null; let made = 0; let sent = 0; let inflight = Promise.resolve();
-    const show = () => {
-      status.textContent = `${live ? 'Escaneando' : isVideo ? 'Sacando fotos del vídeo' : 'Preparando fotos'}: ${made}/${expected} · subidas ${sent}`;
-      bar.style.width = `${Math.round((sent / Math.max(expected, 1)) * 100)}%`;
+    let captureId,queue,made=0,sent=0,retrying=false,draining=false;
+    const preventExit=e=>{e.preventDefault();e.returnValue='';};
+    window.addEventListener('beforeunload',preventExit);
+    const stop=el('button',{type:'button',class:'btn ghost',text:'Cancelar envío',hidden:true});
+    progress.after(stop);
+    stop.onclick=()=>queue?.cancel();
+    const show=()=>{
+      const info=retrying?'Reconectando…':sent+' enviadas';
+      status.textContent=draining
+        ? 'Captura guardada · '+sent+'/'+made+' enviadas. '+(retrying?'Reconectando. ':'')+'Mantén esta pantalla abierta.'
+        : made+'/'+expected+' capturadas · '+info;
+      const tag=document.querySelector('.guide .sync-count');
+      if(tag)tag.textContent=info;
+      bar.style.width=Math.round(sent/Math.max(expected,1)*100)+'%';
     };
-    const upload = (blobs) => {
-      const prev = inflight;
-      inflight = (async () => {
-        await prev;
-        const fd = new FormData();
-        blobs.forEach((b, i) => fd.append('fotos', b, `foto-${sent + i + 1}.jpg`));
-        await api(`/api/admin/capturas/${captureId}/fotos`, { method: 'POST', body: fd });
-        sent += blobs.length; show();
-      })();
-      inflight.catch(() => {}); // el error se recoge al esperar al final
-    };
+    async function post(path,body,signal,json=false){
+      const abort=new AbortController();
+      const cancel=()=>abort.abort();
+      const timer=setTimeout(cancel,90000);
+      signal.addEventListener('abort',cancel,{once:true});
+      try{
+        return await api(path,{method:'POST',body,signal:abort.signal,...(json?{headers:{'Content-Type':'application/json'}}:{})});
+      }finally{clearTimeout(timer);signal.removeEventListener('abort',cancel);}
+    }
     try {
-      captureId = (await api(`/api/admin/dishes/${encodeURIComponent(dish.id)}/captura`, { method: 'POST' })).id;
-      let pending = [];
-      for await (const blob of (live || frameSource(list))) {
-        made += 1;
-        if (thumbs.children.length < 12 && typeof createImageBitmap === "function") {
-          const thumb=el('canvas',{width:80,height:80});
-          thumbs.append(thumb);
-          try{
-            const bmp=await createImageBitmap(blob,{resizeWidth:100});
-            const crop=Math.min(bmp.width,bmp.height);
-            thumb.getContext('2d').drawImage(bmp,(bmp.width-crop)/2,(bmp.height-crop)/2,crop,crop,0,0,80,80);
-            bmp.close();
-          }catch{thumb.remove();}
-        }
-        pending.push(blob);
-        if (pending.length >= BATCH) { await inflight; upload(pending); pending = []; }
-        show();
+      captureId = (await api(`/api/admin/dishes/${encodeURIComponent(dish.id)}/captura`, { method:'POST' })).id;
+      const path='/api/admin/capturas/'+captureId;
+      queue=uploadQueue(await temporaryFrames(),(blobs,offset,signal)=>{
+        const fd=new FormData();
+        fd.append('offset',String(offset));
+        blobs.forEach((b,i)=>fd.append('fotos',b,'foto-'+(offset+i+1)+'.jpg'));
+        return post(path+'/fotos',fd,signal);
+      },(n,wait)=>{sent=n;retrying=wait;show();},BATCH);
+      for await(const blob of (live||frameSource(list))){
+        await queue.add(blob);
+        made++;show();
       }
-      if(isVideo && made<20)throw Error('Solo se encontraron '+made+' vistas distintas y nítidas. Repite las vueltas más lentas con buena luz. Se necesitan al menos 20.');
-      expected=made;
-      if (pending.length) upload(pending);
-      await inflight;
-      status.textContent = 'Enviando a tu ordenador…';
-      const r = await api(`/api/admin/capturas/${captureId}/listo`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(dimensions || { widthCm }) });
+      if(isVideo && made<20)throw Error('Se necesitan al menos 20 vistas distintas y nítidas. Repite las vueltas más despacio.');
+      draining=true;expected=made;stop.hidden=false;show();
+      await queue.finish();
+      status.textContent='Enviando a tu ordenador…';
+      const body=JSON.stringify({...dimensions,expected:made});
+      const r=await retryUpload(()=>post(path+'/listo',body,queue.signal,true),queue.signal,()=>{retrying=true;show();});
       await finished(r);
-    } catch (err) {
-      await inflight.catch(()=>{});
-      if (captureId) api(`/api/admin/capturas/${captureId}`, { method: 'DELETE' }).catch(() => {});
-      msg.replaceChildren(notice('error', err.message));
-      status.textContent = ''; progress.hidden = true;
+    } catch(err){
+      if(captureId)api('/api/admin/capturas/'+captureId,{method:'DELETE'}).catch(()=>{});
+      msg.replaceChildren(notice('error',err.message));
+      status.textContent='';progress.hidden=true;
       busy(false);
+    } finally{
+      window.removeEventListener('beforeunload',preventExit);
+      stop.remove();
+      await queue?.close();
     }
   }
 

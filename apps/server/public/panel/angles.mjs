@@ -12,7 +12,36 @@ export function cobertura(sectors, min) {
 
 // El sensor mide desde la vertical. Al operador de platos le mostramos elevación sobre la mesa.
 export function planCaptura(bottle=false){
-  const sectors=bottle?30:36;
-  const tilts=bottle?[[36,61],[67,94]]:[[10,25],[40,55],[70,80]];
+  const sectors=36;
+  const tilts=bottle?[[36,55],[56,74],[75,90]]:[[10,25],[40,55],[70,80]];
   return {sectors,tilts,target:sectors*tilts.length};
+}
+
+// El rumbo representa la orientación del teléfono, no una posición física medida.
+export const sectorDe=degrees=>Math.floor(((degrees+365)%360)/10);
+export function difference(a,b){
+  let sum=0;
+  for(let i=0;i<a.length;i++)sum+=Math.abs(a[i]-b[i]);
+  return sum/a.length;
+}
+export class Orbit {
+  constructor(){
+    this.covered=Array(36).fill(0);
+    this.anchor=null;
+    this.range=0;
+    this.first=null;
+  }
+  add(sector,signature){
+    if(sector==null||this.covered[sector])return false;
+    this.covered[sector]=1;
+    if(!this.anchor){this.anchor=signature;this.first=sector;}
+    this.range=Math.max(this.range,difference(this.anchor,signature));
+    return true;
+  }
+  closure(degrees,signature){
+    if(degrees==null||!this.covered.every(Boolean)||!this.anchor)return false;
+    const dist=Math.abs(degrees-this.first*10);
+    return Math.min(dist,360-dist)<=7 && this.range>=5 && !!signature &&
+      difference(this.anchor,signature)<=Math.min(24,this.range*.68);
+  }
 }

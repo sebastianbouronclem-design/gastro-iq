@@ -270,3 +270,35 @@ body.guide-open { overflow: hidden; }
 @media(prefers-reduced-motion:no-preference){
   .guide:not(.bottle-mode) .guide-target {transition:aspect-ratio .38s ease,border-color .18s}
 }
+
+.guide { --phase:#92ceff }
+.guide[data-phase="1"] { --phase:#ffc077 }
+.guide[data-phase="2"] { --phase:#77e9b3 }
+.guide .guide-loop { color:var(--phase); font-size:15px }
+.guide .capture-meter { accent-color:var(--phase) }
+.guide .capture-meter::-webkit-progress-value { background:var(--phase) }
+.guide .sync-count { display:block; margin-top:4px; color:#d5e6e0; font-size:12px }
+.guide .guide-top { padding:9px 16px; line-height:1.4 }
+.guide .guide-count { font-size:16px }
+.guide .guide-sector[data-n="1"] { background:#ffd053; outline:1px solid #855000 }
+.guide .guide-sector[data-n="2"] { background:#69ffab; outline:1px solid #055934 }
+.guide .guide-sector.current { outline:2px solid white }
+.guide .guide-sector.goal { background:#ffce52; box-shadow:0 0 8px #ffc040 }
+.phase-card {
+  position:absolute; pointer-events:none; left:50%; top:43%; translate:-50% -50%;
+  width:min(82vw,310px); border-radius:24px; background:#061614eb; color:white;
+  display:grid; justify-items:center; text-align:center; padding:20px 14px; gap:9px;
+  border:1px solid #ffffff35; box-shadow:0 12px 30px #0002;
+}
+.phase-card strong { font-size:19px; color:var(--phase) }
+.phase-card span { font-size:15px; line-height:1.4 }
+.phase-card b { border:2px solid var(--phase); color:var(--phase); border-radius:50%; width:52px; line-height:48px; font-size:27px }
+@media(prefers-reduced-motion:no-preference){
+  .phase-card { animation:phase-in .32s ease-out }
+  .phase-card b { animation:phase-drop 1s ease-in-out infinite alternate }
+}
+@keyframes phase-in { from {opacity:0;transform:translateY(-16px)} }
+@keyframes phase-drop { from {transform:translateY(-3px)} to {transform:translateY(4px)} }
+@media(orientation:landscape) and (max-height:550px){
+  .phase-card { left:36%;top:50%;width:45vw }
+}

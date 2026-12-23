@@ -113,7 +113,7 @@ export async function createApp(env = process.env) {
   // ---------- Público ----------
   site.get('/healthz', wrap(async (req, res) => {
     await q('SELECT 1');
-    res.json({ ok: true, version:'0.15.0' });
+    res.json({ ok: true, version:'0.16.0' });
   }));
 
   const sendMenu = wrap(async (req, res) => {
@@ -321,7 +321,7 @@ export async function createApp(env = process.env) {
   }));
   // Captura por tandas (el panel sube mientras saca fotos del vídeo): abrir → fotos (varias veces) → listo.
   admin.post('/dishes/:id/captura', wrap(async (req, res) => res.status(201).json(await startCapture(req.params.id))));
-  admin.post('/capturas/:id/fotos', withFotos, wrap(async (req, res) => res.json(await addCaptureFrames(req.params.id, req.files || []))));
+  admin.post('/capturas/:id/fotos', withFotos, wrap(async (req, res) => res.json(await addCaptureFrames(req.params.id, req.files || [], req.body?.offset))));
   admin.post('/capturas/:id/listo', json, wrap(async (req, res) => res.status(202).json(await finishCapture(req.params.id, req.body || {}))));
   admin.delete('/capturas/:id', wrap(async (req, res) => { await cancelCapture(req.params.id); res.status(204).end(); }));
   admin.post('/dishes/:id/scan', withFrames, wrap(async (req, res) => res.status(202).json(await startScan(req.params.id, req.body, req.files))));
@@ -375,7 +375,7 @@ export async function createApp(env = process.env) {
     res.type('text/css').send(await currentThemeCss());
   }));
   site.use('/fonts', express.static(join(CARTA_DIR, 'fonts'), { maxAge: '30d', immutable: true }));
-  site.use('/panel', express.static(PANEL_DIR, { maxAge: '5m' }));
+  site.use('/panel', express.static(PANEL_DIR, { maxAge: 0 }));
   site.use(express.static(CARTA_DIR, { maxAge: '5m', index: 'index.html' }));
 
   site.use('/api', (req, res) => res.status(404).json({ error: 'No encontrado' }));
