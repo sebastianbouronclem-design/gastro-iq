@@ -52,6 +52,8 @@ export async function initDb(url){
       active boolean NOT NULL DEFAULT true, epoch integer NOT NULL DEFAULT 1,
       created_at timestamptz NOT NULL DEFAULT now());
       ALTER TABLE public.giq_restaurants ADD COLUMN IF NOT EXISTS motor_hash text;
+      ALTER TABLE public.giq_restaurants ADD COLUMN IF NOT EXISTS signup_email text;
+      CREATE UNIQUE INDEX IF NOT EXISTS giq_signup_email ON public.giq_restaurants(signup_email);
       ALTER TABLE public.giq_restaurants ADD COLUMN IF NOT EXISTS qr_key uuid NOT NULL DEFAULT gen_random_uuid();
       CREATE UNIQUE INDEX IF NOT EXISTS giq_restaurant_qr ON public.giq_restaurants(qr_key);
       SET LOCAL search_path TO public;`);

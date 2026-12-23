@@ -1,8 +1,9 @@
+import {randomBytes} from 'node:crypto';
 // El registro es de plataforma. Las consultas de negocio se ejecutan dentro del esquema del local.
 import {stats} from './insights.mjs';
 import {configureMotor} from './fleet.mjs';
 import {one,q,tx,inRestaurant,provision,restaurant} from './db.mjs';
-import {AuthError,normalizeEmail} from './auth.mjs';
+import {AuthError,normalizeEmail,checkNewPassword,hashPassword} from './auth.mjs';
 import {getSettings,saveSettings} from './dishes.mjs';
 
 const slugPattern=/^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -93,4 +94,37 @@ export function platformRoutes(admin,{env,auth,wrap,json,publicBase}){
     }));
     res.json({link:urls.panel+'#invitacion='+code});
   }));
+}
+
+// El registro público siempre crea un local nuevo. Ni el nombre ni el correo permiten reclamar uno existente.
+export async function registerSite(body){
+  const email=normalizeEmail(body?.email);
+  checkNewPassword(body?.password);
+  const name=typeof body.name==='string'&&body.name.trim()?body.name.trim():'Mi restaurante';
+  if(name.length>80)throw new AuthError('Usa un nombre de hasta 80 caracteres.');
+  const base=name.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase()
+    .replace(/[^a-z0-9]+/g,'-').slice(0,35).replace(/^-|-$/g,'')||'carta';
+  const slug=base+'-'+randomBytes(6).toString('hex');
+  const hash=await hashPassword(body.password);
+  return tx(async()=>{
+    // Usar la identidad actual del motor de la plataforma, nunca credenciales enviadas por el navegador.
+    const site=await one(`INSERT INTO public.giq_restaurants(slug,name,signup_email,motor_hash)
+      VALUES ($1,$2,$3,COALESCE((SELECT value FROM public.settings WHERE key='worker_token_hash'),'pending'))
+      ON CONFLICT DO NOTHING RETURNING id,slug,epoch`,[slug,name,email]);
+    if(!site)throw new AuthError('No se pudo crear la cuenta. Si ya te registraste, pulsa «Entrar».',409);
+    return provision(site,async()=>{
+      await saveSettings({name,demo:false});
+      const user=await one(`INSERT INTO users(email,hash,is_owner,last_login_at)
+        VALUES($1,$2,true,now()) RETURNING id,email,name,is_owner,session_version`,[email,hash]);
+      return {site,user};
+    });
+  });
+}
+
+export async function directoryLogin(auth,emailRaw,password){
+  const email=normalizeEmail(emailRaw);
+  const site=await one('SELECT id,slug,epoch FROM public.giq_restaurants WHERE active AND signup_email=$1',[email]);
+  if(!site)return null;
+  const user=await inRestaurant(site,()=>auth.login(email,password));
+  return user?{site,user}:null;
 }

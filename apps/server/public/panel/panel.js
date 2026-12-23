@@ -82,7 +82,13 @@ function passwordForm({ title, intro, fields, button, onSubmit, message }) {
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     msg.replaceChildren();
+    const submit=form.querySelector('button[type=submit]');
+    if(submit.disabled)return;
+    submit.disabled=true;
+    const label=submit.textContent;
+    submit.textContent='Un momento…';
     try { await onSubmit(); } catch (err) { msg.append(notice('error', err.message)); }
+    finally{submit.disabled=false;submit.textContent=label;}
   });
   view.replaceChildren(form);
   fields[0][1].focus();
@@ -98,6 +104,26 @@ async function postJson(path, data) {
 const lastEmail = () => { try { return localStorage.getItem('giq_email' + siteRoot) || ''; } catch { return ''; } };
 const rememberEmail = (e) => { try { localStorage.setItem('giq_email' + siteRoot, e); } catch { /* sin almacenamiento */ } };
 
+function renderSignup(){
+  const email=el('input',{type:'email',name:'email',autocomplete:'username',inputmode:'email',required:true,maxlength:254,placeholder:'hola@turestaurante.com'});
+  const password=el('input',{type:'password',name:'password',autocomplete:'new-password',required:true,minlength:8,maxlength:200,placeholder:'Mínimo 8 caracteres'});
+  const name=el('input',{type:'text',name:'restaurant',autocomplete:'organization',maxlength:80,placeholder:'Mi restaurante'});
+  document.title='Crear mi carta · Gastro IQ';
+  passwordForm({
+    title:'Crea tu carta 3D',intro:'Tu restaurante tendrá su propio panel y un QR para compartir con tus clientes.',
+    fields:[['Correo electrónico',email],['Contraseña',password],['Nombre del restaurante (opcional)',name]],
+    button:'Crear mi carta',onSubmit:async()=>{
+      const result=await postJson('/api/admin/register',{email:email.value,password:password.value,name:name.value});
+      password.value='';
+      location.replace(result.panel);
+    }
+  });
+  const form=view.querySelector('form');
+  form.classList.add('signup');
+  form.append(el('p',{class:'hint center',text:'Gastro IQ procesa tus capturas en el motor 3D central. Puedes empezar desde el móvil.'}),
+    el('a',{class:'access-link',href:'/entrar',text:'Ya tengo cuenta · Entrar'}));
+}
+
 function renderLogin(message) {
   const email = el('input', { type: 'email', autocomplete: 'username', inputmode: 'email', required: true, value: lastEmail() });
   const input = el('input', { type: 'password', autocomplete: 'current-password', required: true });
@@ -105,12 +131,14 @@ function renderLogin(message) {
     title: 'Entrar', intro: 'Con tu correo y tu contraseña. La sesión queda abierta 90 días en este dispositivo.', button: 'Entrar', message,
     fields: [['Correo', email], ['Contraseña', input]],
     onSubmit: async () => {
-      await postJson('/api/admin/login', { email: email.value, password: input.value });
+      const result=await postJson('/api/admin/login',{email:email.value,password:input.value,directory:!siteRoot&&location.search==='?entrar'});
+      if(result.panel){input.value='';location.replace(result.panel);return;}
       rememberEmail(email.value.trim().toLowerCase());
       input.value = '';
       start();
     },
   });
+  if(!siteRoot)view.querySelector('form').append(el('a',{class:'access-link',href:'/registro',text:'Crear una cuenta para mi restaurante'}));
   if (email.value) input.focus();
 }
 
@@ -475,7 +503,7 @@ function openForm(dish) {
       if (xhr.status === 401) return renderLogin('La sesión ha caducado. Vuelve a entrar.');
       if (xhr.status >= 400) { msg.append(notice('error', body.error || `Error ${xhr.status}`)); return; }
       if (state.returnTo && !body.model) { location.href = state.returnTo; return; }
-      await showSaved(body, `${editing ? 'Cambios guardados.' : 'Plato añadido a la carta.'}${body.foto3d ? ' Tu ordenador creará el 3D desde la foto en un momento.' : ''}`);
+      await showSaved(body, `${editing ? 'Cambios guardados.' : 'Plato añadido a la carta.'}${body.foto3d ? ' El motor 3D procesará la foto.' : ''}`);
     };
     xhr.send(data);
   });
@@ -712,6 +740,7 @@ async function workerStatus() {
 }
 
 function workerLine(w) {
+  if(w?.central)return !w.paired?'Motor temporalmente no disponible.':w.online?'Conectado. Todo listo para escanear.':'Las capturas se guardarán en cola hasta que vuelva el motor.';
   if (!w?.paired) return 'Sin conectar. Conéctalo en Ajustes y QR → Mi ordenador.';
   if (w.online) return `Conectado ahora${w.machine?.name ? ` (${w.machine.name})` : ''}.`;
   return w.lastSeen ? `Apagado o sin conexión (visto por última vez ${new Date(w.lastSeen).toLocaleString('es-ES')}). Las grabaciones esperarán en cola.` : 'Clave creada, pero el ordenador aún no se ha conectado.';
@@ -1134,7 +1163,7 @@ async function* guidedCapture(compassOk, bottle = false) {
 
 async function renderScan(dish) {
   const [worker, kiri] = await Promise.all([workerStatus(), kiriStatus()]);
-  const advanced = kiri?.configured || /meshroom/i.test(worker?.machine?.engine || '');
+  const advanced = !worker?.central && (kiri?.configured || /meshroom/i.test(worker?.machine?.engine || ''));
 
   // Tamaño: sin escribir. El del plato si ya lo tiene; si no, «Normal» (26 cm).
   let widthCm = dish.dimensions?.widthCm || 26;
@@ -1195,10 +1224,10 @@ async function renderScan(dish) {
       'Permite los sensores para ver la cobertura. Sin brújula, identifica cuatro puntos alrededor de la mesa y confirma al llegar a cada uno.',
       'Mantén la pantalla abierta hasta terminar el envío. Puedes seguir capturando mientras se suben las imágenes.',
       'Dedica unos 30 segundos a cada vuelta. Evita el zoom y el flash. Solo se suben los fotogramas elegidos, sin audio.',
-      worker?.online ? `Ordenador conectado (${worker.machine?.engine || 'IA'}).` : 'Abre Gastro IQ Motor en tu ordenador para procesar la cola.',
+      worker?.central ? workerLine(worker) : worker?.online ? `Ordenador conectado (${worker.machine?.engine || 'IA'}).` : 'Abre Gastro IQ Motor en tu ordenador para procesar la cola.',
     ].map(text => el('li', {text})));
     msg.replaceChildren();
-    if (active && !worker?.machine?.bottle) msg.append(notice('warn', 'Actualiza y abre Gastro IQ Motor 0.7 o posterior con fotogrametría y vuelve a entrar en esta pantalla.'));
+    if (active && !worker?.machine?.bottle) msg.append(notice('warn',worker?.central?'El escaneo de botellas no está disponible en este momento.':'Actualiza y abre Gastro IQ Motor 0.7 o posterior con fotogrametría y vuelve a entrar en esta pantalla.'));
   };
   let dimensions;
   // La cámara guiada y la galería comparten cola, medidas y validación.
@@ -1312,7 +1341,7 @@ async function renderScan(dish) {
       if(isVideo && made<20)throw Error('Se necesitan al menos 20 vistas distintas y nítidas. Repite las vueltas más despacio.');
       draining=true;expected=made;stop.hidden=false;show();
       await queue.finish();
-      status.textContent='Enviando a tu ordenador…';
+      status.textContent='Enviando al motor 3D…';
       const body=JSON.stringify({...dimensions,expected:made});
       const r=await retryUpload(()=>post(path+'/listo',body,queue.signal,true),queue.signal,()=>{retrying=true;show();});
       await finished(r);
@@ -1333,7 +1362,9 @@ async function renderScan(dish) {
       ? `Tu ordenador está creando el 3D real con las ${r.frames} imágenes. El tiempo depende de la resolución y de la GPU`
       : `Tu ordenador está creando el 3D con IA${r.frames > 1 ? ` usando la mejor de las ${r.frames} imágenes` : ''} (menos de un minuto)`;
     const tip = r.engine === 'ia' && r.frames > 1 && r.frames < 20 ? ' Para un 3D fiel al plato, graba un vídeo dando una vuelta (20 imágenes o más).' : '';
-    const done = notice('ok', `Listo. ${how}. Lo verás en la app «Gastro IQ Motor» de tu ordenador para revisarlo y publicarlo en la carta.${tip}${worker?.online ? '' : ' Ahora mismo tu ordenador no está conectado: se hará en cuanto abras «Gastro IQ Motor».'}`);
+    const done = notice('ok', worker?.central
+      ? 'Captura recibida. Gastro IQ procesará las '+r.frames+' imágenes. Puedes consultar el estado en Platos.'
+      : `Listo. ${how}. Lo verás en la app «Gastro IQ Motor» de tu ordenador para revisarlo y publicarlo en la carta.${tip}${worker?.online ? '' : ' Ahora mismo tu ordenador no está conectado: se hará en cuanto abras «Gastro IQ Motor».'}`);
     const back = state.returnTo;
     state.returnTo = null;
     if (back) shell(el('section', { class: 'stack' }, done, el('a', { class: 'btn', href: back, text: '← Volver a la carta' })));
@@ -1535,7 +1566,7 @@ const SCAN_LABEL = { enviando: ['Enviando…', 'warn'], en_cola: ['3D en cola', 
 const scanBadge = (d) => {
   const l = SCAN_LABEL[d.scanStatus];
   if (!l) return null;
-  const who = d.scanEngine === 'ia' ? 'IA en tu ordenador' : d.scanEngine === 'local' ? 'tu ordenador' : 'KIRI';
+  const who = d.scanEngine === 'ia' ? 'IA' : ['real','local'].includes(d.scanEngine) ? 'Motor 3D' : 'KIRI';
   return el('span', { class: `badge ${l[1]}`, title: d.scanError || '', text: d.scanStatus === 'fallido' ? l[0] : `${l[0]} (${who})` });
 };
 
@@ -1889,6 +1920,7 @@ async function renderLanguageSettings() {
 
 async function renderWorkerSettings() {
   const w = await workerStatus();
+  if(!w && siteRoot)return notice('warn','No se pudo consultar el motor 3D. Recarga la página.');
   if(w?.central)return el('div',{class:'card grid'},el('h2',{text:'Motor 3D central'}),
     el('p',{text:w.paired?workerLine(w):'Solicita al administrador que vuelva a vincular el motor.'}),
     el('p',{class:'muted',text:w.waiting+' en cola · '+w.processing+' en proceso'}));
@@ -1983,6 +2015,8 @@ async function start() {
   const s = await localFetch('/api/admin/session', { cache: 'no-store' }).then((r) => r.json()).catch(() => null);
   if (!s) { view.replaceChildren(notice('error', 'No se puede conectar con el servidor. Si acaba de arrancar, espera un minuto y recarga.')); return; }
   if (!s.enabled) { view.replaceChildren(notice('error', 'El panel no está configurado en el servidor.')); return; }
+  if(!siteRoot && location.search==='?registro'){renderSignup();return;}
+  if(!siteRoot && location.search==='?entrar'){renderLogin();return;}
   const hash = readHash();
   if (hash.invite) { await renderInvite(hash.invite); return; }
   if (hash.code) { renderSetup(hash.code); return; }
@@ -1994,7 +2028,7 @@ async function start() {
   if (!s.loggedIn) { renderLogin(); return; }
   state.me = s.user;
   state.tab = s.user?.superadmin ? 'restaurantes' : 'platos';
-  if (siteRoot) document.querySelector('.brand .muted').textContent = '· ' + siteRoot.slice(3);
+  if (siteRoot) document.querySelector('.brand .muted').textContent = '· Mi carta';
   const who = document.getElementById('who');
   if (who) who.textContent = s.user?.name || s.user?.email || '';
   state.returnTo = hash.back;
@@ -2113,8 +2147,15 @@ async function restaurantsView() {
   }
   await refresh();
   return el('section',{class:'stack'}, el('h1',{text:'Restaurantes'}),
-    el('p',{class:'muted',text:'Crea el local y comparte la invitación en privado. El propietario podrá personalizar su carta y descargar el QR en Ajustes y QR.'}),
-    form, message, list);
+    el('div',{class:'card stack'},el('h2',{text:'Registro abierto'}),
+      el('p',{class:'muted',text:'Comparte este enlace. Cada restaurante crea su carta y se conecta al motor central.'}),
+      el('a',{href:'/registro',target:'_blank',rel:'noopener',text:location.origin+'/registro'}),
+      el('button',{class:'btn accent',type:'button',text:'Copiar enlace de registro',onclick:async e=>{
+        const btn=e.currentTarget;
+        try{await navigator.clipboard.writeText(location.origin+'/registro');btn.textContent='Enlace copiado';}
+        catch{message.replaceChildren(notice('info',location.origin+'/registro'));}
+      }})),
+    el('details',{},el('summary',{text:'Crear un restaurante por invitación'}),form), message, list);
 }
 
 const usageLabels={models:'Modelos',mb:'Archivos (MB)',minutes:'Minutos',repeats:'Regeneraciones',watts:'Potencia media (W)',tariff:'Precio por kWh'};

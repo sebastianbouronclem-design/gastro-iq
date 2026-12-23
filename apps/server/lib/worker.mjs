@@ -166,6 +166,7 @@ async function workerCan(engine) {
 }
 const engineFor = async (frames) => (frames >= REAL_MIN_FRAMES && await workerCan('real') ? 'real' : 'ia');
 
+const motorUnavailable=w=>w.central?'El motor central no está disponible. Vuelve a intentarlo más tarde.':'Primero conecta tu ordenador: Ajustes y QR → Mi ordenador.';
 export const DEFAULT_PLATE_CM = 26; // plato llano normal: se usa si no se indica tamaño (se puede cambiar al editar)
 export const MAX_PHOTO_FRAMES = 108; // tres alturas de 36 vistas
 
@@ -183,8 +184,9 @@ export async function startPhotoScan(dishId, body = {}, { auto = false, photos =
   const n = Number(String(body.widthCm ?? '').replace(',', '.'));
   const widthCm = Number.isFinite(n) && n > 0 && n <= 200 ? n : dish.width_cm || DEFAULT_PLATE_CM;
   const files = photos.filter((f) => f?.buffer?.length).slice(0, MAX_PHOTO_FRAMES);
+  const connection=await workerInfo();
   const why = !files.length && !dish.photo_id ? 'Haz una foto o sube fotos o un vídeo del plato.'
-    : !(await workerInfo()).paired ? 'Primero conecta tu ordenador: Ajustes y QR → Mi ordenador.'
+    : !connection.paired ? motorUnavailable(connection)
       : null;
   const busy = await one(`SELECT id FROM scans WHERE dish_id = $1 AND status IN ('enviando', 'en_cola', 'procesando')`, [dishId]);
   if (auto) {
@@ -225,7 +227,8 @@ export async function startCapture(dishId) {
   await q(`DELETE FROM scans WHERE status = 'enviando' AND engine IN ('ia', 'real') AND updated_at < now() - interval '2 hours'`);
   const dish = await one('SELECT id FROM dishes WHERE id = $1', [dishId]);
   if (!dish) throw new UploadError('Ese plato no existe', 404);
-  if (!(await workerInfo()).paired) throw new UploadError('Primero conecta tu ordenador: Ajustes y QR → Mi ordenador.', 409);
+  const connection=await workerInfo();
+  if(!connection.paired)throw new UploadError(motorUnavailable(connection),409);
   if (await one(`SELECT id FROM scans WHERE dish_id = $1 AND status IN ('en_cola', 'procesando')`, [dishId])) {
     throw new UploadError('Este plato ya tiene un 3D en proceso. Espera a que termine.', 409);
   }
@@ -393,15 +396,15 @@ export async function submitResult(id, file, body) {
 
 export async function failScan(id, body) {
   const scan = await lockedScan(id);
-  const detail = typeof body?.error === 'string' && body.error.trim() ? body.error.trim().slice(0, 300) : '';
+  const detail = !await centralInfo() && typeof body?.error === 'string' && body.error.trim() ? body.error.trim().slice(0, 300) : '';
   const reason = body?.discarded
-    ? 'Descartado al revisarlo en tu ordenador. Vuelve a escanear el plato (vuelta lenta, buena luz y el plato entero).'
+    ? 'Descartado durante la revisión del modelo. Vuelve a escanear el plato (vuelta lenta, buena luz y el plato entero).'
     : scan.engine === 'real'
-    ? `Tu ordenador no pudo crear el 3D${detail ? `: ${detail}` : '. Graba otra vuelta más despacio, con buena luz y el plato entero.'}`
+    ? `El motor 3D no pudo crear el 3D${detail ? `: ${detail}` : '. Graba otra vuelta más despacio, con buena luz y el plato entero.'}`
     : scan.engine === 'ia'
-    ? `Tu ordenador no pudo crear el 3D desde la foto${detail ? `: ${detail}` : '. Prueba con otra foto del plato entero y con buena luz.'}`
-    : detail ? `Tu ordenador no pudo generar el modelo: ${detail}`
-      : 'Tu ordenador no pudo generar el modelo. Repite la grabación con más luz y una vuelta completa.';
+    ? `El motor 3D no pudo crear el 3D desde la foto${detail ? `: ${detail}` : '. Prueba con otra foto del plato entero y con buena luz.'}`
+    : detail ? `El motor 3D no pudo generar el modelo: ${detail}`
+      : 'El motor 3D no pudo generar el modelo. Repite la grabación con más luz y una vuelta completa.';
   await q(`UPDATE scans SET status = 'fallido', error = $2, updated_at = now() WHERE id = $1`, [id, reason]);
   await q('DELETE FROM scan_frames WHERE scan_id = $1', [id]);
 }

@@ -302,3 +302,8 @@ body.guide-open { overflow: hidden; }
 @media(orientation:landscape) and (max-height:550px){
   .phase-card { left:36%;top:50%;width:45vw }
 }
+.login.signup { max-width:430px; border-radius:22px; margin:clamp(8px,4vh,48px) auto; padding:clamp(18px,5vw,32px); gap:16px; box-shadow:0 12px 40px #23241d0a }
+.signup h1 { font-size:clamp(27px,6vw,34px); letter-spacing:-.04em; margin:0 }
+.signup p { margin:0 }
+.signup .btn { min-height:48px; font-size:16px }
+.login .access-link { font-weight:600; font-size:15px; text-align:center; padding:10px 0; color:#8d1026; text-underline-offset:4px }
