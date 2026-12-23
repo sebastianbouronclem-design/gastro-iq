@@ -224,7 +224,7 @@ def cargar(entrada):
 
 def vajilla_hibrida(mesh, uv, img):
     """Conserva la textura de la cara superior. La cara inferior no toma color del mantel."""
-    from reparar_plato import detectar_vajilla, casco_vajilla
+    from reparar_plato import detectar_vajilla, casco_vajilla, alisar_esmalte
     from calidad_3d import ceramica
     if uv is None or img is None or not np.isfinite(uv).all() or uv.min() < -1e-5 or uv.max() > 1.00001:
         return None
@@ -248,6 +248,7 @@ def vajilla_hibrida(mesh, uv, img):
         return None
     v=np.asarray(mesh.vertices)-[ajuste[0],nivel,ajuste[1]]
     f=mesh.faces[mascara]
+    alisar_esmalte(v,f,r,h,uv[mascara],img,tone)
     arriba=trimesh.Trimesh(v,f,process=False)
     arriba.remove_unreferenced_vertices()
     # Ajustar una banda de apoyo por debajo del alimento, sin tallar la superficie real.

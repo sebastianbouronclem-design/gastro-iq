@@ -30,7 +30,7 @@ import obj2gltf from 'obj2gltf';
 import { optimizar, controlCalidad } from './movil.mjs';
 import { seleccionar, prepararFotos, generarIA } from './seleccion-fotos.mjs';
 
-const VERSION = '0.14.0';
+const VERSION = '0.15.0';
 const here = dirname(fileURLToPath(import.meta.url));
 const args = new Set(process.argv.slice(2));
 const RECALC = args.has('--revisar-botella');

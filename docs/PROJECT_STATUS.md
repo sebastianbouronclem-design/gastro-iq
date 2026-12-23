@@ -2,6 +2,14 @@
 
 **Versión:** v0.02 (en curso, 15-12-2026) · **Fase actual:** 0 — Laboratorio 3D y AR · **Coste acumulado:** 0 €
 
+## Calidad de vista y captura por alturas · Motor 0.15.0 · 23 de diciembre de 2026
+
+- La carta con dos GLB ofrece Automática, Estándar y HD. En táctil empieza con la copia ligera y al ampliar pide el original salvo ahorro de datos o conexión 2G. El parámetro detalle=1 abre el original. Se conservan la órbita, la rotación, el centro y el campo visual durante el cambio. No se guarda la selección.
+- La cámara guiada para platos pide 36 vistas por vuelta, con elevaciones de 65–80°, 35–50° y 10–20° sobre la mesa. Los avisos de encuadre se basan en el contraste de bordes y son orientativos. Sin sensores se puede continuar manualmente. Las botellas conservan dos vueltas y 60 vistas. La importación desde vídeo sigue con 48. El máximo por captura sube a 108, en varios envíos de hasta 60. Revisar espacio y tiempo de cola en los pilotos.
+- En la fase final se admite vajilla sin mesa si el labio y el apoyo son coherentes. La base es una aproximación geométrica. El suavizado vertical solo actúa en la banda exterior próxima al tono de la cerámica. Los GLB publicados no se reemplazan.
+- La órbita polar del visor web y Objeto se limita a 55°, 65°, 70° o 75° según discontinuidades del borde. El control WebXR usa ese umbral. Se mantienen 89° en botellas. Quick Look y Scene Viewer externos controlan su propia cámara.
+- Pruebas locales con PGlite, Node y Python, cámara y sensores simulados en Chromium y comparación de ambos GLB de Cerdo. Pendiente validar con cámara física, nueva reconstrucción completa en el portátil y AR en dispositivos.
+
 ## Inventario y medición de producción · Motor 0.14.0 · 23 de diciembre de 2026
 
 - Consumo 3D en el panel web muestra los productos, fechas, medidas, versiones, archivos y escaneos. La vista global y los costes requieren SUPERADMIN_USER_ID en la raíz. Cada local ve solo su actividad. El motor muestra la raíz y los locales vinculados a su clave, y permite actualizar la consulta desde Consumo.

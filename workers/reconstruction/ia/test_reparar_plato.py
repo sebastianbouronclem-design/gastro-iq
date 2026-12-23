@@ -60,6 +60,32 @@ class Reparacion(unittest.TestCase):
 
 
 class Vajilla(unittest.TestCase):
+    def test_recorte_limpio_con_apoyo(self):
+        from reparar_plato import detectar_vajilla
+        v=self.escena()
+        x,z=v[:,0]-.1,v[:,2]+.1
+        r=np.hypot(x,z)/.71
+        apoyo=v[(r<.65)&(r>.41)].copy()
+        apoyo[:,1]=0
+        limpio=np.vstack([v[r<=1],apoyo])
+        self.assertIsNotNone(detectar_vajilla(limpio))
+        self.assertIsNone(detectar_vajilla(limpio[limpio[:,2]<.18]))
+
+    def test_alisado_local_respeta_centro_y_dibujo(self):
+        from reparar_plato import alisar_esmalte
+        from PIL import Image
+        v=np.zeros((90,3))
+        v[:,1]=np.tile([.78,.8,.82],30)
+        r=np.full(90,.9)
+        r[0]=.45
+        uv=np.zeros((30,3,2))
+        uv[0,2,0]=1
+        foto=Image.fromarray(np.array([[[190,190,190],[140,55,30]]],dtype='uint8'))
+        antes=v.copy()
+        alisar_esmalte(v,np.arange(90).reshape(30,3),r,1,uv,foto,np.array([190]*3))
+        np.testing.assert_array_equal(v[[0,2]],antes[[0,2]])
+        self.assertLess(np.std(v[3:,1]),.5*np.std(antes[3:,1]))
+
     def escena(self,n=2,b=.71):
         x,z=np.mgrid[-1:1:151j,-1:1:151j].reshape(2,-1)
         r=(abs((x-.1)/.71)**n+abs((z+.1)/b)**n)**(1/n)

@@ -149,7 +149,16 @@ def detectar_vajilla(vertices):
     if np.count_nonzero((r>1.035)&(y>altura-.012))>.003*len(v):
         return None
     fuera=r>1.05
-    if fuera.sum()<.025*len(v) or np.percentile(y[fuera],90)>altura-.016:
+    if fuera.sum()<.025*len(v):
+        # En un recorte limpio, exigir labio continuo y un apoyo inferior bien distribuido.
+        apoyo=(r>.32)&(r<.97)&(y<=suelo+.005)&(y<altura-.024)
+        if (len(muestras)<44 or len(np.unique(sec[apoyo]))<40 or
+                np.percentile(abs(np.asarray(muestras)-altura),90)>.011 or
+                np.percentile(abs(mejor.fun),90)>.029):
+            return None
+        # La mesa ya no domina el percentil 12. Estimar el suelo sin usar el mínimo aislado.
+        suelo=np.percentile(y,.5)
+    elif np.percentile(y[fuera],90)>altura-.016:
         return None
     if np.count_nonzero((r<.7)&(y>suelo+.008))<200:
         return None
@@ -168,7 +177,8 @@ def casco_vajilla(ajuste, alto, paso=160):
     c,s=np.cos(theta),np.sin(theta)
     x,z=c*x-s*z,s*x+c*z
     perfil=[(.41,.29),(.68,.36),(.80,.54),(.93,.82),(.975,.954),
-            (.99,.976),(1,.943),(.998,.867),(.975,.784),(.88,.56),
+            (.984,.971),(.99,.976),(.995,.97),(.999,.955),(1,.935),
+            (1,.9),(.998,.867),(.991,.827),(.975,.784),(.88,.56),
             (.71,.255),(.57,.122),(.54,.032),(.52,0),(.465,0),(.45,.066)]
     v=[[0,.29*alto,0]]
     f=[]
@@ -185,3 +195,30 @@ def casco_vajilla(ajuste, alto, paso=160):
         f.append([len(v)-paso+i,len(v)-paso+(i+1)%paso,len(v)])
     v.append([0,.066*alto,0])
     return np.array(v),np.array(f)
+
+
+def alisar_esmalte(v, caras, r, alto, uv, img, tono):
+    """Atenúa ruido vertical en zonas de esmalte sin cambiar textura ni silueta."""
+    if alto<=0 or not len(caras):
+        return
+    w,h=img.size
+    ids=caras.ravel()
+    coords=np.clip(uv.reshape(-1,2),0,1)
+    # En costuras UV conservar el vértice si alguna cara tiene un tono diferente.
+    rgb=np.asarray(img)[np.rint((1-coords[:,1])*(h-1)).astype(int),
+                        np.rint(coords[:,0]*(w-1)).astype(int),:3]
+    error=np.zeros(len(v))
+    np.maximum.at(error,ids,np.max(abs(rgb.astype(float)-tono),axis=1))
+    banda=(r>=.77)&(r<=.987)&(v[:,1]>.35*alto)&(v[:,1]<=1.08*alto)&(error<30)
+    indices=np.unique(ids)
+    indices=indices[banda[indices]]
+    # La mediana se calcula sobre el propio perfil medido, no sobre el volumen del alimento.
+    grupos=np.floor(r[indices]*160).astype(int)
+    for k in np.unique(grupos):
+        grupo=indices[grupos==k]
+        if len(grupo)<12:
+            continue
+        alturas=v[grupo,1]
+        delta=np.median(alturas)-alturas
+        peso=.68*np.clip((30-error[grupo])/15,0,1)*np.clip((.1-abs(delta)/alto)/.045,0,1)
+        v[grupo,1]+=peso*delta
