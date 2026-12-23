@@ -235,24 +235,51 @@ export async function startCapture(dishId) {
 }
 
 async function openCapture(id) {
-  const scan = await one(`SELECT * FROM scans WHERE id = $1 AND status = 'enviando' AND engine IN ('ia', 'real')`, [Number(id) || 0]);
+  const scan = await one(`SELECT * FROM scans WHERE id = $1 AND status = 'enviando' AND engine IN ('ia', 'real') FOR UPDATE`, [Number(id) || 0]);
   if (!scan) throw new UploadError('Esa captura ya no está abierta. Vuelve a empezar.', 404);
   return scan;
 }
 
-export async function addCaptureFrames(id, files = []) {
+export async function addCaptureFrames(id, files = [], offset) {
   const scan = await openCapture(id);
-  const list = files.filter((f) => f?.buffer?.length);
-  if (scan.frames + list.length > MAX_PHOTO_FRAMES) throw new UploadError(`Máximo ${MAX_PHOTO_FRAMES} fotos por plato`);
-  const frames = [];
-  for (const f of list) frames.push(await normalizeFrame(f.buffer));
-  for (let i = 0; i < frames.length; i += 1) await q('INSERT INTO scan_frames (scan_id, idx, bytes) VALUES ($1, $2, $3)', [scan.id, scan.frames + i, frames[i]]);
-  const [{ frames: total }] = await q('UPDATE scans SET frames = frames + $2, updated_at = now() WHERE id = $1 RETURNING frames', [scan.id, frames.length]);
-  return { frames: total };
+  const list = files.filter(f=>f?.buffer?.length);
+  const start = offset===undefined ? scan.frames : Number(offset);
+  if(!Number.isInteger(start)||start<0||start>scan.frames||!list.length)
+    throw new UploadError('Tanda fuera de orden',409);
+  if(start+list.length>MAX_PHOTO_FRAMES) throw new UploadError(`Máximo ${MAX_PHOTO_FRAMES} fotos por plato`);
+  // No mantener el bloqueo durante la conversión JPEG.
+  const frames=[];
+  for(const f of list) frames.push(await normalizeFrame(f.buffer));
+  return tx(async()=>{
+    const current=await openCapture(id);
+    if(start!==current.frames){
+      const saved=await q('SELECT bytes FROM scan_frames WHERE scan_id=$1 AND idx >= $2 AND idx < $3 ORDER BY idx',[scan.id,start,start+frames.length]);
+      if(saved.length!==frames.length||saved.some((row,i)=>!frames[i].equals(toBuffer(row.bytes))))
+        throw new UploadError('Conflicto de fotogramas',409);
+      return {frames:start+frames.length};
+    }
+    for(let i=0;i<frames.length;i++)
+      await q('INSERT INTO scan_frames (scan_id,idx,bytes) VALUES ($1,$2,$3)',[scan.id,start+i,frames[i]]);
+    const total=start+frames.length;
+    await q('UPDATE scans SET frames=$2, updated_at=now() WHERE id=$1',[scan.id,total]);
+    return {frames:total};
+  });
 }
 
 /** Cierra la captura y la pone en cola: con 20+ imágenes, 3D real (si el ordenador lo sabe hacer); si no, IA. */
-export async function finishCapture(id, body = {}) {
+export function finishCapture(id, body = {}) {
+  return tx(async()=>{
+    if(body.expected!==undefined){
+      const row=await one('SELECT * FROM scans WHERE id=$1 FOR UPDATE',[Number(id)||0]);
+      if(!row||row.frames!==body.expected)throw new UploadError('Captura incompleta',409);
+      if(row.status!=='enviando' && ['real','ia'].includes(row.engine))
+        return {id:Number(row.id),status:row.status,engine:row.engine,frames:row.frames,widthCm:row.width_cm};
+    }
+    return closeCapture(id,body);
+  });
+}
+
+async function closeCapture(id,body){
   const scan = await openCapture(id);
   if (!scan.frames) throw new UploadError('No ha llegado ninguna foto. Vuelve a intentarlo.');
   const dish = await one('SELECT photo_id, width_cm, depth_cm, height_cm FROM dishes WHERE id = $1', [scan.dish_id]);
@@ -284,7 +311,7 @@ export async function finishCapture(id, body = {}) {
 
 export async function cancelCapture(id) {
   const scan = await openCapture(id);
-  await q('DELETE FROM scans WHERE id = $1', [scan.id]);
+  await q("DELETE FROM scans WHERE id = $1 AND status = 'enviando'" , [scan.id]);
 }
 
 /** Imagen subida → JPEG de hasta 4096 px, girada según EXIF y sin metadatos. Rechaza lo que no sea imagen. */
