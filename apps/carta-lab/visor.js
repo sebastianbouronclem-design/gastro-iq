@@ -8,7 +8,7 @@ export function perspectiva(dish, size) {
   const initial=bottle ? 72 : Math.round(Math.min(63, 41+ratio*36));
   return {
     'min-camera-orbit':'auto 5deg auto',
-    'max-camera-orbit':bottle?'auto 89deg auto':'auto 75deg auto',
+    'max-camera-orbit':bottle?'auto 89deg 240%':'auto 75deg 240%',
     'camera-orbit':'30deg '+initial+'deg auto',
     'shadow-intensity':bottle?'0.82':'0.94',
     'shadow-softness':bottle?'0.72':ratio<.18?'0.56':'0.68',
@@ -37,8 +37,41 @@ export function sombraContacto(limit, intensity, elevation) {
 }
 
 // Adaptador para la versión local de model-viewer. El visor nativo no comparte su cámara.
-// No desplazamos la pieza ni alteramos la escala física para compensar movimientos.
-export function protegerXR(viewer,limit,message) {
+export function escalaXR(viewer,scene,overlay,label){
+  let xr;
+  for(let p=viewer;p && !xr;p=Object.getPrototypeOf(p)){
+    const key=Object.getOwnPropertySymbols(p).find(k=>k.description==='renderer');
+    if(key)xr=viewer[key]?.arRenderer;
+  }
+  if(!xr || xr.presentedScene!==scene || typeof xr.setScale!=='function')return ()=>{};
+  const original=xr.setScale,own=Object.hasOwn(xr,'setScale');
+  function pinch(distance){
+    if(this.presentedScene!==scene || this.isWorldSpaceReady?.())return original.call(this,distance);
+    const factor=distance/this.firstRatio;
+    if(Number.isFinite(factor) && factor>0)this.goalScale=Math.min(5,Math.max(.2,factor));
+  }
+  const reset=document.createElement('button');
+  reset.type='button';
+  reset.textContent='↺ 1:1';
+  reset.setAttribute('aria-label',label);
+  reset.style.cssText='position:absolute;bottom:calc(22px + env(safe-area-inset-bottom));right:16px;z-index:30;color:white;background:#14251fec;border:1px solid #fff6;border-radius:28px;padding:0 16px;height:48px;font:600 16px system-ui;pointer-events:auto;touch-action:manipulation';
+  reset.addEventListener('beforexrselect',e=>e.preventDefault());
+  reset.addEventListener('click',e=>{
+    e.stopPropagation();
+    if(xr.presentedScene===scene)xr.goalScale=1;
+  });
+  overlay.append(reset);
+  xr.setScale=pinch;
+  return ()=>{
+    if(xr.setScale===pinch){
+      if(own)xr.setScale=original;
+      else delete xr.setScale;
+    }
+    reset.remove();
+  };
+}
+
+export function protegerXR(viewer,limit,message,label='1:1') {
   const key=Object.getOwnPropertySymbols(viewer).find(s=>s.description==='scene');
   const scene=viewer[key], pivot=scene?.scenePivot;
   const overlay=viewer.shadowRoot?.querySelector('div.default');
@@ -49,6 +82,7 @@ export function protegerXR(viewer,limit,message) {
   hint.textContent=message;
   hint.hidden=true;
   overlay.append(hint);
+  const restoreScale=escalaXR(viewer,scene,overlay,label);
   const previous=scene.onBeforeRender, visible=pivot.visible;
   const originalStrength=Number(viewer.getAttribute?.('shadow-intensity')??.94);
   const originalSoftness=Number(viewer.getAttribute?.('shadow-softness')??.68);
@@ -86,6 +120,7 @@ export function protegerXR(viewer,limit,message) {
     }
     if(scene.onBeforeRender===update)scene.onBeforeRender=previous;
     pivot.visible=visible;
+    restoreScale();
     hint.remove();
   };
 }
@@ -104,8 +139,8 @@ function modoObjeto(box, viewer, dish, el, t, toggle, foto) {
   const reset=el('button',{type:'button',class:'object-reset',text:'↺','aria-label':t('resetView'),title:t('resetView')});
   const title=el('strong',{text:dish.name});
   const bar=el('div',{class:'object-bar',hidden:true});
-  bar.append(close,title,reset);
-  box.append(open,bar);
+  bar.append(close,title);
+  box.append(open,bar,reset);
   const restore=[];
   const onKey=e=>{
     if(e.key==='Escape'){e.preventDefault();leave();}
@@ -144,13 +179,15 @@ function modoObjeto(box, viewer, dish, el, t, toggle, foto) {
   close.addEventListener('click',leave);
   reset.addEventListener('click',()=>{
     const target=perspectiva(dish,viewer.getDimensions());
+    clearTimeout(viewer._spinTimer);
+    viewer.removeAttribute('auto-rotate');
     viewer.cameraOrbit=target['camera-orbit'];
     viewer.fieldOfView='auto';
     viewer.resetTurntableRotation?.();
     viewer.jumpCameraToGoal?.();
   });
   if(new URLSearchParams(window.location?.search).get('objeto')==='1')open.click();
-  return ()=>{leave();open.remove();bar.remove();};
+  return ()=>{leave();open.remove();bar.remove();reset.remove();};
 }
 
 // La foto funciona incluso si el módulo 3D no se registra o falla la GPU.
@@ -179,7 +216,7 @@ export function montarVisor({ box, dish, note, el, t, track, spinModel, gpu = ad
     const inicio = performance.now();
     const viewer = el('model-viewer', {
       alt: t('model3dOf', { name: dish.name }), ar: true,
-      'ar-modes': 'webxr scene-viewer quick-look', 'ar-scale': 'fixed', 'ar-placement': 'floor',
+      'ar-modes': 'webxr scene-viewer quick-look', 'ar-scale': 'auto', 'ar-placement': 'floor',
       'camera-controls': true, 'touch-action': 'pan-y', 'interaction-prompt': 'auto',
       ...perspectiva(dish), 'xr-environment': true, 'disable-pan': true, loading: 'eager',
     });
@@ -296,7 +333,7 @@ export function montarVisor({ box, dish, note, el, t, track, spinModel, gpu = ad
       finalizarAR();
       if(e.detail.status==='object-placed'){
         resetXR();
-        resetXR=protegerXR(viewer,limit,t('raisePhone',{angle:limit}));
+        resetXR=protegerXR(viewer,limit,t('raisePhone',{angle:limit}),t('resetView'));
       } else if(['not-presenting','failed'].includes(e.detail.status))resetXR();
       if (e.detail.status === 'session-started') track('ar_session', dish.id);
       if (e.detail.status === 'failed') {
