@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 const source = await readFile(new URL('./visor.js', import.meta.url),'utf8');
-const { montarVisor, compararCm, perspectiva, protegerXR } = await import('data:text/javascript;base64,'+Buffer.from(source).toString('base64'));
+const { montarVisor, compararCm, perspectiva, protegerXR, sombraContacto } = await import('data:text/javascript;base64,'+Buffer.from(source).toString('base64'));
 function setup(gpu=()=>true,mobileModel,quick=false) {
   globalThis.document=new EventTarget();globalThis.window=new EventTarget();window.matchMedia=()=>({matches:true});
   if(quick)document.createElement=()=>({relList:{supports:t=>t==='ar'}});
@@ -123,7 +123,9 @@ test('WebXR oculta la pieza al exceder el límite, recupera la vista y limpia al
   const matrix=()=>({elements:new Float32Array(16)});
   const pivot={visible:true,matrixWorld:matrix()};
   const camera=matrix(),before=()=>{};
-  const scene={scenePivot:pivot,xrCamera:{matrixWorld:camera},onBeforeRender:before};
+  const scene={scenePivot:pivot,xrCamera:{matrixWorld:camera},onBeforeRender:before,
+    shadowIntensity:.8,shadowSoftness:.68,children:[{lightProbe:{},directionalLight:{intensity:4,position:{y:1}}}],
+    setShadowIntensity(x){this.shadowIntensity=x},setShadowSoftness(x){this.shadowSoftness=x}};
   const hint={style:{},setAttribute(){},remove(){this.removed=true}};
   globalThis.document={createElement:()=>hint};
   const viewer={[Symbol('scene')]:scene,shadowRoot:{querySelector:()=>({append(){}})}};
@@ -134,12 +136,12 @@ test('WebXR oculta la pieza al exceder el límite, recupera la vista y limpia al
       camera.elements[13]=Math.cos(angle*Math.PI/180);
       scene.onBeforeRender();
     };
-    move(limit-2);assert.ok(pivot.visible);
+    move(limit-2);assert.ok(pivot.visible);assert.notEqual(scene.shadowIntensity,.8);
     move(limit+.5);assert.ok(!pivot.visible && !hint.hidden);
     move(limit-.5);assert.ok(!pivot.visible);
     move(limit-2);assert.ok(pivot.visible && hint.hidden);
     move(92);reset();assert.ok(pivot.visible && hint.removed);
-    assert.equal(scene.onBeforeRender,before);
+    assert.equal(scene.onBeforeRender,before);assert.equal(scene.shadowIntensity,.94);assert.equal(scene.shadowSoftness,.68);
   }
   assert.doesNotThrow(()=>protegerXR({},75,'')());
 });
@@ -162,4 +164,12 @@ test('Objeto conserva el visor y el límite al abrir, restablecer y cerrar',()=>
     assert.equal(viewer['touch-action'],'pan-y');
     assert.equal(nodes.filter(n=>n.tag==='model-viewer').length,1);
   }
+});
+
+test('Contacto XR con luz difusa, directa y estimaciones inválidas',()=>{
+  const dim=sombraContacto(75,0,1), sun=sombraContacto(75,5,1);
+  assert.ok(dim.strength<sun.strength && dim.softness>sun.softness);
+  assert.deepEqual(sombraContacto(75,NaN,1),sombraContacto(75));
+  assert.deepEqual(sombraContacto(75,2,-1),dim);
+  assert.ok(sombraContacto(89,5,1).strength<sun.strength);
 });
