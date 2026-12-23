@@ -266,3 +266,7 @@ body.guide-open { overflow: hidden; }
 .capture-kinds input:checked+span { border-color:#11654f; background:#eaf6ee; color:#125642; }
 .capture-kinds input:focus-visible+span { outline:3px solid #1362af; outline-offset:2px; }
 @media(prefers-reduced-motion:no-preference){.capture-kinds span { transition:background-color .18s,border-color .18s; }}
+.guide:not(.bottle-mode) .guide-target {width:min(80vw,56vh)}
+@media(prefers-reduced-motion:no-preference){
+  .guide:not(.bottle-mode) .guide-target {transition:aspect-ratio .38s ease,border-color .18s}
+}

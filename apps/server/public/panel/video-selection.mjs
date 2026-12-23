@@ -142,3 +142,34 @@ export function rumbo(zonas,actual){
   }
   return null;
 }
+
+// Estimación orientativa. Exigir dos bordes repetibles en varias líneas antes de sugerir un cambio.
+export function encuadrePlato(pixels,side,loop){
+  const left=[],right=[];
+  const neutral={alert:'',factor:1};
+  for(let j=-5;j<=5;j++){
+    const y=Math.round(side*(.5+j*.025/[1.05,1.42,2.8][loop]));
+    const edge=dir=>{
+      for(let k=4;k<side*.29;k++){
+        const x=dir>0?k:side-1-k;
+        const i=4*(side*y+x);
+        let diff=0;
+        for(let c=0;c<3;c++)diff+=Math.abs(pixels[i+c+4]-pixels[i+c-4]);
+        if(diff<=90)continue;
+        let noise=0;
+        for(let c=0;c<3;c++)for(const sign of [-1,1]){
+          for(let j=1;j<4;j++)noise+=Math.abs(pixels[i+c+sign*j*4]-pixels[i+c+sign*(j+1)*4]);
+        }
+        if(noise<Math.min(230,diff*1.4))return x/side;
+      }
+    };
+    const a=edge(1),b=edge(-1);
+    if(a!=null&&b!=null){left.push(a);right.push(b);}
+  }
+  if(left.length<7)return neutral;
+  const median=a=>a.sort((a,b)=>a-b)[a.length>>1];
+  const l=median(left),r=median(right);
+  if([left,right].some(a=>a[Math.floor(.8*a.length)]-a[Math.floor(.2*a.length)]>.055))return neutral;
+  const alert=Math.abs(l+r-1)>.09?'Centra el plato':r-l>.87?'Aléjate un poco':r-l<.73?'Acércate un poco':'';
+  return alert?{alert,factor:.75}:neutral;
+}

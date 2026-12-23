@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 const source = await readFile(new URL('./visor.js', import.meta.url),'utf8');
-const { montarVisor, compararCm, perspectiva, protegerXR, sombraContacto, escalaXR } = await import('data:text/javascript;base64,'+Buffer.from(source).toString('base64'));
+const { limitePerfil, montarVisor, compararCm, perspectiva, protegerXR, sombraContacto, escalaXR } = await import('data:text/javascript;base64,'+Buffer.from(source).toString('base64'));
 function setup(gpu=()=>true,mobileModel,quick=false) {
   globalThis.document=new EventTarget();globalThis.window=new EventTarget();window.matchMedia=()=>({matches:true});
   if(quick)document.createElement=()=>({relList:{supports:t=>t==='ar'}});
@@ -234,4 +234,55 @@ test('dos visores independientes y una colocación por sesión WebXR',()=>{
   send('not-presenting');send('session-started');send('object-placed');
   assert.equal(xr.goalScale,1);
   send('not-presenting');
+});
+
+test('el perfil considera el borde inferior y mantiene los 89 grados de botellas',()=>{
+  for(const [count,limit] of [[0,75],[3,70],[7,65],[14,55]]){
+    const points=[];
+    for(let i=0;i<72;i++){
+      const angle=(i+.5)*Math.PI/36;
+      for(const radius of [.2,.5,.8,.97,1]){
+        points.push(radius*Math.sin(angle),radius===.97&&i%2===0&&i<2*count?0:.1,radius*Math.cos(angle));
+      }
+    }
+    assert.equal(limitePerfil(points),limit);
+    assert.equal(perspectiva({rimLimit:limit,bottle:true})['max-camera-orbit'],'auto 89deg 240%');
+  }
+});
+
+test('HD conserva órbita, vuelve a Estándar si falla y permite reintentar',()=>{
+  const {nodes}=setup(()=>true,'ligero');
+  const v=nodes[4];
+  v.getCameraOrbit=()=>({theta:1,phi:.7,radius:.4});
+  v.getFieldOfView=()=>25;
+  v.emit('load');
+  const select=nodes.find(x=>x.tag==='select');
+  select.value='hd';select.emit('change');
+  assert.equal(v.src,'modelo');
+  v.emit('error');
+  assert.equal(v.src,'ligero');
+  v.emit('load');
+  assert.equal(select.value,'standard');
+  select.value='hd';select.emit('change');v.emit('load');
+  assert.equal(v.cameraOrbit,'1rad 0.7rad 0.4m');
+  assert.ok(Math.abs(parseFloat(v.fieldOfView)-25)<1e-6);
+  assert.equal(select.disabled,false);
+});
+
+test('zoom automático respeta el ahorro de datos',async()=>{
+  const {nodes}=setup(()=>true,'ligero');
+  const v=nodes[4];
+  let radius=1;
+  v.getCameraOrbit=()=>({theta:1,phi:.7,radius});
+  v.getFieldOfView=()=>30;
+  v.emit('load');
+  window.navigator={connection:{saveData:true}};
+  radius=.65;
+  for(const saveData of [true,false]){
+    window.navigator.connection.saveData=saveData;
+    v.emit('camera-change',{source:'user-interaction'});
+    await new Promise(resolve=>setTimeout(resolve,260));
+    assert.equal(v.src,saveData?'ligero':'modelo');
+  }
+  v.emit('load');
 });

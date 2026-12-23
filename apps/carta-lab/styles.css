@@ -263,3 +263,17 @@ html:has(.object-mode), body:has(.object-mode) { overflow: hidden; overscroll-be
 .viewer-box .object-reset:focus-visible { outline:3px solid var(--focus); }
 .viewer-box .ar-btn { max-width:calc(100% - 140px); white-space:normal; text-align:center; line-height:1.2; padding:7px 12px; }
 .object-bar { justify-content:flex-start; }
+
+.viewer-quality {
+  position:absolute; z-index:3; top:11px; left:50%; transform:translateX(-50%);
+  width:min(35%,152px); min-height:42px; padding:0 7px; border-radius:22px;
+  font:600 14px system-ui; background:#fff; color:#20251e; border:1px solid #deded9;
+  box-shadow:0 2px 9px #0001; text-align:center; cursor:pointer;
+}
+.viewer-quality:focus-visible { outline:3px solid var(--focus); }
+.object-mode .viewer-quality { top:calc(70px + env(safe-area-inset-top)); }
+.viewer-box:has(.dish-photo:not([hidden])) .viewer-quality { display:none; }
+@media (max-width:420px) {
+  .viewer-box:not(.object-mode) .viewer-quality { left:10px; top:62px; transform:none; width:144px; }
+  .viewer-box:has(.viewer-quality) .provisional { top:110px; }
+}

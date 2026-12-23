@@ -1,6 +1,6 @@
 import { perspectiva, ajustarVista } from '/visor.js';
-import { Selector, medirVideo, maximaResolucion, mejorVista, regionGuia, diagnostico, suficiente, rumbo } from './video-selection.mjs?v=012';
-import { inclinacion, cobertura } from './angles.mjs';
+import { encuadrePlato, Selector, medirVideo, maximaResolucion, mejorVista, regionGuia, diagnostico, suficiente, rumbo } from './video-selection.mjs?v=015';
+import { planCaptura, inclinacion, cobertura } from './angles.mjs?v=015';
 // Gastro IQ · Panel del restaurante (laboratorio)
 // Sin build ni dependencias. Todo el texto entra con textContent (nunca innerHTML).
 
@@ -718,7 +718,7 @@ function workerLine(w) {
 
 /* ---------------- 3D: foto, varias fotos o vídeo (un paso) ---------------- */
 
-const CAPTURE_MAX = 60;        // imágenes por plato (con 20+ se hace 3D real)
+const CAPTURE_MAX = 108;        // imágenes por plato (con 20+ se hace 3D real)
 const VIDEO_FRAMES = 48;       // fotogramas que se sacan de un vídeo
 const CAPTURE_SIDE = 4096;     // lado mayor de cada imagen subida: la textura del 3D real sale de ellas
 const BATCH = 3;               // imágenes por petición: se suben mientras se siguen sacando
@@ -794,10 +794,9 @@ async function* videoFrames(file, n, onCount, bottle=false) {
 const pickEvenly = (list, n) => (list.length <= n ? list : Array.from({ length: n }, (_, i) => list[Math.floor(((i + 0.5) * list.length) / n)]));
 
 /**
- * Vídeo continuo en dos vueltas. Solo se suben los mejores fotogramas.
+ * Vídeo continuo por alturas. Solo se suben los mejores fotogramas.
  */
-const GUIDE_TARGET = CAPTURE_MAX;
-const GUIDE_SECTORS = GUIDE_TARGET / 2;
+
 const canGuide = () => !!navigator.mediaDevices?.getUserMedia && window.isSecureContext;
 
 async function askCompass() {
@@ -809,6 +808,7 @@ async function askCompass() {
 }
 
 async function* guidedCapture(compassOk, bottle = false) {
+  const {sectors:GUIDE_SECTORS,target:GUIDE_TARGET,tilts}=planCaptura(bottle);
   const stream = await navigator.mediaDevices.getUserMedia({
     audio: false,
     video: { facingMode: { ideal: 'environment' }, width: { ideal: 3840 }, height: { ideal: 2160 }, frameRate: { ideal: 30 } },
@@ -834,7 +834,7 @@ async function* guidedCapture(compassOk, bottle = false) {
     resolution.textContent=' · '+w+'×'+h+(k<1?' → '+Math.round(w*k)+'×'+Math.round(h*k):'');
   });
   const counter = el('strong', { class: 'guide-count', text: '0' });
-  const loopTag = el('span', { class: 'guide-loop', text: 'Vuelta 1 de 2 · desde arriba' });
+  const loopTag = el('span', { class: 'guide-loop', text: 'Vuelta 1 de 3 · superficie' });
   const tip = el('p', { class: 'guide-tip', text: 'Plato quieto en el centro del círculo. Da una vuelta despacio, con el móvil inclinado mirando el plato desde arriba.' });
   const done = el('button', { class: 'btn accent', type: 'button', text: 'Listo', disabled: true });
   const cancel = el('button', { class: 'btn ghost', type: 'button', text: 'Cancelar' });
@@ -867,15 +867,16 @@ async function* guidedCapture(compassOk, bottle = false) {
   done.onclick = () => { finished = true; wake?.(); };
   cancel.onclick = () => { failure = new Error('Escaneo cancelado.'); finished = true; wake?.(); };
 
-  // Dos vueltas: la de arriba ve la comida; la baja, el borde y los laterales del plato.
-  const PER_LOOP = GUIDE_TARGET / 2;
+  const PER_LOOP = GUIDE_SECTORS;
   const LOOPS = bottle ? [
-    { label: 'Vuelta 1 de 2 · tapón y cuello', tip: 'Rodea la botella desde arriba. Mantén visibles el tapón y la base.', tilt: [36, 61], low: 'Sube el móvil hasta ver el tapón.', high: 'Baja un poco para ver el cuello y la etiqueta.' },
-    { label: 'Vuelta 2 de 2 · etiqueta y base', tip: 'Baja hasta la etiqueta y rodea la botella sin cortar la base ni el tapón.', tilt: [67, 94], low: 'Apunta al centro de la etiqueta.', high: 'Baja la cámara hasta la altura de la etiqueta.' },
+    { label: 'Vuelta 1 de 2 · tapón y cuello', tip: 'Rodea la botella desde arriba. Mantén visibles el tapón y la base.', tilt: tilts[0], low: 'Sube el móvil hasta ver el tapón.', high: 'Baja un poco para ver el cuello y la etiqueta.' },
+    { label: 'Vuelta 2 de 2 · etiqueta y base', tip: 'Baja hasta la etiqueta y rodea la botella sin cortar la base ni el tapón.', tilt: tilts[1], low: 'Apunta al centro de la etiqueta.', high: 'Baja la cámara hasta la altura de la etiqueta.' },
   ] : [
-    { label: 'Vuelta 1 de 2 · desde arriba', tip: 'Da una vuelta despacio mirando el plato desde arriba.', tilt: [10, 48], low: 'Sube el móvil para ver más superficie del plato.', high: 'Aléjate un poco de la vertical y apunta al centro.' },
-    { label: 'Vuelta 2 de 2 · más baja', tip: 'Ahora otra vuelta más baja, viendo el borde y el lateral del plato.', tilt: [55, 82], low: 'Sube un poco el móvil para ver también la comida.', high: 'Baja el móvil hasta ver el borde de perfil.' },
+    { label:'Vuelta 1 de 3 · superficie',tip:'Desde arriba, sigue el contorno. Deja un pequeño margen a cada lado.',tilt:tilts[0] },
+    { label:'Vuelta 2 de 3 · volumen',tip:'Baja a media altura. Mantén todo el plato dentro del óvalo.',tilt:tilts[1] },
+    { label:'Vuelta 3 de 3 · borde',tip:'Rodea el plato casi a ras de la mesa. Incluye el borde y el pie.',tilt:tilts[2] },
   ];
+  if(!bottle)target.style.aspectRatio='1.05';
   if (bottle) {
     loopTag.textContent = LOOPS[0].label;
     tip.textContent = LOOPS[0].tip;
@@ -903,15 +904,17 @@ async function* guidedCapture(compassOk, bottle = false) {
   const nextLoop = () => {
     resumeAt = performance.now() + 2500;
     selector.reset();
-    loop = 1; loopCount = 0; perSector = new Array(GUIDE_SECTORS).fill(0);
+    loop++; loopCount = 0; perSector = new Array(GUIDE_SECTORS).fill(0);
     sectors.forEach((s) => delete s.dataset.n);
-    loopTag.textContent = LOOPS[1].label; tip.textContent = LOOPS[1].tip;
+    loopTag.textContent = LOOPS[loop].label; tip.textContent = LOOPS[loop].tip;
+    if(!bottle)target.style.aspectRatio=String([1.05,1.42,2.8][loop]);
     navigator.vibrate?.(120);
   };
   // Se analiza el flujo local sin crear un archivo de vídeo ni capturar audio.
   const winnerCanvas = document.createElement('canvas');
   const side = work.width = work.height = 160;
   const ctx = work.getContext('2d', { willReadFrequently:true });
+  let motionSample=null,fast=false;
   let lastSample=-Infinity,activeSector=null,destino=null;
   const guideStatus=(text,ok=false)=>{
     if(signal.textContent!==text)signal.textContent=text;
@@ -928,9 +931,14 @@ async function* guidedCapture(compassOk, bottle = false) {
     lastTime = video.currentTime;
     const conf = LOOPS[loop];
     if ((tilt != null || heading != null) && now - (last || startedAt) > 6500) manual.hidden = false;
+    if(heading==null)fast=false;
+    else if(!motionSample||now-motionSample.at>=400){
+      fast=!!motionSample&&Math.abs((heading-motionSample.angle+540)%360-180)*1000/(now-motionSample.at)>32;
+      motionSample={angle:heading,at:now};
+    }
     const valid = tilt == null || (tilt >= conf.tilt[0] && tilt <= conf.tilt[1]);
     const sector = heading == null ? null : Math.floor(heading / (360 / GUIDE_SECTORS)) % GUIDE_SECTORS;
-    const angleText=tilt==null?'Guía manual':Math.round(tilt)+'° · objetivo '+conf.tilt.join('–')+'°';
+    const angleText=tilt==null?'Guía manual':Math.round(bottle?tilt:90-tilt)+'° · objetivo '+(bottle?conf.tilt:[90-conf.tilt[1],90-conf.tilt[0]]).join('–')+'°';
     if(angle.textContent!==angleText)angle.textContent=angleText;
     if(sector!==activeSector){
       if(activeSector!=null)sectors[activeSector].classList.remove('current');
@@ -964,16 +972,17 @@ async function* guidedCapture(compassOk, bottle = false) {
       meter.value=count;
       guideStatus('✓ Guardado',true);
       if (loopCount >= PER_LOOP) {
-        if (loop === 0) nextLoop();
+        if (loop < LOOPS.length-1) nextLoop();
         else { finished = true; wake?.(); }
-      } else if (loop === 1) {
-        done.disabled = heading == null ? loopCount < 27 : !cobertura(perSector, 27);
+      } else if (loop === LOOPS.length-1) {
+        const minimum=Math.ceil(.9*PER_LOOP);
+        done.disabled = heading == null ? loopCount < minimum : !cobertura(perSector, minimum);
       }
       return;
     }
     if (!valid) {
       guideStatus('Ajusta la inclinación');
-      tip.textContent = tilt < conf.tilt[0] ? conf.high : conf.low;
+      tip.textContent = tilt < conf.tilt[0] ? (conf.high||'Baja la cámara y apunta al centro.') : (conf.low||'Sube la cámara y apunta al centro.');
       return;
     }
     if (sector != null && perSector[sector]) {
@@ -987,7 +996,14 @@ async function* guidedCapture(compassOk, bottle = false) {
     const region=regionGuia(w,h,window.innerWidth,window.innerHeight,bottle);
     ctx.drawImage(video,...region,0,0,side,side);
     const pixels=ctx.getImageData(0,0,side,side).data;
-    const {alert,factor}=diagnostico(pixels,side,bottle);
+    let {alert,factor}=diagnostico(pixels,side,bottle);
+    if(fast&&!alert){alert="Más despacio";factor*=.75;}
+    if(!bottle&&!alert){
+      const vw=window.innerWidth,vh=window.innerHeight,scale=Math.max(vw/w,vh/h);
+      const span=Math.min(vw,.7*vh)/scale;
+      ctx.drawImage(video,(w-span)/2,(h-span)/2-.05*vh/scale,span,span,0,0,side,side);
+      ({alert,factor}=encuadrePlato(ctx.getImageData(0,0,side,side).data,side,loop));
+    }
     const frame=medirVideo(pixels,side);
     if(frame)frame.score*=factor;
     // Un recorte sin reducir discrimina el desenfoque fino que desaparece en la miniatura.
@@ -1008,7 +1024,7 @@ async function* guidedCapture(compassOk, bottle = false) {
       return;
     }
     guideStatus(alert||'Enfoque correcto',!alert);
-    tip.textContent = alert==='Evita reflejos'?'Usa luz difusa y evita apuntar al foco.':conf.tip;
+    tip.textContent = alert==='Más despacio'?'Tarda unos 30 segundos en completar cada vuelta.':alert==='Evita reflejos'?'Usa luz difusa y evita apuntar al foco.':conf.tip;
     if (result !== 'guardar') return;
     const k = Math.min(1, CAPTURE_SIDE / Math.max(w,h));
     const width = Math.round(w*k), height = Math.round(h*k);
@@ -1116,7 +1132,7 @@ async function renderScan(dish) {
     bottleSize.hidden = !active;
     lead.textContent = active
       ? 'Da dos vueltas a la botella quieta. Primero enfoca el tapón y el cuello desde arriba. Luego baja a la altura de la etiqueta.'
-      : 'Da dos vueltas al plato en unos 60 segundos, primero desde arriba y luego más abajo. El móvil elige hasta 60 fotogramas para crear el modelo 3D.';
+      : 'Haz tres vueltas en unos 90 s con la cámara a 1×. Empieza arriba (65–80°), sigue a media altura (35–50°) y termina en el borde (10–20°). En vertical, ocupa el 75–85 % del ancho de pantalla, sin cortar el plato. Hasta 108 fotogramas.';
     tips.replaceChildren(...[
       active ? 'Mantén la botella entera en vertical, del tapón a la base. No la gires.' : 'Mantén el plato entero dentro del círculo, quieto y bien iluminado.',
       'También puedes elegir un vídeo de la galería. Si tu móvil lo permite, grábalo en 4K con buena luz.',
@@ -1176,9 +1192,10 @@ async function renderScan(dish) {
   // Todas las imágenes (de fotos o de vídeo), una a una, para subirlas en cuanto están listas.
   async function* frameSource(list) {
     const videos = list.filter((f) => f.type.startsWith('video/'));
-    const images = pickEvenly(list.filter((f) => !f.type.startsWith('video/')), CAPTURE_MAX);
+    const cap=bottle.checked?60:CAPTURE_MAX;
+    const images = pickEvenly(list.filter((f) => !f.type.startsWith('video/')), cap);
     for (const f of images) yield await imageToJpeg(f);
-    let room = CAPTURE_MAX - images.length;
+    let room = cap - images.length;
     expected = images.length;
     for (let k = 0; k < videos.length && room > 0; k++) {
       const n = Math.min(room, Math.max(20, Math.floor(VIDEO_FRAMES / videos.length)));
@@ -1196,7 +1213,7 @@ async function renderScan(dish) {
     thumbs.replaceChildren();
     progress.hidden = false; bar.style.width = '0%';
     const isVideo = !!live || list.some((f) => f.type.startsWith('video/'));
-    expected = live ? GUIDE_TARGET : Math.min(CAPTURE_MAX, list.filter((f) => !f.type.startsWith('video/')).length + (isVideo ? VIDEO_FRAMES : 0));
+    expected = live ? planCaptura(bottle.checked).target : Math.min(bottle.checked?60:CAPTURE_MAX, list.filter((f) => !f.type.startsWith('video/')).length + (isVideo ? VIDEO_FRAMES : 0));
     let captureId = null; let made = 0; let sent = 0; let inflight = Promise.resolve();
     const show = () => {
       status.textContent = `${live ? 'Escaneando' : isVideo ? 'Sacando fotos del vídeo' : 'Preparando fotos'}: ${made}/${expected} · subidas ${sent}`;
@@ -1232,7 +1249,7 @@ async function renderScan(dish) {
         if (pending.length >= BATCH) { await inflight; upload(pending); pending = []; }
         show();
       }
-      if(isVideo && made<20)throw Error('Solo se encontraron '+made+' vistas distintas y nítidas. Repite dos vueltas más lentas con buena luz. Se necesitan al menos 20.');
+      if(isVideo && made<20)throw Error('Solo se encontraron '+made+' vistas distintas y nítidas. Repite las vueltas más lentas con buena luz. Se necesitan al menos 20.');
       expected=made;
       if (pending.length) upload(pending);
       await inflight;

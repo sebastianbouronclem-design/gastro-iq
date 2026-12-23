@@ -47,7 +47,7 @@ test('sin brújula selecciona por tiempo y rechaza duplicados incluso con cambio
   assert.equal(s.evaluar(brighter,null,920),'repetido');
 });
 
-test('60 fotogramas por tandas llegan ordenados a la cola de fotogrametría', async () => {
+test('108 fotogramas por tandas llegan ordenados a la cola de fotogrametría', async () => {
   const { createApp } = await import('../server.mjs');
   const { closeDb, q } = await import('../lib/db.mjs');
   const { createWorkerToken, heartbeat, startCapture, addCaptureFrames, finishCapture } = await import('../lib/worker.mjs');
@@ -58,10 +58,10 @@ test('60 fotogramas por tandas llegan ordenados a la cola de fotogrametría', as
     await heartbeat({engines:['real','ia']});
     const [dish]=await q('SELECT id FROM dishes LIMIT 1');
     const capture=await startCapture(dish.id);
-    for (let i=0;i<60;i+=8) {
+    for (let i=0;i<108;i+=8) {
       const batch=[];
-      for(let j=i;j<Math.min(i+8,60);j++) {
-        const buffer=await sharp({create:{width:64,height:64,channels:3,background:{r:j*4,g:50,b:70}}}).jpeg().toBuffer();
+      for(let j=i;j<Math.min(i+8,108);j++) {
+        const buffer=await sharp({create:{width:64,height:64,channels:3,background:{r:j*2,g:50,b:70}}}).jpeg().toBuffer();
         batch.push({buffer});
       }
       await addCaptureFrames(capture.id,batch);
@@ -69,14 +69,14 @@ test('60 fotogramas por tandas llegan ordenados a la cola de fotogrametría', as
     await assert.rejects(addCaptureFrames(capture.id,[{buffer:Buffer.from('x')}]),/Máximo/);
     const result=await finishCapture(capture.id,{widthCm:26});
     assert.equal(result.engine,'real');
-    assert.equal(result.frames,60);
+    assert.equal(result.frames,108);
     assert.equal(result.status,'en_cola');
     const frames=await q('SELECT idx,bytes FROM scan_frames WHERE scan_id=$1 ORDER BY idx',[capture.id]);
-    assert.equal(frames.length,60);
+    assert.equal(frames.length,108);
     for (const [i,row] of frames.entries()) {
       assert.equal(row.idx,i);
       const data=await sharp(Buffer.from(row.bytes)).raw().toBuffer();
-      assert.ok(Math.abs(data[0]-i*4)<5);
+      assert.ok(Math.abs(data[0]-i*2)<5);
     }
   } finally { await closeDb(); }
 });
@@ -183,4 +183,25 @@ test('ruta más corta, cruce por cero y ausencia de brújula',()=>{
   assert.equal(rumbo([1,1],0),null);
   assert.equal(rumbo([1,0],null),null);
   assert.equal(rumbo([1,0],1),null);
+});
+
+test('alturas, cobertura y encuadre según tipo de captura',async()=>{
+  const {planCaptura}=await import('../public/panel/angles.mjs');
+  const {encuadrePlato}=await import('../public/panel/video-selection.mjs');
+  assert.deepEqual(planCaptura(),{target:108,sectors:36,tilts:[[10,25],[40,55],[70,80]]});
+  assert.deepEqual(planCaptura(true),{target:60,sectors:30,tilts:[[36,61],[67,94]]});
+  for(const [loop,ratio] of [1.05,1.42,2.8].entries()){
+    function sample(width,center=.5){
+      const p=new Uint8ClampedArray(160*160*4);
+      for(let i=0;i<160*160;i++){
+        if(Math.hypot(i%160-160*center,ratio*(Math.floor(i/160)-80))<width*80)p.fill(185,i*4,i*4+3);
+      }
+      return encuadrePlato(p,160,loop).alert;
+    }
+    assert.equal(sample(.8),'');
+    assert.equal(sample(.94),'Aléjate un poco');
+    assert.equal(sample(.65),'Acércate un poco');
+    assert.equal(sample(.76,.57),'Centra el plato');
+    assert.equal(sample(0),'');
+  }
 });
