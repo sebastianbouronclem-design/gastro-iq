@@ -207,3 +207,18 @@ def acabado(img, botella):
         r -= .095*np.clip(croma/95,0,1)*np.clip((l-50)/90,0,1)*(1-brillo)*(1-np.asarray(energia)/255)
     g = Image.fromarray(np.uint8(np.round(r*255)))
     return Image.merge('RGB',(g,g,g))
+
+
+def verificar_continuidad(v, f):
+    """Un corte horizontal completo es incompatible con una botella de una pieza."""
+    y=np.asarray(v)[:,1]
+    h=np.ptp(y)
+    if not np.isfinite(y).all() or h<=0 or not len(f):
+        raise ValueError("Botella vacía o sin altura.")
+    # Unir intervalos de triángulos, incluso si una costura UV duplica vértices.
+    niveles=y[f]
+    bajo,alto=niveles.min(axis=1),niveles.max(axis=1)
+    orden=np.argsort(bajo)
+    corte=bajo[orden][1:]-np.maximum.accumulate(alto[orden])[:-1]
+    if np.any(corte>.003*h):
+        raise ValueError("Botella cortada. Repite el recorrido con luz difusa, mostrando el cuello, la etiqueta y la base a la vez.")

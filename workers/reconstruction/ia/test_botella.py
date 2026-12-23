@@ -109,3 +109,11 @@ class Fidelidad(unittest.TestCase):
             return acabado(Image.new('RGB',(32,32),color),False).getpixel((0,0))[1]
         self.assertLess(valor((220,140,40)),valor((160,160,160)))
         self.assertGreater(valor('white'),valor((160,160,160)))
+
+    def test_corte_en_cuello_y_costuras_uv(self):
+        from botella import verificar_continuidad
+        v,f=superficie(3,np.linspace(.5,.15,40))
+        verificar_continuidad(v[f].reshape(-1,3),np.arange(f.size).reshape(-1,3))
+        con_corte=f[~((v[f,1].min(axis=1)<2.04)&(v[f,1].max(axis=1)>2.04))]
+        with self.assertRaisesRegex(ValueError,'cortada'):
+            verificar_continuidad(v,con_corte)
