@@ -194,3 +194,44 @@ test('WebXR conserva incluso ajustes pequeños, restaura 1:1 y limpia la sesión
   assert.ok(button.removed);
   assert.equal(xr.setScale,initial);
 });
+
+test('cerrar, Escape y volver desde la caché restablecen la vista solo al terminar la visita',()=>{
+  const {nodes}=setup(),viewer=nodes.at(-1);
+  viewer.getDimensions=()=>({x:.18,y:.02,z:.18});
+  viewer.emit('load');
+  const [open,bar]=nodes.slice(-3);
+  const zoom=()=>{viewer.cameraOrbit='50deg 25deg 1m';viewer.fieldOfView='20deg';};
+  const clean=()=>{assert.equal(viewer.cameraOrbit,'30deg 45deg auto');assert.equal(viewer.fieldOfView,'auto');};
+  open.emit('click'); zoom();
+  window.dispatchEvent(new Event('pageshow'));
+  document.dispatchEvent(new Event('visibilitychange'));
+  assert.equal(viewer.fieldOfView,'20deg');
+  bar.children[0].emit('click');clean();
+  open.emit('click');clean();zoom();
+  document.dispatchEvent(Object.assign(new Event('keydown'),{key:'Escape'}));clean();
+  zoom();window.dispatchEvent(Object.assign(new Event('pageshow'),{persisted:true}));clean();
+  viewer.emit('error');zoom();
+  window.dispatchEvent(Object.assign(new Event('pageshow'),{persisted:true}));
+  assert.equal(viewer.fieldOfView,'20deg');
+});
+
+test('dos visores independientes y una colocación por sesión WebXR',()=>{
+  const first=setup(),second=setup();
+  const a=first.nodes.at(-1),b=second.nodes.at(-1);
+  a.emit('load');b.emit('load');
+  a.cameraOrbit='20deg 30deg 1m';
+  assert.notEqual(a.cameraOrbit,b.cameraOrbit);
+  globalThis.document.createElement=()=>Object.assign(new EventTarget(),{style:{},setAttribute(){},remove(){}});
+  const scale={x:2,setScalar(n){this.x=n}};
+  const scene={scenePivot:{scale,matrixWorld:{},visible:true},xrCamera:{}};
+  const xr={presentedScene:scene,firstRatio:1,goalScale:2,setScale(){}};
+  a[Symbol('scene')]=scene;a[Symbol('renderer')]={arRenderer:xr};
+  a.shadowRoot={querySelector:()=>({append(){}})};
+  const send=status=>a.emit('ar-status',{status});
+  send('session-started');send('object-placed');
+  assert.equal(scale.x,1);assert.equal(xr.goalScale,1);
+  xr.setScale(1.13);send('object-placed');assert.equal(xr.goalScale,1.13);
+  send('not-presenting');send('session-started');send('object-placed');
+  assert.equal(xr.goalScale,1);
+  send('not-presenting');
+});
