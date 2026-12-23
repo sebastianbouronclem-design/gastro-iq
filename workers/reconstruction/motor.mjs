@@ -30,7 +30,7 @@ import obj2gltf from 'obj2gltf';
 import { optimizar, controlCalidad } from './movil.mjs';
 import { seleccionar, prepararFotos, generarIA } from './seleccion-fotos.mjs';
 
-const VERSION = '0.12.0';
+const VERSION = '0.13.0';
 const here = dirname(fileURLToPath(import.meta.url));
 const args = new Set(process.argv.slice(2));
 const RECALC = args.has('--revisar-botella');
@@ -188,6 +188,7 @@ async function findFile(dir, pattern) {
 
 /** Aligera el GLB en el ordenador (con potencia de sobra) antes de subirlo. */
 function optimize(glb, { unlit = false } = {}) {
+  log('📦 Optimizando el modelo');
   return optimizar(glb, { unlit, maxTriangles: cfg.maxTriangles, texture: cfg.texture, log });
 }
 
@@ -343,6 +344,7 @@ async function reconstruct(scan, dir) {
     return readFile(resolve(here, '../../apps/carta-lab/models/postre.glb'));
   }
 
+  log('🔎 Seleccionando las fotografías');
   if (scan.engine === 'real') {
     const bottle = scan.bottle ? scan.heightCm / scan.widthCm : null;
     const prepStart=Date.now();
@@ -370,6 +372,7 @@ async function reconstruct(scan, dir) {
     return generarIA(await seleccionar(imagesDir), outDir, aiFromPhotos);
   }
 
+  log('🧩 Meshroom');
   const argv = cfg.meshroomArgs.split(/\s+/).filter(Boolean)
     .map((a) => a.replace('{input}', imagesDir).replace('{output}', outDir).replace('{cache}', cacheDir));
   const started = Date.now();
@@ -400,6 +403,7 @@ async function buildResult(scan, dir) {
   await rm(dir, { recursive: true, force: true });
   const out = await reconstruct(scan, dir);
   const result=out instanceof Uint8Array ? { glb: out } : out;
+  log('🔬 Control de calidad');
   result.quality=await controlCalidad(result.glb,scan,result.engineUsed||scan.engine);
   log('Control 3D · '+result.quality.triangles+' triángulos · '+(result.quality.warnings.join(' ')||'Sin alertas'));
   return result;

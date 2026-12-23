@@ -45,15 +45,85 @@ async function act(fn) {
 function thumb(s) {
   return s.poster && last?.server
     ? el('img', { class: 'thumb', src: last.server + s.poster, alt: '', loading: 'lazy' })
-    : el('div', { class: 'thumb' });
+    : el('div', { class: 'thumb', 'aria-hidden':'true', text:s.dishName?.trim().charAt(0).toUpperCase()||'3D' });
+}
+
+const metrics=['cpu','gpu','ram'].map(key=>{
+  const node=el('article',{class:'metric'});
+  const val=el('output',{'aria-label':key.toUpperCase()}), caption=el('small'), fill=el('i');
+  const graph=document.createElementNS('http://www.w3.org/2000/svg','svg');
+  graph.setAttribute('viewBox','0 0 160 52');
+  graph.setAttribute('aria-hidden','true');
+  const path=document.createElementNS(graph.namespaceURI,'polyline');
+  path.setAttribute('fill','none');path.setAttribute('stroke','currentColor');
+  path.setAttribute('stroke-width','2.4');path.setAttribute('stroke-linejoin','round');
+  graph.append(path);
+  node.append(el('b',{text:key.toUpperCase()}),val,graph,caption,el('div',{class:'track'},fill));
+  $('metrics').append(node);
+  let lastAt;
+  const points=[];
+  return hw=>{
+    const n=hw[key],known=Number.isFinite(n);
+    const at=key==='gpu'?hw.gpuAt:hw.at;
+    if(lastAt===at && val.textContent)return;
+    lastAt=at;
+    val.textContent=known?n+' %':'—';
+    caption.textContent=key==='cpu'?'Uso del procesador':key==='gpu'?hw.source:
+      known?hw.used.toLocaleString('es-ES')+' de '+hw.total.toLocaleString('es-ES')+' GiB':'Consultando memoria';
+    fill.style.width=(known?n:0)+'%';
+    if(!known)points.length=0;
+    else points.push(n);
+    if(points.length>32)points.shift();
+    path.setAttribute('points',points.map((v,j)=>[160*j/Math.max(1,points.length-1),50-v*.48].join(',')).join(' '));
+  };
+});
+const fases=['Descarga','Selección','Geometría','Acabado','Control'];
+const reloj=s=>Math.floor(s/60)+' min '+String(s%60).padStart(2,'0')+' s';
+let activeKey;
+function progreso(cur,st){
+  const key=cur?cur.scan.id+'-'+cur.startedAt:'idle';
+  if(key!==activeKey){
+    activeKey=key;
+    $('current').replaceChildren(
+      el('div',{class:'row'},el('strong',{id:'tool'}),el('button',{class:'btn ghost small',text:'Ver registro',hidden:!cur,onclick:()=>openLog(cur)})),
+      el('div',{class:'head'},el('div',{},el('h3',{id:'product'}),el('p',{id:'step',class:'step'})),
+        el('div',{class:'eta'},el('b',{id:'eta'}),el('span',{id:'elapsed'}))),
+      el('div',{class:'bar',role:'progressbar','aria-label':'Avance estimado',id:'progress',hidden:!cur},el('span',{id:'fill'})),
+      el('div',{class:'stages'},fases.map((text,i)=>el('div',{class:'stage'},el('i',{text:String(i+1)}),text))));
+  }
+  $('tool').textContent=cur?(cur.tool||KIND[cur.scan.engine])+' · '+cur.scan.frames+' fotos':'Producción';
+  $('product').textContent=cur?cur.scan.dishName:!st.online?'Esperando conexión':st.problem?'Revisa el motor':'Sin trabajos en curso';
+  $('step').textContent=cur?cur.step:st.settings.auto?'La siguiente captura se procesará automáticamente.':'Elige una petición o activa la cola automática en Ajustes.';
+  const pct=Math.round((cur?.pct||0)*100);
+  $('progress').setAttribute('aria-valuenow',pct);
+  $('fill').style.width=pct+'%';
+  const t=cur?.timing;
+  $('eta').textContent=!cur?'':cur.state==='publicando'?'Publicando':pct+' % · '+(t?.remaining==null?'Recalculando tiempo':'≈ '+mins(t.remaining)+' restantes');
+  $('elapsed').textContent=t?reloj(t.elapsed)+' transcurridos · '+(t.learned?'según historial':'estimación inicial'):'';
+  const stage=cur?.stage??-1;
+  for(const [i,n] of [...$('current').querySelectorAll('.stage')].entries()){
+    n.className='stage'+(i<stage?' done':i===stage?' active':'');
+    n.firstChild.textContent=i<stage?'✓':String(i+1);
+  }
+}
+
+function scorecard(job){
+  const r=job.rating;
+  if(!r)return el('p',{class:'muted',text:'Sin mediciones suficientes para puntuar.'});
+  return el('details',{class:'rating'+(job.result.quality.review?' warn':'')},
+    el('summary',{},'Calidad técnica · ',el('b',{text:r.score+' / 100'})),
+    r.parts.map(([title,n,max])=>el('div',{class:'row'},title,el('strong',{text:n+' / '+max}))),
+    el('p',{text:'Estimación técnica del archivo. Comprueba la semejanza y la escala antes de publicar.'}));
 }
 
 function renderStatus(st) {
+  metrics.forEach(render=>render(st.hardware||{}));
+  $('machine').textContent=st.machine+' · '+st.engines+' · v'+st.version;
   const s = $('status');
   s.replaceChildren(
     el('span', { class: `pill ${st.online ? 'ok' : 'bad'}`, text: st.online ? `Conectado a ${new URL(st.server).host}` : 'Sin conexión con Gastro IQ' }),
     el('span', { class: `pill ${st.current ? 'busy' : 'ok'}`, text: st.current ? 'Procesando' : 'En espera' }),
-    el('span', { text: `Motores: ${st.engines} · ${st.machine} · v${st.version}` }),
+    el('span',{class:'pill',text:st.settings.auto?'Cola automática':'Cola manual'}),
   );
   $('updates').checked = st.settings.updates;
   $('checkUpdate').disabled = !st.settings.updates;
@@ -68,17 +138,10 @@ function renderStatus(st) {
 function renderPending(st) {
   const own = new Map(st.jobs.map((j) => [j.scan.id, j]));
   const cur = st.current ? own.get(st.current) : null;
-  $('current').replaceChildren(...(cur ? [el('div', { class: 'job' },
-    el('div', { class: 'row' },
-      el('div', {}, el('span', { class: `tag ${cur.scan.engine === 'real' ? '' : 'ia'}`, text: KIND[cur.scan.engine] }), el('strong', { text: cur.scan.dishName })),
-      el('button', { class: 'btn ghost small', type: 'button', text: 'Ver registro', onclick: () => openLog(cur) })),
-    el('div', { class: `bar ${cur.pct ? '' : 'indet'}` }, Object.assign(el('span'), { style: `width:${Math.round((cur.pct || 0) * 100)}%` })),
-    el('div', { class: 'step', text: `${cur.step || 'Procesando'} · empezó ${ago(cur.startedAt)} · ${estimate(cur.scan)}` }),
-  )] : []));
-
+  progreso(cur && ['procesando','publicando'].includes(cur.state)?cur:null,st);
   const pend = st.queue.pending.filter((s) => !own.has(s.id));
   $('pendingCount').textContent = pend.length ? `(${pend.length})` : '';
-  $('pendingEmpty').hidden = pend.length > 0 || !!cur;
+  $('pendingEmpty').hidden = pend.length > 0;
   $('all').hidden = pend.length < 2;
   $('pending').replaceChildren(...pend.map((s) => {
     const queued = st.wanted.includes(s.id);
@@ -97,7 +160,7 @@ function renderPending(st) {
 
 let reviewKey = '';
 function renderReview(st) {
-  const list = st.jobs.filter((j) => j.state !== 'procesando' || j.scan.id !== st.current).filter((j) => j.state !== 'procesando');
+  const list = st.jobs.filter(j=>j.state!=='procesando' && j.state!=='publicando');
   $('reviewCount').textContent = list.length ? `(${list.length})` : '';
   $('reviewEmpty').hidden = list.length > 0;
   const key = list.map((j) => `${j.scan.id}:${j.state}:${j.seconds}:${j.result?.sizeMB}`).join('|');
@@ -112,7 +175,7 @@ function renderReview(st) {
     const initial=j.scan.bottle ? 72 : Math.round(Math.min(63,41+36*ratio));
     const viewer = ready
       ? el('model-viewer', { src: `/api/trabajos/${id}/modelo.glb?v=${j.seconds}`, 'camera-controls': true, 'auto-rotate': true, 'min-camera-orbit': 'auto 5deg auto', 'camera-orbit': '30deg '+initial+'deg auto', 'max-camera-orbit': j.scan.bottle?'auto 89deg auto':'auto 75deg auto', 'shadow-softness':j.scan.bottle?'.72':'.6', 'disable-pan': true, 'shadow-intensity': '1', 'environment-image': 'neutral', exposure: '1', 'interaction-prompt': 'none', alt: `Modelo 3D de ${j.scan.dishName}` })
-      : el('div', { class: 'thumb', style: 'width:100%;height:360px;border-radius:0' });
+      : el('div',{class:'empty',text:'Sin vista previa'});
     return el('article', { class: 'review' }, viewer,
       el('div', { class: 'info' },
         el('h3', { text: j.scan.dishName }),
@@ -121,6 +184,7 @@ function renderReview(st) {
           el('dt', { text: 'Fotos' }), el('dd', { text: String(j.scan.frames) }),
           el('dt', { text: 'Tamaño' }), el('dd', { text: `${j.scan.widthCm} cm de ancho${j.result ? ` · ${j.result.sizeMB} MB` : ''}` }),
           el('dt', { text: 'Tiempo' }), el('dd', { text: mins(j.seconds) || '—' })),
+        ready ? scorecard(j) : null,
         ready && quality ? el('p',{class:quality.review?'note bad':'note', text:
           'Control 3D · '+quality.triangles+' triángulos · '+(quality.review?'Revisión manual. '+quality.warnings.join(' '):'Sin alertas automáticas.')}) : null,
         fallback ? el('p', { class: 'note', text: 'Con estas fotos no salió el 3D real; este modelo es de IA y la carta lo indicará. Si no te convence, descártalo y vuelve a escanear.' }) : null,
@@ -128,7 +192,7 @@ function renderReview(st) {
         el('div', { class: 'actions' },
           ready ? el('button', { class: 'btn accent', type: 'button', text: 'Publicar en la carta', onclick: () => act(() => post(`/api/trabajos/${id}/publicar`)) }) : null,
           j.state === 'error' ? el('button', { class: 'btn accent', type: 'button', text: 'Reintentar', onclick: () => act(() => post(`/api/trabajos/${id}/reintentar`)) }) : null,
-          (ready || j.state === 'error') && j.scan.engine === 'real' && j.result?.engineUsed !== 'ia' ? el('button', { class: 'btn light', type: 'button', text: 'Repetir con IA', onclick: () => act(() => post(`/api/trabajos/${id}/repetir-ia`)) }) : null,
+          (ready || j.state === 'error') && !j.scan.bottle && j.scan.engine === 'real' && j.result?.engineUsed !== 'ia' ? el('button', { class: 'btn light', type: 'button', text: 'Repetir con IA', onclick: () => act(() => post(`/api/trabajos/${id}/repetir-ia`)) }) : null,
           el('button', { class: 'btn light', type: 'button', text: 'Devolver a la cola', title: 'Lo deja pendiente para más tarde', onclick: () => act(() => post(`/api/trabajos/${id}/liberar`)) }),
           el('button', { class: 'btn ghost', type: 'button', text: 'Descartar', title: 'El panel pedirá volver a escanear el plato', onclick: () => confirm(`¿Descartar el 3D de «${j.scan.dishName}»? En el panel se pedirá escanearlo de nuevo.`) && act(() => post(`/api/trabajos/${id}/descartar`)) }),
           j.logLines ? el('button', { class: 'btn ghost small', type: 'button', text: 'Registro', onclick: () => openLog(j) }) : null)));
@@ -140,10 +204,11 @@ function renderRecent(st) {
   $('recent').replaceChildren(...(rows.length ? rows.map((s) => el('tr', {},
     el('td', { text: s.dishName }),
     el('td', { text: KIND[s.engine] || s.engine }),
+    el('td',{text:s.quality==null?'—':s.quality+' / 100'}),
     s.status === 'listo'
       ? el('td', { class: 'res-ok', text: 'Publicado' })
       : el('td', { class: 'err' }, el('span', { class: 'res-bad', text: 'Fallido · ' }), s.error || ''),
-    el('td', { text: ago(s.updatedAt) }))) : [el('tr', {}, el('td', { colspan: '4', class: 'empty', text: 'Sin actividad en los últimos 7 días.' }))]));
+    el('td', { text: ago(s.updatedAt) }))) : [el('tr', {}, el('td', { colspan: '5', class: 'empty', text: 'Sin actividad en los últimos 7 días.' }))]));
 }
 
 async function openLog(job) {
@@ -165,14 +230,18 @@ async function openLog(job) {
 async function refresh() {
   try {
     const st = await (await fetch('/api/estado')).json();
+    if($('alert').dataset.network){flash('');delete $('alert').dataset.network;}
     if(last && last.version !== st.version){ location.reload(); return; }
     last = st;
     renderStatus(st); renderPending(st); renderReview(st); renderRecent(st);
   } catch {
+    $('alert').dataset.network='1';
     flash('El motor 3D no responde. Vuelve a abrir «Gastro IQ Motor» desde el escritorio.');
   }
 }
 
+$('configure').onclick=()=>$('settings').showModal();
+$('closeSettings').onclick=()=>$('settings').close();
 $('updates').addEventListener('change', e => act(()=>post('/api/ajustes',{updates:e.target.checked})));
 $('checkUpdate').addEventListener('click',()=>act(()=>post('/api/actualizar')));
 $('auto').addEventListener('change', (e) => act(() => post('/api/ajustes', { auto: e.target.checked })));

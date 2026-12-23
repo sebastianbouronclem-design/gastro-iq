@@ -2,6 +2,14 @@
 
 **Versión:** v0.02 (en curso, 15-12-2026) · **Fase actual:** 0 — Laboratorio 3D y AR · **Coste acumulado:** 0 €
 
+## Motor 0.13.0 · 22 de diciembre de 2026
+
+- Centro de producción de escritorio claro, adaptable a la ventana, con animaciones que respetan el movimiento reducido. Ajustes reúne cola automática, publicación, actualización y apagado. Estilos en app/index.html para mantener el paquete de 13 archivos.
+- Monitor local del sistema. CPU y RAM cada dos segundos, GPU NVIDIA por nvidia-smi o motor más ocupado de Windows por CIM. Sin contador se muestra un guion y se vuelve a intentar. No se envían métricas de hardware a la carta.
+- Cinco etapas con porcentajes estimados por hitos. El tiempo restante combina duración y avance, con referencia inicial de 15 min para fotogrametría, 1 para IA y 30 para Meshroom. Cuando hay historial local publicado del mismo tipo, perfil y cantidad similar de fotos, se usa su mediana. Si se supera el plazo, se recalcula según el último hito.
+- Puntuación técnica orientativa de 0 a 100. Geometría 45, textura 35, proporción de botella o método de plato 10 y peso móvil 10. Para bordes no comprobados se asigna crédito parcial. No se altera la política de revisión ni se mide la fidelidad visual al original. Historial con nota si queda registro local.
+- 25 pruebas Node y comprobación local del actualizador desde 0.12.0. Interfaz probada con Chromium y cola simulada a 1280, 1024, 768 y 390 px. Falta validar la telemetría Windows, el tiempo de trabajos reales y la actualización en el portátil del propietario.
+
 ## Carta y panel · perfiles y escala · 22 de diciembre de 2026
 
 - Antes de grabar o importar se selecciona Plato de comida o Botella. La elección determina las medidas, el recorrido, el análisis del vídeo y la ruta del motor. La opción de botella sigue limitada a envases de sección circular. La versión del motor local continúa en 0.12.0.
