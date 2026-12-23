@@ -167,7 +167,7 @@ async function workerCan(engine) {
 const engineFor = async (frames) => (frames >= REAL_MIN_FRAMES && await workerCan('real') ? 'real' : 'ia');
 
 export const DEFAULT_PLATE_CM = 26; // plato llano normal: se usa si no se indica tamaño (se puede cambiar al editar)
-export const MAX_PHOTO_FRAMES = 60; // un vídeo da ~48 fotogramas; con 20 o más se hace fotogrametría
+export const MAX_PHOTO_FRAMES = 108; // tres alturas de 36 vistas
 
 /**
  * 3D desde fotos o vídeo (IA en el ordenador del propietario). Sin medidas obligatorias.

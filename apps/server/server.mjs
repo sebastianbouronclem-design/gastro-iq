@@ -20,7 +20,7 @@ import {
 import { recordEvent, stats, saveFeedback, listFeedback } from './lib/insights.mjs';
 import {usageRoutes,overview,recordRun} from './lib/usage.mjs';
 import {fleetClaim,fleetQueue,bindJob} from './lib/fleet.mjs';
-import { createWorkerToken, revokeWorkerToken, workerInfo, requireWorker, heartbeat, framesZip, submitResult, failScan, cancelScan, keepScan, releaseScan, startPhotoScan, MAX_PHOTO_FRAMES, startCapture, addCaptureFrames, finishCapture, cancelCapture } from './lib/worker.mjs';
+import { createWorkerToken, revokeWorkerToken, workerInfo, requireWorker, heartbeat, framesZip, submitResult, failScan, cancelScan, keepScan, releaseScan, startPhotoScan, startCapture, addCaptureFrames, finishCapture, cancelCapture } from './lib/worker.mjs';
 import { reorientDish } from './lib/dishes.mjs';
 import { configureI18n, languageSettings, saveLanguageSettings, translateMissing, saveCategoryTranslations, exchangeRates } from './lib/i18n.mjs';
 import { designInfo, saveTheme, saveLogo, deleteLogo, currentThemeCss } from './lib/design.mjs';
@@ -113,7 +113,7 @@ export async function createApp(env = process.env) {
   // ---------- Público ----------
   site.get('/healthz', wrap(async (req, res) => {
     await q('SELECT 1');
-    res.json({ ok: true, version:'0.14.0' });
+    res.json({ ok: true, version:'0.15.0' });
   }));
 
   const sendMenu = wrap(async (req, res) => {
@@ -308,12 +308,12 @@ export async function createApp(env = process.env) {
   // 3D desde una foto, varias o fotogramas de un vídeo (campo «fotos», hasta 60, en tandas de 3 a un máximo de 4096 px).
   const fotosUpload = multer({
     storage: multer.memoryStorage(),
-    limits: { fileSize: 12 * 1024 * 1024, files: MAX_PHOTO_FRAMES, fields: 10, fieldSize: 1024 },
-  }).array('fotos', MAX_PHOTO_FRAMES); // una sola petición (fotos sueltas) o tandas de la captura
+    limits: { fileSize: 12 * 1024 * 1024, files: 60, fields: 10, fieldSize: 1024 },
+  }).array('fotos', 60); // una sola petición (fotos sueltas) o tandas de la captura
   const withFotos = (req, res, next) => fotosUpload(req, res, (err) => {
     if (!err) return next();
     const msg = err.code === 'LIMIT_FILE_SIZE' ? 'Alguna foto es demasiado grande (máx. 12 MB)'
-      : err.code === 'LIMIT_FILE_COUNT' || err.code === 'LIMIT_UNEXPECTED_FILE' ? `Máximo ${MAX_PHOTO_FRAMES} fotos` : 'No se pudo leer la subida';
+      : err.code === 'LIMIT_FILE_COUNT' || err.code === 'LIMIT_UNEXPECTED_FILE' ? `Máximo 60 fotos por envío` : 'No se pudo leer la subida';
     res.status(413).json({ error: msg });
   });
   admin.post('/dishes/:id/scan-foto', json, withFotos, wrap(async (req, res) => {
