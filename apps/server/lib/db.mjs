@@ -51,6 +51,9 @@ export async function initDb(url){
       id bigserial PRIMARY KEY,slug text UNIQUE NOT NULL,name text NOT NULL,
       active boolean NOT NULL DEFAULT true, epoch integer NOT NULL DEFAULT 1,
       created_at timestamptz NOT NULL DEFAULT now());
+      ALTER TABLE public.giq_restaurants ADD COLUMN IF NOT EXISTS motor_hash text;
+      ALTER TABLE public.giq_restaurants ADD COLUMN IF NOT EXISTS qr_key uuid NOT NULL DEFAULT gen_random_uuid();
+      CREATE UNIQUE INDEX IF NOT EXISTS giq_restaurant_qr ON public.giq_restaurants(qr_key);
       SET LOCAL search_path TO public;`);
     await client.exec(schema);
   });

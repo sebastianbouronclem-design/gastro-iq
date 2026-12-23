@@ -122,3 +122,5 @@ CREATE TABLE IF NOT EXISTS mobile_models (
 );
 
 ALTER TABLE scans ADD COLUMN IF NOT EXISTS bottle boolean NOT NULL DEFAULT false;
+
+ALTER TABLE events ADD COLUMN IF NOT EXISTS via_qr boolean NOT NULL DEFAULT false;

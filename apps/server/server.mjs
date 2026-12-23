@@ -18,7 +18,8 @@ import {
   publicMenu, adminDishes, createDish, updateDish, deleteDish, setPublished, getSettings, saveSettings, seedIfEmpty,
 } from './lib/dishes.mjs';
 import { recordEvent, stats, saveFeedback, listFeedback } from './lib/insights.mjs';
-import { createWorkerToken, revokeWorkerToken, workerInfo, requireWorker, heartbeat, claimScan, framesZip, submitResult, failScan, cancelScan, workerQueue, keepScan, releaseScan, startPhotoScan, MAX_PHOTO_FRAMES, startCapture, addCaptureFrames, finishCapture, cancelCapture } from './lib/worker.mjs';
+import {fleetClaim,fleetQueue,bindJob} from './lib/fleet.mjs';
+import { createWorkerToken, revokeWorkerToken, workerInfo, requireWorker, heartbeat, framesZip, submitResult, failScan, cancelScan, keepScan, releaseScan, startPhotoScan, MAX_PHOTO_FRAMES, startCapture, addCaptureFrames, finishCapture, cancelCapture } from './lib/worker.mjs';
 import { reorientDish } from './lib/dishes.mjs';
 import { configureI18n, languageSettings, saveLanguageSettings, translateMissing, saveCategoryTranslations, exchangeRates } from './lib/i18n.mjs';
 import { designInfo, saveTheme, saveLogo, deleteLogo, currentThemeCss } from './lib/design.mjs';
@@ -76,6 +77,22 @@ export async function createApp(env = process.env) {
   };
 
   const site=express.Router();
+  // El QR apunta a una identidad permanente. La redirección se resuelve en cada visita.
+  const tableLabel=m=>typeof m==='string' && /^[a-zA-Z0-9_-]{1,10}$/.test(m)?m:'';
+  app.get('/q/:key',wrap(async(req,res)=>{
+    res.set('Cache-Control','no-store');
+    const key=req.params.key;
+    let path='/';
+    if(key!=='carta'){
+      if(!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(key))return res.sendStatus(404);
+      const row=await one('SELECT slug,active FROM public.giq_restaurants WHERE qr_key=$1',[key]);
+      if(!row)return res.sendStatus(404);
+      if(!row.active)return res.status(403).send('Restaurante no disponible.');
+      path='/r/'+row.slug+'/';
+    }
+    const mesa=tableLabel(req.query.mesa);
+    res.redirect(302,path+'?qr=1'+(mesa?'&mesa='+mesa:''));
+  }));
   app.use('/r/:slug',wrap(async(req,res,next)=>{
     const local=await resolveSite(req.params.slug);
     if(!local || req.baseUrl!=='/r/'+local.slug)return res.status(404).end();
@@ -164,20 +181,21 @@ export async function createApp(env = process.env) {
   workerRouter.use(rateLimit({ windowMs: 60_000, max: 120 }), requireWorker);
   workerRouter.post('/heartbeat', json, wrap(async (req, res) => res.json(await heartbeat(req.body))));
   workerRouter.post('/claim', json, wrap(async (req, res) => {
-    const scan = await claimScan(req.body?.engines, req.body?.scanId);
+    const scan = await fleetClaim(req);
     if (!scan) return res.status(204).end();
     res.json(scan);
   }));
-  workerRouter.get('/queue', wrap(async (req, res) => res.json(await workerQueue())));
-  workerRouter.post('/scans/:id/keep', wrap(async (req, res) => { await keepScan(Number(req.params.id)); res.json({ ok: true }); }));
-  workerRouter.post('/scans/:id/release', wrap(async (req, res) => { await releaseScan(Number(req.params.id)); res.json({ ok: true }); }));
+  workerRouter.get('/queue', wrap(async (req, res) => res.json(await fleetQueue(req))));
+  workerRouter.use('/scans/:id',wrap(bindJob));
+  workerRouter.post('/scans/:id/keep', wrap(async (req, res) => { await keepScan(req.scanId); res.json({ ok: true }); }));
+  workerRouter.post('/scans/:id/release', wrap(async (req, res) => { await releaseScan(req.scanId); res.json({ ok: true }); }));
   workerRouter.get('/scans/:id/frames.zip', wrap(async (req, res) => {
-    const zip = await framesZip(Number(req.params.id));
+    const zip = await framesZip(req.scanId);
     res.set({ 'Content-Type': 'application/zip', 'Cache-Control': 'no-store' });
     await pipeline(zip,res);
   }));
-  workerRouter.post('/scans/:id/result', withUpload, wrap(async (req, res) => res.json(await submitResult(Number(req.params.id), req.files?.model?.[0], req.body))));
-  workerRouter.post('/scans/:id/fail', json, wrap(async (req, res) => { await failScan(Number(req.params.id), req.body); res.json({ ok: true }); }));
+  workerRouter.post('/scans/:id/result', withUpload, wrap(async (req, res) => res.json(await submitResult(req.scanId, req.files?.model?.[0], req.body))));
+  workerRouter.post('/scans/:id/fail', json, wrap(async (req, res) => { await failScan(req.scanId, req.body); res.json({ ok: true }); }));
   site.use('/api/worker', workerRouter);
 
   // ---------- Panel ----------
@@ -325,13 +343,18 @@ export async function createApp(env = process.env) {
   admin.put('/settings', json, wrap(async (req, res) => res.json(await tx(()=>saveSettings(req.body)))));
   admin.get('/stats', wrap(async (req, res) => res.json(await stats(req.query.days))));
   admin.get('/feedback', wrap(async (req, res) => res.json(await listFeedback())));
+  const qrBase=req=>publicBase(req)+'/q/'+(restaurant()?.qr_key||'carta');
+  admin.get('/qr/link',(req,res)=>res.json({url:qrBase(req)}));
   admin.get('/qr', wrap(async (req, res) => {
-    const base = publicBase(req)+prefix();
-    const mesa = typeof req.query.mesa === 'string' && /^[\w-]{1,10}$/.test(req.query.mesa) ? req.query.mesa : '';
-    const url = mesa ? `${base}/?mesa=${encodeURIComponent(mesa)}` : `${base}/`;
-    const png = await QRCode.toBuffer(url, { errorCorrectionLevel: 'H', margin: 2, width: 1024 });
-    res.set({ 'Content-Type': 'image/png', 'Content-Disposition': `inline; filename="qr-${mesa ? `mesa-${mesa}` : 'carta'}.png"` });
-    res.send(png);
+    const mesa=tableLabel(req.query.mesa);
+    if(req.query.mesa!==undefined&&!mesa)return res.status(400).json({error:'Mesa no válida.'});
+    const url=qrBase(req)+(mesa?'?mesa='+mesa:'');
+    const options={errorCorrectionLevel:'H',margin:2,width:1024};
+    const svg=req.query.format==='svg';
+    const filename='qr-'+(restaurant()?.slug||'carta')+(mesa?'-mesa-'+mesa:'')+(svg?'.svg':'.png');
+    res.set({'Content-Disposition':'inline; filename="'+filename+'"','Cache-Control':'private, no-store'});
+    if(svg)return res.type('image/svg+xml').send(await QRCode.toString(url,{...options,type:'svg'}));
+    res.type('image/png').send(await QRCode.toBuffer(url,options));
   }));
   site.use('/api/admin', admin);
 

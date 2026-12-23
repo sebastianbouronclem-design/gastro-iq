@@ -1,4 +1,6 @@
 // El registro es de plataforma. Las consultas de negocio se ejecutan dentro del esquema del local.
+import {stats} from './insights.mjs';
+import {configureMotor} from './fleet.mjs';
 import {one,q,tx,inRestaurant,provision,restaurant} from './db.mjs';
 import {AuthError,normalizeEmail} from './auth.mjs';
 import {getSettings,saveSettings} from './dishes.mjs';
@@ -10,7 +12,7 @@ export function platformOwner(user,env){
 }
 export async function resolveSite(slug){
   if(!slugPattern.test(slug)||slug.length>48)return null;
-  return one('SELECT id,slug,active,epoch FROM public.giq_restaurants WHERE slug=$1',[slug]);
+  return one('SELECT id,slug,active,epoch,qr_key FROM public.giq_restaurants WHERE slug=$1',[slug]);
 }
 
 export function platformRoutes(admin,{env,auth,wrap,json,publicBase}){
@@ -23,8 +25,19 @@ export function platformRoutes(admin,{env,auth,wrap,json,publicBase}){
     const menu=publicBase(req)+'/r/'+site.slug+'/';
     return {menu,panel:menu+'panel/'};
   };
+  admin.get(path+'/:slug/stats',wrap(async(req,res)=>{
+    const site=await resolveSite(req.params.slug);
+    if(!site)throw new AuthError('Establecimiento desconocido.',404);
+    const report=await inRestaurant(site,()=>tx(()=>stats(req.query.days)));
+    res.json(report);
+  }));
+  admin.put(path+'/:slug/motor',json,wrap(async(req,res)=>{
+    res.json(await configureMotor(await resolveSite(req.params.slug),req.body?.enabled));
+  }));
   admin.get(path,wrap(async(req,res)=>{
-    const rows=await q('SELECT id,slug,active FROM public.giq_restaurants ORDER BY created_at DESC');
+    const rows=await q(`SELECT id,slug,active,motor_hash IS NOT NULL AS central,
+      COALESCE(motor_hash=(SELECT value FROM public.settings WHERE key='worker_token_hash'),false) AS connected
+      FROM public.giq_restaurants ORDER BY created_at DESC`);
     const restaurants=[];
     for(const site of rows){
       const urls=links(req,site);
@@ -32,9 +45,12 @@ export function platformRoutes(admin,{env,auth,wrap,json,publicBase}){
         const settings=await getSettings();
         const counts=await one(`SELECT
           (SELECT count(*)::int FROM dishes WHERE published) dishes,
+          (SELECT count(*)::int FROM scans WHERE status='en_cola') waiting,
+          (SELECT count(*)::int FROM events WHERE type='menu_open' AND created_at>now()-interval '30 days') opens,
+          (SELECT count(*)::int FROM events WHERE type='ar_click' AND created_at>now()-interval '30 days') clicks,
           (SELECT count(*)::int FROM users WHERE hash IS NOT NULL) members`);
         const owners=await q('SELECT id,email,hash IS NOT NULL AS activated FROM users WHERE is_owner ORDER BY id');
-        return {slug:site.slug,active:site.active,name:settings.name,...urls,...counts,owners};
+        return {slug:site.slug,active:site.active,central:site.central,connected:site.connected,name:settings.name,...urls,...counts,owners};
       })));
     }
     res.json({restaurants});
