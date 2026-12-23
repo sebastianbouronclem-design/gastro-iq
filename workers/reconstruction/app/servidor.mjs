@@ -11,13 +11,14 @@
  * Solo escucha en 127.0.0.1. Las acciones exigen la cabecera X-Gastro-App (otra web abierta en el
  * navegador no puede enviarla sin permiso CORS, que este servidor nunca da).
  */
-import { controlCalidad } from '../movil.mjs';
+import { promisify } from 'node:util';
+import { controlCalidad, puntuar } from '../movil.mjs';
 import http from 'node:http';
 import { readFile, writeFile, mkdir, rm, readdir, rename } from 'node:fs/promises';
 import { existsSync, createReadStream, statSync } from 'node:fs';
 import { join, dirname, extname } from 'node:path';
-import { spawn } from 'node:child_process';
-import { hostname } from 'node:os';
+import { spawn, execFile } from 'node:child_process';
+import { hostname, cpus, totalmem, freemem } from 'node:os';
 import { fileURLToPath } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -25,6 +26,104 @@ const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; ch
 const PUBLIC_FILES = new Set(['index.html', 'app.js', 'app.css', 'icono.png', 'vendor/model-viewer.min.js']);
 const KEEP_EVERY = 10 * 60_000; // el servidor devuelve a la cola lo reservado sin señales en 3 h
 const LOG_LINES = 600;
+
+const runFile=promisify(execFile);
+const bound=(v,lo,hi)=>Math.min(hi,Math.max(lo,v));
+
+export function cpuUsage(prev,next){
+  const delta=next.total-prev.total;
+  return delta>0?Math.round(bound(100*(1-(next.idle-prev.idle)/delta),0,100)):null;
+}
+function ticks(){
+  let total=0,idle=0;
+  for(const {times} of cpus()){
+    idle+=times.idle;
+    for(const t of Object.values(times))total+=t;
+  }
+  return {total,idle};
+}
+
+export function gpuReading(stdout){
+  const values=stdout.trim().split(/\r?\n/).filter(x=>/^\d+(\.\d+)?$/.test(x.trim())).map(Number).filter(x=>x<=100);
+  return values.length?Math.round(Math.max(...values)):null;
+}
+async function sampleGpu(){
+  const opts={windowsHide:true,timeout:4500,maxBuffer:65536};
+  try{
+    const {stdout}=await runFile('nvidia-smi',['--query-gpu=utilization.gpu','--format=csv,noheader,nounits'],opts);
+    const gpu=gpuReading(stdout);
+    if(gpu!==null)return {gpu,source:'NVIDIA · GPU más activa'};
+  }catch{/* Sin NVIDIA o controlador no disponible. */}
+  if(process.platform==='win32'){
+    // Sumar los procesos de cada motor físico antes de elegir el más ocupado.
+    const script=`$ErrorActionPreference='Stop'
+      $loads=@{}
+      Get-CimInstance Win32_PerfFormattedData_GPUPerformanceCounters_GPUEngine | ForEach-Object {
+        $key=$_.Name -replace '^pid_[0-9]+_', ''
+        $loads[$key]+=[double]$_.UtilizationPercentage
+      }
+      if($loads.Count){[int][math]::Min(100.0,[double](($loads.Values | Measure-Object -Maximum).Maximum))}`;
+    try{
+      const {stdout}=await runFile('powershell.exe',['-NoProfile','-NonInteractive','-Command',script],opts);
+      const gpu=gpuReading(stdout);
+      if(gpu!==null)return {gpu,source:'Windows · motor más activo'};
+    }catch{/* Contadores WDDM no disponibles. */}
+  }
+  return {gpu:null,source:'Sin lectura de GPU'};
+}
+function monitor(){
+  let prev=ticks(),nextGpu=0,busy=false,hardware={cpu:null,gpu:null,source:'Consultando GPU'};
+  function sample(){
+    const now=Date.now(),next=ticks(),total=totalmem(),used=total-freemem();
+    Object.assign(hardware,{cpu:cpuUsage(prev,next),ram:Math.round(used/total*100),
+      used:Math.round(used*10/2**30)/10,total:Math.round(total*10/2**30)/10,at:now});
+    prev=next;
+    if(!busy && now>=nextGpu){
+      busy=true;
+      sampleGpu().then(data=>{
+        Object.assign(hardware,data,{gpuAt:Date.now()});
+        nextGpu=Date.now()+(data.gpu===null?60000:data.source.startsWith('Windows')?10000:3000);
+      }).finally(()=>{busy=false});
+    }
+  }
+  sample();
+  const timer=setInterval(sample,2000);
+  timer.unref();
+  return {hardware,stop:()=>clearInterval(timer)};
+}
+
+// Hitos reales del proceso. El porcentaje es una estimación ponderada de trabajo.
+export function etapa(line){
+  const s=line.replace(/^\d{1,2}:\d\d:\d\d\s+/,'').trim();
+  const step=/^(?:📐|✂)\s*(\d)\/(3|8) (.+?)(?:…)?$/.exec(s);
+  if(step){
+    const n=Number(step[1]),rs=step[2]==='3';
+    const pct=(rs?[.14,.73,.89]:[.14,.20,.26,.32,.38,.65,.72,.79])[n-1];
+    if(pct!==undefined)return {step:step[3],pct,stage:pct<.73?2:3,tool:rs?'RealityScan':'COLMAP'};
+  }
+  if(/^⬇/.test(s))return {step:'Descargando fotos',pct:.02,stage:0};
+  if(/^🔎/.test(s))return {step:'Seleccionando las tomas más nítidas',pct:.08,stage:1};
+  if(/^🤖/.test(s))return {step:'Reconstruyendo con IA',pct:.19,stage:2,tool:'TripoSR'};
+  if(/^🧩/.test(s))return {step:'Reconstruyendo con Meshroom',pct:.14,stage:2,tool:'Meshroom'};
+  if(/^✂/.test(s))return {step:s.slice(1).replace(/…$/,'').trim(),stage:/enderezando/.test(s)?3:2,pct:/enderezando/.test(s)?.89:.69};
+  if(/^📦 Optimizando/.test(s))return {step:'Optimizando el modelo móvil',stage:3,pct:.92};
+  if(/^🔬/.test(s))return {step:'Comprobando geometría y textura',stage:4,pct:.97};
+  if(/^⬆/.test(s))return {step:'Publicando en la carta',stage:4,pct:.99};
+  return null;
+}
+export function estimacion(job,history,now=Date.now()){
+  const elapsed=Math.max(0,Math.floor((now-Date.parse(job.startedAt))/1000));
+  const kind=job.tool==='TripoSR'?'ia':job.scan.engine;
+  const times=history.filter(h=>h.engine===kind && h.bottle===!!job.scan.bottle &&
+    h.seconds>0 && Math.abs(h.frames-job.scan.frames)<=Math.max(2,job.scan.frames*.35))
+    .map(h=>h.seconds).sort((a,b)=>a-b);
+  const base=times.length?times[Math.floor(times.length/2)]:({real:900,ia:60,local:1800}[kind]||900);
+  const remaining=Math.max(0,base-elapsed);
+  // Si se supera la referencia, ajustar el ritmo al último hito observado.
+  const timed=elapsed>base ? (job.pct>.05 ? Math.ceil(elapsed*(1-job.pct)/job.pct) : null)
+    : Math.max(1,Math.round(.65*remaining+.35*base*(1-job.pct)));
+  return {elapsed,remaining:timed,learned:times.length};
+}
 
 export async function startApp(ctx) {
   const { cfg, api, log } = ctx;
@@ -36,6 +135,22 @@ export async function startApp(ctx) {
 
   /** Trabajos de este ordenador: id → { scan, state, step, pct, startedAt, seconds, log[], result, error } */
   const jobs = new Map();
+  const {hardware,stop}=monitor();
+  const history=[];
+  function remember(job){
+    const result=job.result,scan=job.scan;
+    if(!result || !scan || history.some(h=>h.id===scan.id))return;
+    history.unshift({id:scan.id,engine:result.engineUsed||scan.engine,bottle:!!scan.bottle,
+      frames:scan.frames,seconds:job.seconds,quality:puntuar(result.quality,scan,result.engineUsed,result.sizeMB)?.score});
+    history.splice(32);
+  }
+  const folder=join(base,'historial');
+  for(const name of (await readdir(folder).catch(()=>[])).slice(-8)){
+    try{
+      const saved=JSON.parse(await readFile(join(folder,name,'estado.json'),'utf8'));
+      if(saved.resultado==='publicado')remember(saved);
+    }catch{/* No hay datos de este trabajo anterior. */}
+  }
   const wanted = [];          // ids que el propietario pidió procesar, en orden
   let current = null;          // id en proceso (uno a la vez: la GPU es una)
   let queue = { pending: [], processing: [], recent: [] };
@@ -68,14 +183,9 @@ export async function startApp(ctx) {
     if (!job) return;
     job.log.push(line);
     if (job.log.length > LOG_LINES) job.log.splice(0, job.log.length - LOG_LINES);
-    // Paso actual y porcentaje aproximado
-    const clean = line.replace(/^\S+\s+/, '');
-    const step = /(\d)\/8 ([^…]+)/.exec(clean);
-    if (step) { job.step = step[2].trim(); job.pct = Math.max(job.pct, (Number(step[1]) - 1) / 8); }
-    else if (/^⬇/.test(clean)) { job.step = 'Descargando las fotos'; job.pct = Math.max(job.pct, 0.03); }
-    else if (/^✂/.test(clean)) { job.step = clean.replace(/^✂\s*/, '').replace(/…$/, ''); }
-    else if (/\[ia\]/.test(clean) && job.scan.engine === 'ia') { job.step = clean.replace(/^.*\[ia\]\s*/, ''); job.pct = Math.min(0.9, job.pct + 0.15); }
-    else if (/^\s*│/.test(clean)) { /* salida de COLMAP o de la IA: solo al registro */ }
+    const phase=etapa(line);
+    if(phase && job.state==='procesando')Object.assign(job,phase);
+
   });
 
   async function refreshQueue() {
@@ -102,7 +212,7 @@ export async function startApp(ctx) {
         job = { scan, state: 'procesando', step: 'Empezando', pct: 0, log: [], result: null, error: null };
         jobs.set(id, job);
       }
-      Object.assign(job, { state: 'procesando', step: 'Empezando', pct: 0, startedAt: new Date().toISOString(), error: null });
+      Object.assign(job, { state: 'procesando', step: 'Empezando', stage:0, tool:null, pct: 0, startedAt: new Date().toISOString(), error: null });
       await mkdir(jobDir(id), { recursive: true });
       await save(job);
       const t0 = Date.now();
@@ -163,6 +273,7 @@ export async function startApp(ctx) {
     try {
       const glb = await readFile(glbFile(id));
       await ctx.publish(job.scan, { glb, bestFrame: job.result.bestFrame, engineUsed: job.result.engineUsed });
+      remember(job);
       await keepCopy(job, 'publicado');
       jobs.delete(id);
       await rm(jobDir(id), { recursive: true, force: true });
@@ -177,9 +288,10 @@ export async function startApp(ctx) {
   async function retryWithAi(id) {
     const job = jobs.get(id);
     if (!job || !['revision', 'error'].includes(job.state)) throw new Error('Ese trabajo no se puede repetir ahora');
+    if (job.scan.bottle)throw new Error('La botella requiere fotogrametría.');
     if (current) throw new Error('Espera a que termine el trabajo en proceso');
     current = id;
-    Object.assign(job, { state: 'procesando', step: 'Repitiendo con IA', pct: 0.3, error: null });
+    Object.assign(job, { state: 'procesando', step: 'Repitiendo con IA', startedAt:new Date().toISOString(), tool:'TripoSR',stage:2,pct:.19, error: null });
     const t0 = Date.now();
     try {
       await finishBuild(job, await ctx.aiFromJob(join(jobDir(id), 'proceso')), t0);
@@ -270,9 +382,11 @@ export async function startApp(ctx) {
   const state = () => ({
     version: ctx.version, machine: hostname(), server: cfg.url, online, lastContact, lastError,
     problem: ctx.problem(), engines: ctx.engineLabel(), canReal: ctx.engines.includes('real'), canIa: ctx.engines.includes('ia'),
-    settings, current, wanted, updateStatus,
-    queue,
-    jobs: [...jobs.values()].map(({ log: l, ...j }) => ({ ...j, logLines: l?.length || 0 })),
+    settings, current, wanted, updateStatus, hardware,
+    queue:{...queue,recent:queue.recent.map(row=>({...row,quality:history.find(h=>h.id===Number(row.id))?.quality}))},
+    jobs: [...jobs.values()].map(({ log: l, ...j }) => ({ ...j, logLines:l?.length||0,
+      timing:j.state==='procesando'?estimacion(j,history):null,
+      rating:j.result?puntuar(j.result.quality,j.scan,j.result.engineUsed,j.result.sizeMB):null })),
   });
 
   const server = http.createServer(async (req, res) => {
@@ -374,6 +488,7 @@ export async function startApp(ctx) {
     server.listen(ctx.port, '127.0.0.1', ok);
   });
   log(`App del motor 3D en http://127.0.0.1:${ctx.port}/`);
+  server.once('close',stop);
   notify({ready:ctx.version,enabled:settings.updates});
   loop();
   open();

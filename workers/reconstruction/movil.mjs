@@ -150,5 +150,22 @@ export async function controlCalidad(glb,scan,engine){
   }
   if(detail!==null && detail<1.2)warnings.push('Textura con poco contraste. Comprueba el enfoque.');
   if(clipped>.28)warnings.push('Muchas zonas blancas. Comprueba la luz y los reflejos.');
-  return {warnings,triangles,detail,clipped,openRatio,irregular,estimatedCm,review:warnings.length>0};
+  return {edgesChecked:engine==='real' && root.listMeshes().length===1 && root.listMeshes()[0].listPrimitives().length===1,warnings,triangles,detail,clipped,openRatio,irregular,estimatedCm,review:warnings.length>0};
+}
+
+// Indicador técnico, no una comparación perceptual con el plato original.
+// No altera las reglas de publicación ni anula advertencias.
+export function puntuar(q,scan,engine,sizeMB){
+  if(!q || !Number.isFinite(q.triangles))return null;
+  const clamp=x=>Math.max(0,Math.min(1,x));
+  const geometry=Math.round(15*clamp(q.triangles/2500)+
+    (q.edgesChecked===false?10:20*(1-clamp(q.openRatio)))+
+    (q.edgesChecked===false?5:10*(1-clamp(q.irregular/.02))));
+  const texture=q.detail==null?0:Math.round(25*clamp(q.detail/5)+10*(1-clamp(q.clipped/.4)));
+  const scale=scan.bottle ? (scan.heightCm>0?Math.round(10*(1-clamp(Math.abs(q.estimatedCm/scan.heightCm-1)/.08))):0)
+    : (scan.engine==='real' && engine==='ia'?0:10);
+  const mobile=sizeMB>0?Math.round(10*clamp((6-sizeMB)/3)):0;
+  const parts=[['Geometría',geometry,45],['Textura',texture,35],[scan.bottle?'Proporción':'Método solicitado',scale,10],['Peso móvil',mobile,10]];
+  if(!parts.every(([,value])=>Number.isFinite(value)))return null;
+  return {score:parts.reduce((n,[,value])=>n+value,0),parts};
 }
