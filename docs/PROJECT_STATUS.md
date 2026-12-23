@@ -2,6 +2,13 @@
 
 **Versión:** v0.02 (en curso, 15-12-2026) · **Fase actual:** 0 — Laboratorio 3D y AR · **Coste acumulado:** 0 €
 
+## Motor 0.12.0 y captura asistida · 22 de diciembre de 2026
+
+- El GLB publicado del Amareto tiene dos componentes con un intervalo vertical vacío de 19,46 mm a escala de ficha (30 × 86 cm). Sin el vídeo original no se atribuye a una causa concreta. El control de botella detecta el corte antes de exportar, incluso con islas UV. No se ha modificado la carta de datos ni se ha reconstruido la parte ausente.
+- Captura con zona óptica ajustada al visor, ángulo, progreso, tramo pendiente y avisos de exposición, reflejos y detalle por franjas. Son indicios visuales, no segmentación semántica. Sin sensores se mantiene la captura temporal. Medidas en mm o cm con vista previa en cm. En vídeos importados se ahorra la tercera búsqueda cuando la segunda candidata es distinta, suficientemente nítida y sin alertas.
+- La selección del motor procesa hasta tres archivos en paralelo y conserva orden e índices. Mediana local de tres ejecuciones con 60 JPEG 3840 × 2160 de prueba generados con dos texturas repetidas, 1295 ms antes y 478 ms después, 51 imágenes seleccionadas. No mide la fotogrametría ni el tiempo total en el portátil.
+- Carta con imágenes grandes, categorías con conteo, dos columnas en escritorio y transiciones que respetan la reducción de movimiento. Pruebas locales de Chromium en 320, 390 y 1024 px y cámara simulada de 3840 × 2160 para plato y botella. 34 pruebas Python, 32 del motor y visor, 25 de servidor. Pendiente prueba física con brújula, vidrio, iluminación variable y tiempos de RealityScan o COLMAP.
+
 ## Motor 0.11.0 · 22 de diciembre de 2026
 
 - Ajuste del borde por sectores y separación de mesa en platos texturizados con suficiente evidencia. Si hay dudas, se mantiene la vía anterior. Las botellas se excluyen del recorte.

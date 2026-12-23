@@ -91,3 +91,54 @@ export function mejorVista(frames,history) {
   const threshold=(scores[Math.floor(scores.length/2)]||0)*.55;
   return valid.filter(f=>f.score>=threshold).sort((a,b)=>b.score-a.score)[0];
 }
+
+// Coordenadas del retículo en el vídeo original (object-fit: cover).
+export function regionGuia(w,h,vw,vh,bottle){
+  const scale=Math.max(vw/w,vh/h);
+  const a=(bottle?Math.min(.41*vw,.29*vh):Math.min(.62*vw,.46*vh))/scale;
+  const b=bottle ? .62*vh/scale : a;
+  return [(w-a)/2,h/2-.05*vh/scale-b/2,a,b];
+}
+
+// Estimación óptica por franjas. Una superficie lisa no implica que falte una pieza.
+export function diagnostico(rgba,side,bottle){
+  const bands=['Tapón','Etiqueta','Base'];
+  const zones=[0,1,2].map(()=>({n:0,light:0,white:0,edges:0}));
+  for(let y=1;y<side-1;y+=2)for(let x=1;x<side-1;x+=2){
+    const i=4*(y*side+x), g=rgba[i+1];
+    const zone=zones[Math.floor(3*y/side)];
+    zone.n++;
+    zone.light+=(rgba[i]+2*g+rgba[i+2])/4;
+    if(Math.min(rgba[i],g,rgba[i+2])>246)zone.white++;
+    if(Math.abs(g-rgba[i-3])+Math.abs(g-rgba[i+1-side*4])>15)zone.edges++;
+  }
+  const total=zones.reduce((s,z)=>s+z.n,0);
+  const mean=zones.reduce((s,z)=>s+z.light,0)/total;
+  const glare=Math.max(...zones.map(z=>z.white/z.n));
+  const weak=zones.findIndex(z=>z.edges/z.n<.012);
+  const alert=mean<35?'Más luz':mean>232?'Baja la exposición':glare>.24?'Evita reflejos':
+    bottle && weak>=0?'Revisa · '+bands[weak]:'';
+  const factor=(1-.45*Math.min(1,glare))*(bottle ? .7+.1*zones.filter(z=>z.edges/z.n>=.012).length:1);
+  return {alert,factor};
+}
+
+// Solo ahorrar la tercera búsqueda si ya hay una referencia temporal y buena nitidez.
+export function suficiente(frames,history){
+  if(history.length<5 || frames.length<2)return false;
+  const last=frames.at(-1);
+  const scores=history.slice(-9).map(f=>f.score).sort((a,b)=>a-b);
+  return !last.alert && last.score>=scores[Math.floor(scores.length/2)] &&
+    mejorVista(frames,history)===last;
+}
+
+export function rumbo(zonas,actual){
+  const n=zonas.length;
+  if(actual==null || !zonas[actual])return null;
+  for(let i=1;i<=Math.floor(n/2);i++){
+    for(const signo of [1,-1]){
+      const destino=(actual+i*signo+n)%n;
+      if(!zonas[destino])return {destino,grados:Math.round(i*360/n),sentido:signo>0?'horario':'antihorario'};
+    }
+  }
+  return null;
+}

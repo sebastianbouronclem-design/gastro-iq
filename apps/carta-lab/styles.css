@@ -214,3 +214,41 @@ html:has(.object-mode), body:has(.object-mode) { overflow: hidden; overscroll-be
 }
 .object-bar strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .object-bar button { background: var(--bg); color: var(--ink); font-size: 25px; font-weight: 400; border: 1px solid var(--line); }
+
+/* Galería gastronómica. Los colores y el movimiento proceden del tema del restaurante. */
+.menu-gallery .hero { padding:32px 4px 16px; }
+.menu-gallery .hero h1 { font-size:clamp(32px,7vw,48px); overflow-wrap:anywhere; }
+.menu-gallery .hero p { font-size:15px; }
+.menu-gallery .chips { padding:10px 0; border-bottom:1px solid var(--line); }
+.menu-gallery .chip { font-weight:600; padding-inline:17px; }
+.menu-gallery .section-title { display:flex; align-items:center; gap:10px; margin:24px 0 14px; }
+.dish-count { font:600 13px var(--sans); padding:4px 9px; background:var(--surface); color:var(--muted); border:1px solid var(--line); border-radius:50px; }
+.menu-gallery .list { gap:16px; }
+.menu-gallery .card {
+  grid-template-columns:36% minmax(0,1fr); padding:8px; gap:16px; height:100%;
+  box-shadow:0 6px 18px color-mix(in srgb,var(--ink) 5%,transparent);
+  transition:transform var(--m-dur), border-color var(--m-dur);
+}
+.menu-gallery .owner-row { margin-bottom:8px; }
+.menu-gallery li:has(.owner-row) .card { height:auto; }
+.menu-gallery .card>div:first-child { padding:8px 8px 8px 0; overflow-wrap:anywhere; }
+.menu-gallery .card h3 { font-family:var(--display); font-size:clamp(17px,4vw,21px); line-height:1.2; letter-spacing:var(--display-spacing); }
+.menu-gallery .desc { font-size:13px; line-height:1.45; margin-top:6px; }
+.menu-gallery .meta { margin-top:12px; justify-content:space-between; }
+.menu-gallery .price { font-variant-numeric:tabular-nums; }
+.menu-gallery .badge-3d { font-size:11px; padding:5px 9px; white-space:nowrap; }
+.menu-gallery .thumb { grid-area:1/1; width:100%; height:100%; min-height:122px; }
+.menu-gallery .thumb img { position:absolute; inset:0; transition:opacity var(--m-dur),transform var(--m-dur); }
+@media(hover:hover) and (prefers-reduced-motion:no-preference) {
+  .menu-gallery .card:hover { border-color:var(--accent); }
+  .menu-gallery .card:hover img { transform:scale(1.05); }
+}
+@media(min-width:900px){
+  .wrap.menu-gallery { max-width:1080px; }
+  .menu-gallery .list { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .menu-gallery .thumb { min-height:158px; }
+}
+@media(max-width:365px){
+  .menu-gallery .card { gap:10px; }
+  .menu-gallery .card>div:first-child { padding-right:2px; }
+}

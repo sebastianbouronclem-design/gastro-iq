@@ -30,7 +30,7 @@ import obj2gltf from 'obj2gltf';
 import { optimizar, controlCalidad } from './movil.mjs';
 import { seleccionar, prepararFotos, generarIA } from './seleccion-fotos.mjs';
 
-const VERSION = '0.11.0';
+const VERSION = '0.12.0';
 const here = dirname(fileURLToPath(import.meta.url));
 const args = new Set(process.argv.slice(2));
 const RECALC = args.has('--revisar-botella');
@@ -345,9 +345,10 @@ async function reconstruct(scan, dir) {
 
   if (scan.engine === 'real') {
     const bottle = scan.bottle ? scan.heightCm / scan.widthCm : null;
+    const prepStart=Date.now();
     const selection = await seleccionar(imagesDir);
     const selected = await prepararFotos(selection, dir);
-    log(`Fotos para reconstruir: ${selection.real.length}/${selection.total}`);
+    log(`Fotos para reconstruir: ${selection.real.length}/${selection.total} · preparación en ${((Date.now()-prepStart)/1000).toFixed(1)} s`);
     try {
       if (rsOk) {
         try {

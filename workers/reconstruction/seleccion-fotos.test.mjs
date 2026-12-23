@@ -51,3 +51,18 @@ test('conserva una vista lateral diferente aunque tenga bajo contraste',()=>{
   tomas[15].score=.01;
   assert.ok(elegir(tomas).real.includes(tomas[15]));
 });
+
+test('preparación concurrente mantiene el orden del vídeo y los índices',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'gastro-order-'));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  for(const n of [4,7,2,6,1,5,3]){
+    const width=n===1?1850:140;
+    await sharp({create:{width,height:160,channels:3,background:'gray'}})
+      .composite([{input:{create:{width:Math.floor(width/2),height:80,channels:3,background:'black'}}}])
+      .jpeg().toFile(join(dir,'foto-00'+n+'.jpg'));
+  }
+  const sel=await seleccionar(dir);
+  assert.deepEqual(sel.real.map(x=>x.index),[0,1,2,3,4,5,6]);
+  const target=await prepararFotos(sel,dir);
+  assert.equal((await readdir(target)).length,7);
+});

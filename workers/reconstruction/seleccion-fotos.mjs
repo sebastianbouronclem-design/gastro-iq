@@ -54,8 +54,12 @@ export function elegir(frames) {
 
 export async function seleccionar(dir) {
   const names=(await readdir(dir)).filter(n=>/\.(jpe?g|png|webp|avif|heic)$/i.test(n)).sort();
-  const valid=[];
-  for(const [index,name] of names.entries()) {
+  // Limitar la presión de memoria de imágenes 4K y mantener el orden temporal.
+  const valid=new Array(names.length);
+  let next=0;
+  async function medirSiguiente(){
+   while(next<names.length){
+    const index=next++, name=names[index];
     const path=join(dir,name);
     let quality;
     try { quality=await medir(path); }
@@ -63,16 +67,20 @@ export async function seleccionar(dir) {
     // El ZIP del servidor usa foto-001 para el índice 0. En trabajos
     // antiguos pueden faltar imágenes eliminadas por el motor anterior.
     const number=Number(/^foto-(\d+)\./i.exec(name)?.[1]);
-    if(quality) valid.push({path,index:number>0?number-1:index,...quality});
+    if(quality) valid[index]={path,index:number>0?number-1:index,...quality};
+   }
   }
-  const {ai,real}=elegir(valid);
+  await Promise.all(Array.from({length:Math.min(3,names.length)},medirSiguiente));
+  const {ai,real}=elegir(valid.filter(Boolean));
   const ref=({path,index})=>({path,index});
   return {ai:ai.map(ref),real:real.map(ref),total:names.length};
 }
 
 export async function prepararFotos(selection,work) {
   const dir=await mkdtemp(join(work,'seleccion-'));
-  for(const {path} of selection.real) await copyFile(path,join(dir,basename(path)));
+  for(let i=0;i<selection.real.length;i+=3){
+    await Promise.all(selection.real.slice(i,i+3).map(({path})=>copyFile(path,join(dir,basename(path)))));
+  }
   return dir;
 }
 

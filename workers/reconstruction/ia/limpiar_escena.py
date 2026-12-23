@@ -808,6 +808,9 @@ def modo_final(entrada, salida, ruta_analisis):
     if "botella" in a and (uv is None or textura is None):
         raise ValueError("La botella no tiene textura. Revisa la iluminación y la visibilidad de la etiqueta.")
     a_marco_final(mesh, a)
+    if "botella" in a:
+        from botella import verificar_continuidad
+        verificar_continuidad(mesh.vertices, mesh.faces)
     exportar(mesh, uv, textura, salida, botella="botella" in a, reparar=True)
     resumen(mesh)
 
