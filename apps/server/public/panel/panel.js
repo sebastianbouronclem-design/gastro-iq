@@ -6,6 +6,10 @@ import { inclinacion, cobertura } from './angles.mjs';
 
 const view = document.getElementById('view');
 const topActions = document.getElementById('topActions');
+const siteRoot = location.pathname.match(/^\/r\/[a-z0-9-]+(?=\/)/)?.[0] || '';
+const scoped = path => typeof path === 'string' && /^\/(?!\/)/.test(path) && !path.startsWith(siteRoot + '/') ? siteRoot + path : path;
+const localFetch = (path, opts) => fetch(scoped(path), opts);
+const canDesign = () => !siteRoot || state.me?.isOwner;
 const state = { tab: 'platos', data: null };
 
 function el(tag, attrs = {}, ...children) {
@@ -15,7 +19,7 @@ function el(tag, attrs = {}, ...children) {
     if (k === 'class') node.className = v;
     else if (k === 'text') node.textContent = v;
     else if (k.startsWith('on') && typeof v === 'function') node.addEventListener(k.slice(2), v);
-    else node.setAttribute(k, v === true ? '' : v);
+    else node.setAttribute(k, v === true ? '' : ['src','href'].includes(k) ? scoped(v) : v);
   }
   for (const c of children.flat()) {
     if (c === null || c === undefined || c === false) continue;
@@ -33,7 +37,7 @@ const mb = (bytes) => {
 const notice = (kind, text) => el('div', { class: `notice ${kind}`, role: kind === 'error' ? 'alert' : 'status', text });
 
 async function api(path, opts = {}) {
-  const res = await fetch(path, { credentials: 'same-origin', ...opts });
+  const res = await localFetch(path, { credentials: 'same-origin', ...opts });
   if (res.status === 401) { renderLogin(); throw new Error('Sesión caducada'); }
   if (res.status === 204) return null;
   const type = res.headers.get('content-type') || '';
@@ -84,14 +88,14 @@ function passwordForm({ title, intro, fields, button, onSubmit, message }) {
 }
 
 async function postJson(path, data) {
-  const res = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
+  const res = await localFetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
   const body = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(body.error || 'No se pudo completar');
   return body;
 }
 
-const lastEmail = () => { try { return localStorage.getItem('giq_email') || ''; } catch { return ''; } };
-const rememberEmail = (e) => { try { localStorage.setItem('giq_email', e); } catch { /* sin almacenamiento */ } };
+const lastEmail = () => { try { return localStorage.getItem('giq_email' + siteRoot) || ''; } catch { return ''; } };
+const rememberEmail = (e) => { try { localStorage.setItem('giq_email' + siteRoot, e); } catch { /* sin almacenamiento */ } };
 
 function renderLogin(message) {
   const email = el('input', { type: 'email', autocomplete: 'username', inputmode: 'email', required: true, value: lastEmail() });
@@ -113,7 +117,7 @@ function renderLogin(message) {
 async function renderInvite(code) {
   let info;
   try {
-    const res = await fetch(`/api/admin/invite?code=${encodeURIComponent(code)}`, { cache: 'no-store' });
+    const res = await localFetch(`/api/admin/invite?code=${encodeURIComponent(code)}`, { cache: 'no-store' });
     info = await res.json();
     if (!res.ok) throw new Error(info.error || 'Invitación no válida');
   } catch (err) {
@@ -165,8 +169,8 @@ function renderSetup(code) {
 }
 
 document.getElementById('logout').addEventListener('click', async () => {
-  await fetch('/api/admin/logout', { method: 'POST' });
-  location.href = '/';
+  await localFetch('/api/admin/logout', { method: 'POST' });
+  location.href = siteRoot + '/';
 });
 
 /* ---------------- Estructura ---------------- */
@@ -178,7 +182,7 @@ const TABS = [
 function shell(content) {
   topActions.hidden = false;
   const tabs = el('div', { class: 'tabs', role: 'tablist' },
-    TABS.map(([id, label]) => el('button', {
+    (state.me?.superadmin ? [['restaurantes', 'Restaurantes'], ...TABS] : TABS).filter(([id]) => id !== 'diseno' || canDesign()).map(([id, label]) => el('button', {
       type: 'button', role: 'tab', 'aria-selected': String(state.tab === id), text: label,
       onclick: () => { state.tab = id; route(); },
     })),
@@ -190,7 +194,8 @@ async function route() {
   const loading = el('p', { class: 'muted', text: 'Cargando…' });
   shell(loading);
   try {
-    if (state.tab === 'platos') loading.replaceWith(await renderDishes());
+    if (state.tab === 'restaurantes' && state.me?.superadmin) loading.replaceWith(await restaurantsView());
+    else if (state.tab === 'platos') loading.replaceWith(await renderDishes());
     else if (state.tab === 'diseno') loading.replaceWith(await renderDesign());
     else if (state.tab === 'estadisticas') loading.replaceWith(await renderStats());
     else if (state.tab === 'cuestionarios') loading.replaceWith(await renderFeedback());
@@ -449,7 +454,7 @@ function openForm(dish) {
     if (!model.files.length) data.delete('model');
 
     const xhr = new XMLHttpRequest();
-    xhr.open(editing ? 'PUT' : 'POST', editing ? `/api/admin/dishes/${encodeURIComponent(dish.id)}` : '/api/admin/dishes');
+    xhr.open(editing ? 'PUT' : 'POST', scoped(editing ? `/api/admin/dishes/${encodeURIComponent(dish.id)}` : '/api/admin/dishes'));
     submit.disabled = true;
     progress.hidden = false; progressText.hidden = false;
     progressText.textContent = 'Guardando…';
@@ -588,14 +593,14 @@ async function renderSettings() {
   const mesa = el('input', { type: 'text', placeholder: 'Ej.: 4 (vacío = carta general)', maxlength: 10, pattern: '[A-Za-z0-9_-]*' });
   const img = el('img', { alt: 'Código QR', src: '/api/admin/qr' });
   const link = el('a', { class: 'btn ghost small', href: '/api/admin/qr', download: 'qr-carta.png', text: 'Descargar PNG' });
-  const urlText = el('p', { class: 'hint', text: `${location.origin}/` });
+  const urlText = el('p', { class: 'hint', text: `${location.origin}${siteRoot}/` });
   const update = () => {
     const m = mesa.value.trim().replace(/[^\w-]/g, '').slice(0, 10);
     const q = m ? `?mesa=${encodeURIComponent(m)}` : '';
-    img.src = `/api/admin/qr${q}`;
-    link.href = `/api/admin/qr${q}`;
+    img.src = `${siteRoot}/api/admin/qr${q}`;
+    link.href = `${siteRoot}/api/admin/qr${q}`;
     link.download = m ? `qr-mesa-${m}.png` : 'qr-carta.png';
-    urlText.textContent = `${location.origin}/${q}`;
+    urlText.textContent = `${location.origin}${siteRoot}/${q}`;
   };
   mesa.addEventListener('input', update);
 
@@ -616,12 +621,12 @@ async function renderSettings() {
   });
 
   const teamCard = await renderTeam();
-  const langCard = await renderLanguageSettings();
-  const kiriForm = await renderKiriSettings();
-  const workerCard = await renderWorkerSettings();
+  const langCard = canDesign() && await renderLanguageSettings();
+  const kiriForm = !siteRoot && state.me?.isOwner && await renderKiriSettings();
+  const workerCard = state.me?.isOwner && await renderWorkerSettings();
   return el('section', { class: 'stack' },
     el('h1', { text: 'Ajustes y QR' }),
-    form,
+    canDesign() && form,
     teamCard,
     langCard,
     workerCard,
@@ -1353,7 +1358,7 @@ async function renderRecording(dish) {
     if (height.value) data.set('heightCm', height.value);
     data.set('engine', engine);
     const xhr = new XMLHttpRequest();
-    xhr.open('POST', `/api/admin/dishes/${encodeURIComponent(dish.id)}/scan`);
+    xhr.open('POST', scoped(`/api/admin/dishes/${encodeURIComponent(dish.id)}/scan`));
     send.disabled = true; recBtn.disabled = true;
     xhr.upload.onprogress = (ev) => {
       if (!ev.lengthComputable) return;
@@ -1445,7 +1450,7 @@ async function renderTeam() {
     const msg = el('div');
     const form = el('form', { class: 'grid' },
       el('div', { class: 'cols' }, field('Correo', email), field('Nombre', name)),
-      el('label', { class: 'check' }, owner, 'Puede gestionar el equipo (invitar y quitar personas)'),
+      el('label', { class: 'check' }, owner, 'Propietario con gestión del equipo, diseño y ajustes'),
       msg,
       el('div', { class: 'row end' }, el('button', { class: 'btn', type: 'submit', text: 'Crear enlace de invitación' })));
     form.addEventListener('submit', async (e) => {
@@ -1468,7 +1473,7 @@ async function renderTeam() {
           if (!ok) return;
           try { const r = await api(`/api/admin/users/${u.id}/invite`, { method: 'POST' }); await draw(inviteBox(r.user, r.link)); } catch (err) { rowMsg.replaceChildren(notice('error', err.message)); }
         } }),
-        el('button', { class: 'btn ghost small', type: 'button', text: u.isOwner ? 'Quitar gestión del equipo' : 'Dar gestión del equipo', onclick: async () => {
+        el('button', { class: 'btn ghost small', type: 'button', text: u.isOwner ? 'Cambiar a equipo' : 'Hacer propietario', onclick: async () => {
           try { await api(`/api/admin/users/${u.id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ isOwner: !u.isOwner }) }); await draw(); } catch (err) { rowMsg.replaceChildren(notice('error', err.message)); }
         } }),
         el('button', { class: 'btn danger small', type: 'button', text: 'Quitar acceso', onclick: async () => {
@@ -1489,7 +1494,7 @@ async function renderTeam() {
 
     box.replaceChildren(...[
       el('h2', { text: 'Equipo' }),
-      el('p', { class: 'hint', text: 'Cada persona entra con su correo y su propia contraseña, y su sesión queda abierta 90 días en su móvil. Todos pueden editar la carta; solo los propietarios invitan o quitan personas. La clave del ordenador (escaneo 3D) es una sola para todo el restaurante.' }),
+      el('p', { class: 'hint', text: 'Cada persona entra con su correo y su propia contraseña, y su sesión queda abierta 90 días en su móvil. El equipo puede gestionar platos y escaneos. Los propietarios también gestionan accesos y la clave del motor. La clave del ordenador (escaneo 3D) es una sola para todo el restaurante.' }),
       flash || null,
       el('div', { class: 'stack' }, rows),
       el('h3', { text: 'Invitar a alguien' }),
@@ -1533,7 +1538,7 @@ async function renderDesign() {
     .filter(([src]) => src)
     .map(([src, label], i) => el('button', {
       type: 'button', class: 'seg-btn', 'aria-pressed': String(i === 0), text: label,
-      onclick: (e) => { pageBtns.forEach((b) => b.setAttribute('aria-pressed', String(b === e.currentTarget))); frame.src = src; },
+      onclick: (e) => { pageBtns.forEach((b) => b.setAttribute('aria-pressed', String(b === e.currentTarget))); frame.src = scoped(src); },
     }));
   const replayBtn = el('button', { type: 'button', class: 'btn ghost small', text: '▶ Ver animación', onclick: () => send(true) });
   const previewBox = el('div', { class: 'preview' },
@@ -1599,7 +1604,7 @@ async function renderDesign() {
   const logoFile = el('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp' });
   const logoDel = el('button', { type: 'button', class: 'btn ghost small', text: 'Quitar logo' });
   const logoMsg = el('div');
-  const showLogo = () => { logoImg.hidden = !logoUrl; if (logoUrl) logoImg.src = `${logoUrl}?v=${Date.now()}`; logoDel.hidden = !logoUrl; };
+  const showLogo = () => { logoImg.hidden = !logoUrl; if (logoUrl) logoImg.src = `${scoped(logoUrl)}?v=${Date.now()}`; logoDel.hidden = !logoUrl; };
   logoFile.addEventListener('change', async () => {
     const file = logoFile.files?.[0];
     if (!file) return;
@@ -1767,7 +1772,7 @@ async function renderWorkerSettings() {
   const msg = el('div');
   const card = el('div', { class: 'card grid' },
     el('h2', { text: 'Mi ordenador: escaneo 3D gratis' }),
-    el('p', { class: 'hint', text: 'Tu ordenador con tarjeta NVIDIA procesa las grabaciones con Meshroom (gratis, código abierto) y devuelve el modelo a la carta. Instrucciones en workers/reconstruction/LEEME.md del repositorio.' }),
+    el('p', { class: 'hint', text: 'Configura Gastro IQ Motor 3D con la clave de este restaurante y la dirección ' + location.origin + siteRoot + '. Solo procesará los escaneos de esta carta.' }),
     el('p', { class: `badge ${w?.online ? 'on' : w?.paired ? 'warn' : ''}`, text: workerLine(w) }),
     w && (w.waiting || w.processing) ? el('p', { class: 'hint', text: `En cola: ${w.waiting} · procesándose: ${w.processing}` }) : null,
     msg,
@@ -1847,12 +1852,12 @@ function readHash() {
     scan: h.get('escanear'),
     add: h.has('nuevo'),
     design: h.has('diseno'),
-    back: back && back.startsWith('/') && !back.startsWith('//') ? back : null,
+    back: back && back.startsWith(siteRoot + '/') && /^(?:index[.]html|plato[.]html)?(?:[?].*)?$/.test(back.slice(siteRoot.length+1)) ? back : null,
   };
 }
 
 async function start() {
-  const s = await fetch('/api/admin/session', { cache: 'no-store' }).then((r) => r.json()).catch(() => null);
+  const s = await localFetch('/api/admin/session', { cache: 'no-store' }).then((r) => r.json()).catch(() => null);
   if (!s) { view.replaceChildren(notice('error', 'No se puede conectar con el servidor. Si acaba de arrancar, espera un minuto y recarga.')); return; }
   if (!s.enabled) { view.replaceChildren(notice('error', 'El panel no está configurado en el servidor.')); return; }
   const hash = readHash();
@@ -1865,6 +1870,8 @@ async function start() {
   }
   if (!s.loggedIn) { renderLogin(); return; }
   state.me = s.user;
+  state.tab = s.user?.superadmin ? 'restaurantes' : 'platos';
+  if (siteRoot) document.querySelector('.brand .muted').textContent = '· ' + siteRoot.slice(3);
   const who = document.getElementById('who');
   if (who) who.textContent = s.user?.name || s.user?.email || '';
   state.returnTo = hash.back;
@@ -1884,8 +1891,87 @@ async function start() {
       if (hash.add || dish) { openForm(dish || undefined); return; }
     } catch { /* si falla, se muestra la lista */ }
   }
-  if (hash.design) { history.replaceState(null, '', location.pathname); state.tab = 'diseno'; }
+  if (hash.design && canDesign()) { history.replaceState(null, '', location.pathname); state.tab = 'diseno'; }
   route();
 }
 
 start();
+
+// Administración de plataforma. Los enlaces a los paneles exigen la cuenta del local.
+async function restaurantsView() {
+  const root = '/api/admin/restaurants';
+  const write = (path, method, data) => api(root + path, {
+    method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data),
+  });
+  const list = el('div', { class: 'stack' });
+  const message = el('div', { 'aria-live': 'polite' });
+  const name = el('input', { required: true, maxlength: 80, placeholder: 'La Terraza' });
+  const email = el('input', { required: true, type: 'email', autocomplete: 'off' });
+  const slug = el('input', { required: true, minlength: 2, maxlength: 48, pattern: '[a-z0-9]+(?:-[a-z0-9]+)*', placeholder: 'la-terraza' });
+  const create = el('button', { type: 'submit', class: 'btn', text: 'Crear e invitar' });
+  const form = el('form', { class: 'card grid' },
+    el('h2', { text: 'Nuevo restaurante' }), field('Nombre comercial', name),
+    field('Dirección de la carta', slug, 'Se usará en el QR permanente. Por ejemplo, /r/la-terraza/'),
+    field('Correo del propietario', email), el('div', { class: 'row end' }, create));
+  let manual = false;
+  slug.oninput = () => { manual = !!slug.value; };
+  name.oninput = () => {
+    if (!manual) slug.value = name.value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-').slice(0,48).replace(/^-|-$/g, '');
+  };
+  async function run(button, action) {
+    button.disabled = true;
+    message.replaceChildren();
+    try {
+      message.append(await action());
+      await refresh();
+    } catch (error) { message.append(notice('error', error.message)); }
+    finally { button.disabled = false; message.scrollIntoView({block:'nearest'}); }
+  }
+  form.onsubmit = event => {
+    event.preventDefault();
+    run(create, async () => {
+      const payload = {name:name.value, slug:slug.value, email:email.value.trim()};
+      const result = await write('', 'POST', payload);
+      form.reset();
+      manual = false;
+      return inviteBox({email:payload.email}, result.link);
+    });
+  };
+  const link = (href, text) => el('a', { class:'btn ghost small', href, text, target:'_blank', rel:'noopener' });
+  function card(site) {
+    const action = site.active ? 'Suspender' : 'Reactivar';
+    const toggle = el('button', { class:'btn ghost small', text:action });
+    toggle.onclick = async () => {
+      if (!await confirmDialog(action+' '+site.name+'?', site.active ?
+        'Se cerrarán las sesiones y el QR dejará de mostrar la carta. Se conservarán los datos.' :
+        'La carta volverá a estar disponible con el mismo QR.', action)) return;
+      run(toggle, async () => {
+        await write('/'+site.slug, 'PATCH', {active:!site.active});
+        return notice('ok', site.name + (site.active ? ' suspendido.' : ' reactivado.'));
+      });
+    };
+    const owners = site.owners.map(owner => {
+      const renew = el('button', {class:'btn ghost small', text:'Renovar invitación'});
+      renew.onclick = async () => {
+        if (!await confirmDialog('¿Renovar invitación?', 'El enlace anterior de '+owner.email+' quedará anulado.', 'Renovar')) return;
+        run(renew, async () => inviteBox(owner, (await write('/'+site.slug+'/invite','POST',{id:owner.id})).link));
+      };
+      return el('div',{class:'row'}, el('span',{text:owner.email + (owner.activated ? ' · Propietario' : ' · Pendiente')}),
+        !owner.activated && site.active && renew);
+    });
+    return el('article', {class:'card grid'},
+      el('div',{class:'row'},el('h2',{text:site.name}),el('span',{class:site.active?'badge on':'badge',text:site.active?'Activo':'Suspendido'})),
+      el('p',{class:'muted',text:'/r/'+site.slug+'/ · '+site.dishes+' platos publicados · '+site.members+' cuentas activadas'}),
+      owners, el('div',{class:'row'},site.active && link(site.menu,'Ver carta'), site.active && link(site.panel,'Acceso del local'), toggle));
+  }
+  async function refresh() {
+    const {restaurants} = await api(root);
+    list.replaceChildren(...restaurants.map(card));
+    if (!restaurants.length) list.append(el('p',{class:'muted',text:'Aquí aparecerá tu primer restaurante.'}));
+  }
+  await refresh();
+  return el('section',{class:'stack'}, el('h1',{text:'Restaurantes'}),
+    el('p',{class:'muted',text:'Crea el local y comparte la invitación en privado. El propietario podrá personalizar su carta y descargar el QR en Ajustes y QR.'}),
+    form, message, list);
+}

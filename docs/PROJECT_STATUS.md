@@ -2,6 +2,26 @@
 
 **Versión:** v0.02 (en curso, 15-12-2026) · **Fase actual:** 0 — Laboratorio 3D y AR · **Coste acumulado:** 0 €
 
+## Piloto multirrestaurante · 23 de diciembre de 2026
+
+Implementación en rama, pendiente de integración y despliegue. Se conservan las direcciones originales de carta, panel y Motor 3D. El restaurante anterior permanece en el esquema public. Los pilotos se crean vacíos y sin platos de demostración.
+
+### Puesta en marcha
+
+1. Antes del despliegue, verificar copia de seguridad, permisos de creación de esquemas en PostgreSQL y la identidad del propietario en public.users. Mantener SESSION_SECRET estable y configurar PUBLIC_URL con el origen HTTPS de la plataforma sin ruta.
+2. Asignar SUPERADMIN_USER_ID al ID de una cuenta propietaria existente y activada de la raíz. Si se omite, la gestión de restaurantes queda cerrada. No elegir el primer ID por defecto. El acceso se comprueba en el servidor.
+3. Entrar en /panel/ → Restaurantes. Indicar nombre, dirección estable y correo del propietario. Entregar en privado el enlace de un uso con validez de siete días. Se puede renovar mientras siga pendiente. No se envían correos automáticamente.
+4. El propietario entra por /r/<slug>/panel/, gestiona el equipo y el diseño, y descarga el QR general o por mesa desde Ajustes y QR. La carta pública está en /r/<slug>/. Los miembros del equipo pueden gestionar platos y capturas y consultar estadísticas. Los cambios de identidad, idiomas, accesos y clave del motor requieren al propietario del local.
+5. Comprobar en un móvil sin sesión que el QR solo abre la carta publicada correcta. Probar carga, escaneo y AR con el motor vinculado a ese local antes de entregar la prueba. Suspender bloquea las nuevas solicitudes y revoca sesiones web sin borrar datos. Reactivar conserva dirección y QR.
+
+### Aislamiento y límites del piloto
+
+- Registro public.giq_restaurants y un esquema giq_site_<id> por alta. El ID procede del registro y se valida antes de formar el identificador SQL. SET LOCAL limita la ruta de búsqueda a la transacción y evita reutilizar el contexto al devolver conexiones al pool. No hay RLS ni roles PostgreSQL por local. El servidor comparte una credencial, por lo que debe mantenerse el contexto al añadir rutas y trabajos de fondo.
+- El alta de esquema, ajustes e invitación se confirma en una sola transacción. Al arrancar se aplica schema.sql a cada local. Incluir todos los esquemas en copias de seguridad y migraciones. Revertir la aplicación deja los esquemas intactos pero sin rutas de acceso.
+- El superadministrador gestiona altas, invitaciones pendientes, suspensión y reactivación. Abrir el panel de otro local exige credenciales de ese local. No hay suplantación. Las sesiones usan firma y versión de restaurante. La clave de la raíz y los créditos KIRI no se comparten con los pilotos.
+- Cada local tiene su cola y clave propias. El motor de la raíz no procesa automáticamente las colas de los pilotos. Sigue pendiente la gestión centralizada desde una sola laptop.
+- Pruebas locales con npm test (29 correctas), reinicio con PGlite en disco y Chromium a 390 px con alta, activación, guardado de tema, QR y visita sin sesión a la mesa 7. Pendientes Neon, Render y teléfonos físicos.
+
 ## Motor 0.13.1 y zoom por visita · 22 de diciembre de 2026
 
 - El zoom se conserva durante la visualización. Cerrar Objeto, pulsar Escape o recuperar la página desde la caché de navegación restablece órbita y campo de visión. No se guarda en almacenamiento web ni en la ficha. WebXR inicia en escala 1:1 en la primera colocación de cada sesión. Quick Look y Scene Viewer mantienen el control de sus sesiones nativas.
