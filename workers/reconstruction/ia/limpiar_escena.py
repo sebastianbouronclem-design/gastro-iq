@@ -257,16 +257,39 @@ def vajilla_hibrida(mesh, uv, img):
     return arriba,uv[mascara],base,caras,tone
 
 
-def exportar(mesh, uv, textura, salida, botella=False, reparar=False):
+def equilibrar(img, blanco):
+    """Corrige el color de la luz y la exposición con el papel del tapete como referencia. A medias:
+    un plato bajo luz cálida debe seguir viéndose apetecible, pero no naranja ni oscuro."""
+    if not blanco or img is None:
+        return img
+    b = np.clip(np.asarray(blanco, float), 40, 255)
+    color = np.clip((b.mean() / b) ** .7, .82, 1.2)
+    luz = float(np.clip((232 / b.mean()) ** .8, .92, 1.3))
+    x = np.arange(256) / 255
+    tablas = []
+    for c in color:
+        y = np.clip(x * c * luz, 0, None)
+        y = np.where(y > .85, .85 + .15 * np.tanh((y - .85) / .15), y)  # sin quemar los blancos
+        tablas.append(np.rint(255 * np.clip(y, 0, 1)).astype(np.uint8))
+    log(f"color ajustado con el papel del tapete (luz x{luz:.2f})")
+    return img.convert("RGB").point(np.concatenate(tablas).tolist())
+
+
+def exportar(mesh, uv, textura, salida, botella=False, reparar=False, soporte=None):
+    """`soporte`: (vértices, caras, tono) de la parte de la vajilla que ninguna cámara vio."""
     if uv is None:
         mesh.export(salida)
         return
     # Se desdobla cada cara para llevar su propia coordenada de textura.
     from PIL import Image
     img = Image.open(textura).convert("RGB") if isinstance(textura, str) else textura
-    soporte=vajilla_hibrida(mesh,uv,img.convert('RGB')) if reparar and not botella and img is not None else None
-    if soporte is not None:
-        mesh,uv,base,caras,tone=soporte
+    medido = soporte is not None
+    if medido:
+        base,caras,tone=soporte
+    else:
+        soporte=vajilla_hibrida(mesh,uv,img.convert('RGB')) if reparar and not botella and img is not None else None
+        if soporte is not None:
+            mesh,uv,base,caras,tone=soporte
     img = proteger_atlas(img, uv)
     from botella import acabado, detalle_textura
     img = detalle_textura(img)
@@ -300,7 +323,8 @@ def exportar(mesh, uv, textura, salida, botella=False, reparar=False):
         mapa=rough
         normales=np.vstack([normales,normales_suaves(base,caras)])
         v=np.vstack([v,base[caras].reshape(-1,3)])
-        v-=np.array([(v[:,0].max()+v[:,0].min())/2,v[:,1].min(),(v[:,2].max()+v[:,2].min())/2])
+        if not medido:
+            v-=np.array([(v[:,0].max()+v[:,0].min())/2,v[:,1].min(),(v[:,2].max()+v[:,2].min())/2])
     f = np.arange(len(v)).reshape(-1, 3)
     material = trimesh.visual.material.PBRMaterial(baseColorTexture=img, metallicFactor=0.0, roughnessFactor=1.0, metallicRoughnessTexture=mapa)
     visual = trimesh.visual.TextureVisuals(uv=uv.reshape(-1, 2), material=material)
@@ -659,12 +683,19 @@ def malla_botella(a):
     return trimesh.Trimesh(v @ inv[:3, :3].T + inv[:3, 3], f, process=False)
 
 
-def modo_puntos(entrada, salida, camaras, ruta_analisis, botella=None):
+def modo_puntos(entrada, salida, camaras, ruta_analisis, botella=None, fotos=None, escala=None):
     props, vert, _ = leer_ply(entrada)
     xyz = np.c_[vert["x"], vert["y"], vert["z"]].astype(np.float64)
     log(f"nube densa: {len(xyz):,} puntos".replace(",", "."))
     rng = np.random.default_rng(11)
     muestra = xyz if len(xyz) <= 200000 else xyz[rng.choice(len(xyz), 200000, replace=False)]
+    a = buscar_tapete(camaras, fotos, escala)[0] if botella is None else None
+    if a:
+        p = en_marco(a, xyz)
+        quedan = (np.hypot(p[:, 0], p[:, 2]) <= a["radio"] * 1.02) & (p[:, 1] > -.006) & (p[:, 1] < .45)
+        escribir_ply_puntos(salida, props, vert[quedan])
+        Path(ruta_analisis).write_text(json.dumps(a), encoding="utf-8")
+        return
     a = analizar(muestra, camaras, botella=botella)
     if botella is not None:
         mesh = malla_botella(a)
@@ -738,8 +769,148 @@ def faldon(mesh, a):
     return trimesh.Trimesh(todos_orig, np.vstack([mesh.faces, caras]), process=False)
 
 
-def modo_malla(entrada, salida, ruta_analisis):
+def buscar_tapete(camaras, fotos, escala):
+    """Marco real a partir del tapete impreso, o None si no aparece en las fotos (camino de siempre)."""
+    if not camaras:
+        return None, []
+    from perfil import camaras_con_foto, situar_tapete, tapete
+    try:
+        cams = camaras_con_foto(camaras, fotos)
+        marco = situar_tapete(cams, escala or 1.0) if len(cams) >= 6 else None
+    except Exception as err:  # noqa: BLE001 — sin tapete se sigue como siempre
+        log(f"tapete no utilizable ({err})")
+        return None, []
+    if marco is None:
+        log("sin tapete en las fotos: se busca la mesa por su forma")
+        return None, cams
+    log(f"tapete {marco['formato']}: {marco['tags']} marcadores en {marco['fotos']} fotos, error {marco['error']:.2f} mm")
+    t = tapete(marco["formato"])
+    a = {"M": marco["M"].tolist(), "umbral": .0015, "radio": t["alto"] / 2000, "diag": t["ancho"] / 1000,
+         "tapete": {"formato": marco["formato"], "error": round(marco["error"], 2), "peor": round(marco["peor"], 2),
+                    "fotos": marco["fotos"], "blanco": marco["blanco"], "simple": marco["simple"]}}
+    return a, cams
+
+
+def plato_medido(mesh, a, cams, biblioteca=None, ruta_oculto=None):
+    """Con la mesa exacta en y = 0: recorta sin adivinar, mide la vajilla y rehace su borde.
+    Trabaja en metros y devuelve la malla en las coordenadas de la escena, lista para texturizar."""
+    from reparar_plato import contorno_exacto, rehacer_vajilla
+    M = np.array(a["M"])
+    Minv = np.linalg.inv(M)
+    v = en_marco(a, mesh.vertices)
+    f = np.asarray(mesh.faces)
+    r = np.hypot(v[:, 0], v[:, 2])
+    # Mínimo sobre el papel: 2 mm bastan (el papel queda en 0 con décimas de error).
+    f = f[(r[f] < a["radio"]).all(1) & (v[f, 1].max(1) > .002) & (v[f, 1].min(1) > -.003) & (v[f, 1].max(1) < .45)]
+    sub = trimesh.Trimesh(v, f, process=False)
+    piezas = trimesh.graph.connected_components(sub.face_adjacency, nodes=np.arange(len(f)), min_len=1)
+    areas = sub.area_faces
+    total = float(areas.sum())
+    if len(f) < 500 or total < .002:
+        raise RuntimeError("No se ve ningún plato sobre el tapete. Colócalo en el centro y repite el escaneo.")
+    piezas = [p for p in piezas if areas[p].sum() >= .02 * total]
+    f = f[np.concatenate(piezas)]
+    pts, _ = trimesh.sample.sample_surface(trimesh.Trimesh(v, f, process=False), 400000, seed=5)
+    vajilla = contorno_exacto(np.asarray(pts), a["radio"])
+    direcciones = None
+    if cams:
+        C = np.array([c["C"] for c in cams]) @ M[:3, :3].T + M[:3, 3]
+        direcciones = C / np.linalg.norm(C, axis=1, keepdims=True)
+    hecho = None
+    if vajilla:
+        ancho = 200 * vajilla["ajuste"][2:4]
+        conocida = next((p for p in (biblioteca or []) if p.get("widthCm") and abs(p["widthCm"] - ancho.max()) < .5
+                         and abs(p["depthCm"] - ancho.min()) < .5 and abs(p["heightCm"] - 100 * vajilla["alto"]) < .5), None)
+        if conocida:
+            log(f"vajilla conocida: {conocida.get('name') or 'sin nombre'}")
+        hecho = rehacer_vajilla(v, f, vajilla, direcciones, conocida)
+    if hecho:
+        tv, tf, ov, of, resumen_plato = hecho
+        a["vajilla"] = {**resumen_plato, "forma": vajilla["forma"], "errorMm": round(1000 * vajilla["error"], 2)}
+        a["ajuste"], a["alto"] = vajilla["ajuste"].tolist(), vajilla["alto"]
+        a["centro"] = [float(x) for x in vajilla["ajuste"][:2]]
+        if ruta_oculto:
+            np.savez_compressed(ruta_oculto, v=ov, f=of)
+            a["oculto"] = str(ruta_oculto)
+        log(f"vajilla medida: {vajilla['forma']} de {resumen_plato['widthCm']} x {resumen_plato['depthCm']} cm y {resumen_plato['heightCm']} cm de alto; borde rehecho")
+        mesh = trimesh.Trimesh(tv @ Minv[:3, :3].T + Minv[:3, 3], tf, process=False)
+    else:
+        # Tabla, hoja, bol irregular o comida que tapa el borde: se conserva lo observado y se cierra hasta la mesa.
+        log("vajilla sin borde regular: se conserva su forma y se cierra el lateral")
+        usados = np.unique(f)
+        lo, hi = np.percentile(v[usados][:, [0, 2]], [.5, 99.5], axis=0)
+        c = (lo + hi) / 2
+        a["centro"] = [float(x) for x in c]
+        T = np.eye(4)
+        T[[0, 2], 3] = -c
+        b = {**a, "M": (T @ M).tolist(), "radio": float(np.percentile(np.hypot(*(v[usados][:, [0, 2]] - c).T), 99))}
+        limpia = trimesh.Trimesh(mesh.vertices, f, process=False)
+        limpia.remove_unreferenced_vertices()
+        mesh = faldon(limpia, b)
+    return sanear(mesh)
+
+
+def final_medido(mesh, uv, textura, salida, a, camaras, fotos):
+    """Con tapete: tamaño real sin ajustes posteriores, base en la mesa y parte no vista del tono de la vajilla."""
+    from PIL import Image
+    from calidad_3d import ceramica
+    from reparar_plato import coordenadas_borde
+    M = np.array(a["M"])
+    T = np.eye(4)
+    T[[0, 2], 3] = -np.array(a["centro"])
+    mesh.apply_transform(T @ M)
+    img = Image.open(textura).convert("RGB") if isinstance(textura, str) else textura.convert("RGB")
+    soporte = None
+    if "oculto" in a and Path(a["oculto"]).exists():
+        o = np.load(a["oculto"])
+        q = np.array(a["ajuste"])
+        q[:2] = 0
+        rad = coordenadas_borde(np.asarray(mesh.vertices)[:, [0, 2]], q)[mesh.faces]
+        tono = ceramica(img, uv.reshape(-1, 2), rad.reshape(-1))
+        tono = np.array([225, 222, 216], np.uint8) if tono is None else tono
+        soporte = (o["v"] + [T[0, 3], 0, T[2, 3]], o["f"], tono)
+    base = float(np.asarray(mesh.vertices)[:, 1].min())
+    if base > .0005 and soporte is None:
+        mesh.apply_translation([0, -base, 0])
+    nota = anotar_parecido(mesh, uv, img, T @ M, camaras, fotos)
+    v = np.asarray(mesh.vertices)
+    alto = v[:, 1].max()
+    b = a["tapete"].get("blanco")
+    if soporte is not None:
+        soporte = (*soporte[:2], np.asarray(equilibrar(Image.new("RGB", (1, 1), tuple(map(int, soporte[2]))), b))[0, 0])
+    exportar(mesh, uv, equilibrar(img, b), salida, soporte=soporte)
+    todo = v if soporte is None else np.vstack([v, soporte[0]])
+    ext = np.ptp(todo, axis=0)
+    a["resultado"] = {"anchoCm": round(100 * float(max(ext[0], ext[2])), 1), "fondoCm": round(100 * float(min(ext[0], ext[2])), 1),
+                      "altoCm": round(100 * float(alto), 1), "medido": True, "tapeteErrorMm": a["tapete"]["error"], **nota}
+
+
+def anotar_parecido(mesh, uv, img, M, camaras, fotos):
+    """Compara el modelo con las fotos reales. Nunca impide terminar: sin nota, decide una persona."""
+    if not camaras:
+        return {}
+    try:
+        from calidad_3d import parecido
+        from perfil import camaras_con_foto
+        nota = parecido(np.asarray(mesh.vertices), np.asarray(mesh.faces), uv, img, camaras_con_foto(camaras, fotos), np.linalg.inv(M))
+        if nota:
+            log(f"parecido con las fotos: {nota['parecido']}/100 (detalle {nota['detalle']}, color {nota['color']}, contorno {nota['contorno']})")
+        return nota or {}
+    except Exception as err:  # noqa: BLE001
+        log(f"no se pudo comparar con las fotos ({err})")
+        return {}
+
+
+def modo_malla(entrada, salida, ruta_analisis, camaras=None, fotos=None, biblioteca=None):
     a = json.load(open(ruta_analisis, encoding="utf-8"))
+    if "tapete" in a:
+        from perfil import camaras_con_foto
+        _, vert, caras = leer_ply(entrada)
+        mesh = trimesh.Trimesh(np.c_[vert["x"], vert["y"], vert["z"]], caras, process=False)
+        mesh = plato_medido(mesh, a, camaras_con_foto(camaras, fotos), biblioteca, Path(ruta_analisis).with_name("oculto.npz"))
+        escribir_ply_malla(salida, mesh.vertices, mesh.faces)
+        Path(ruta_analisis).write_text(json.dumps(a), encoding="utf-8")
+        return
     _, vert, caras = leer_ply(entrada)
     mesh = trimesh.Trimesh(np.c_[vert["x"], vert["y"], vert["z"]], caras, process=False)
     mesh.update_faces(caras_del_plato(mesh, a, minimo=0.10))
@@ -749,7 +920,7 @@ def modo_malla(entrada, salida, ruta_analisis):
     log(f"superficie del plato: {len(mesh.faces):,} triángulos".replace(",", "."))
 
 
-def modo_rs_malla(entrada, salida, camaras, ruta_analisis, botella=None):
+def modo_rs_malla(entrada, salida, camaras, ruta_analisis, botella=None, escala=None, biblioteca=None):
     """Superficie de toda la escena de RealityScan → solo el plato (con el lateral cerrado), en sus
     coordenadas, para que RealityScan le ponga la textura. Guarda el análisis para el paso final."""
     colores = None
@@ -778,6 +949,13 @@ def modo_rs_malla(entrada, salida, camaras, ruta_analisis, botella=None):
             colores = colores[usados]
         mesh.remove_unreferenced_vertices()
         log(f"quitadas {int(tapa.sum()):,} caras de relleno en los bordes de la zona".replace(",", "."))
+    a, cams = buscar_tapete(camaras, None, escala) if botella is None else (None, [])
+    if a:
+        mesh = plato_medido(mesh, a, cams, biblioteca, Path(ruta_analisis).with_name("oculto.npz"))
+        mesh.export(salida, include_normals=False, include_texture=False)
+        Path(ruta_analisis).write_text(json.dumps(a), encoding="utf-8")
+        log(f"plato: {len(mesh.faces):,} triángulos".replace(",", "."))
+        return
     muestras, cara = trimesh.sample.sample_surface(mesh, 120000, seed=5)
     col_m = colores[mesh.faces[cara]].mean(axis=1) if colores is not None else None
     # Solo el entorno del plato: lo que rodea el punto al que miran las cámaras.
@@ -803,12 +981,25 @@ def modo_rs_malla(entrada, salida, camaras, ruta_analisis, botella=None):
     log(f"plato: {len(mesh.faces):,} triángulos".replace(",", "."))
 
 
-def modo_final(entrada, salida, ruta_analisis):
+def modo_final(entrada, salida, ruta_analisis, camaras=None, fotos=None):
     a = json.load(open(ruta_analisis, encoding="utf-8"))
     mesh, uv, textura = cargar(entrada)
     if "botella" in a and (uv is None or textura is None):
         raise ValueError("La botella no tiene textura. Revisa la iluminación y la visibilidad de la etiqueta.")
+    if "tapete" in a and uv is not None and textura is not None:
+        final_medido(mesh, uv, textura, salida, a, camaras, fotos)
+        Path(ruta_analisis).write_text(json.dumps(a), encoding="utf-8")
+        resumen(mesh)
+        return
+    antes = np.asarray(mesh.vertices)[:1].copy()
     a_marco_final(mesh, a)
+    if uv is not None and textura is not None:
+        from PIL import Image
+        T = np.array(a["M"])
+        T[:3, 3] += np.asarray(mesh.vertices)[0] - (antes[0] @ T[:3, :3].T + T[:3, 3])
+        img = Image.open(textura).convert("RGB") if isinstance(textura, str) else textura.convert("RGB")
+        a["resultado"] = anotar_parecido(mesh, uv, img, T, camaras, fotos)
+        Path(ruta_analisis).write_text(json.dumps(a), encoding="utf-8")
     if "botella" in a:
         from botella import verificar_continuidad
         verificar_continuidad(mesh.vertices, mesh.faces)
@@ -841,16 +1032,20 @@ def main():
     p.add_argument("--modo", choices=["escena", "puntos", "malla", "final", "rs-malla"], default="escena")
     p.add_argument("--analisis")
     p.add_argument("--botella", type=float, help="altura / diámetro medidos")
+    p.add_argument("--fotos", help="carpeta de las fotos (si las cámaras vienen de COLMAP)")
+    p.add_argument("--escala-tapete", type=float, default=1.0, help="lo que mide la línea de 10 cm impresa, entre 10")
+    p.add_argument("--platos", help="JSON con la vajilla ya medida del restaurante")
     a = p.parse_args()
     try:
+        platos = json.loads(Path(a.platos).read_text(encoding="utf-8")) if a.platos else None
         if a.modo == "puntos":
-            modo_puntos(a.entrada, a.salida, a.camaras, a.analisis, a.botella)
+            modo_puntos(a.entrada, a.salida, a.camaras, a.analisis, a.botella, a.fotos, a.escala_tapete)
         elif a.modo == "malla":
-            modo_malla(a.entrada, a.salida, a.analisis)
+            modo_malla(a.entrada, a.salida, a.analisis, a.camaras, a.fotos, platos)
         elif a.modo == "rs-malla":
-            modo_rs_malla(a.entrada, a.salida, a.camaras, a.analisis, a.botella)
+            modo_rs_malla(a.entrada, a.salida, a.camaras, a.analisis, a.botella, a.escala_tapete, platos)
         elif a.modo == "final":
-            modo_final(a.entrada, a.salida, a.analisis)
+            modo_final(a.entrada, a.salida, a.analisis, a.camaras, a.fotos)
         else:
             limpiar(a.entrada, a.salida, a.camaras)
         return 0

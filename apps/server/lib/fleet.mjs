@@ -1,7 +1,7 @@
 // Un único motor en la raíz. Cada reserva conserva su local incluso si se reinicia el servidor.
 import {inRestaurant,restaurant,q,one,tx,getSetting} from './db.mjs';
 import {UploadError} from './media.mjs';
-import {workerQueue,claimScan} from './worker.mjs';
+import {workerQueue,claimScan,forgetWorkers} from './worker.mjs';
 
 // El Motor 0.13 usa identificadores numéricos en disco y en las rutas HTTP.
 // Se reserva el bloque 0 para los trabajos originales de la raíz.
@@ -38,7 +38,18 @@ async function enrolled(req){
   if(restaurant()||!req.rootMotor)return [];
   return q('SELECT id,slug FROM public.giq_restaurants WHERE active AND motor_hash=$1 ORDER BY id',[req.rootMotor]);
 }
+// Última cola calculada. Se descarta con cualquier cambio del panel o del motor, y cada 10 minutos por si acaso.
+const snapshots=new Map();
+export function queueChanged(){snapshots.clear();forgetWorkers();}
 export async function fleetQueue(req){
+  const key=(restaurant()?.id||0)+'/'+(req.rootMotor||'');
+  const last=snapshots.get(key);
+  if(last && Date.now()-last.at<600_000)return structuredClone(last.queue);
+  const queue=await computeQueue(req);
+  snapshots.set(key,{at:Date.now(),queue:structuredClone(queue)});
+  return queue;
+}
+async function computeQueue(req){
   const queue=await workerQueue();
   if(restaurant())return queue;
   for(const key of Object.keys(queue))queue[key]=queue[key].map(item=>identify(null,item));

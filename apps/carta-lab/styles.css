@@ -199,7 +199,7 @@ model-viewer:not(:defined) { visibility: hidden; }
 }
 .viewer-box .object-open { position: absolute; top: 10px; left: 10px; z-index: 3; padding: 0 15px; }
 .object-open::before { content: '⛶'; margin-right: 7px; font-size: 18px; vertical-align: -1px; }
-.viewer-box:has(.object-open) .provisional { top: 62px; }
+.viewer-box:has(.object-open:not(.oculto)) .provisional { top: 62px; }
 html:has(.object-mode), body:has(.object-mode) { overflow: hidden; overscroll-behavior: none; }
 .viewer-box.object-mode {
   position: fixed; inset: 0; z-index: 1000; width: 100%; height: 100vh; height: 100dvh;
@@ -275,5 +275,15 @@ html:has(.object-mode), body:has(.object-mode) { overflow: hidden; overscroll-be
 .viewer-box:has(.dish-photo:not([hidden])) .viewer-quality { display:none; }
 @media (max-width:420px) {
   .viewer-box:not(.object-mode) .viewer-quality { left:10px; top:62px; transform:none; width:144px; }
-  .viewer-box:has(.viewer-quality) .provisional { top:110px; }
+  .viewer-box:has(.viewer-quality:not(.oculto)) .provisional { top:110px; }
 }
+
+/* El botón de realidad aumentada es la acción principal de la ficha */
+.viewer-box .ar-btn { left:14px; right:14px; bottom:14px; transform:none; max-width:none; width:auto; min-height:54px; font-size:18px; font-weight:700; border-radius:16px; }
+.viewer-box .ar-btn:active { transform:scale(.985); }
+.viewer-box .object-reset { bottom:80px; }
+.allergen-warn { margin:0 0 8px; padding:12px 14px; border-radius:12px; background:#fff3d6; color:#5a3b00; font-weight:600; }
+.menu-foot { margin:28px 0 12px; padding-top:14px; border-top:1px solid var(--line); color:var(--muted); font-size:14px; display:grid; gap:6px; }
+.menu-foot p { margin:0; }
+.menu-foot a { color:inherit; }
+.oculto { display:none !important; }

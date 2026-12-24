@@ -222,3 +222,291 @@ def alisar_esmalte(v, caras, r, alto, uv, img, tono):
         delta=np.median(alturas)-alturas
         peso=.68*np.clip((30-error[grupo])/15,0,1)*np.clip((.1-abs(delta)/alto)/.045,0,1)
         v[grupo,1]+=peso*delta
+
+
+# ---------------------------------------------------------------------------------------------
+# Vajilla con tapete. En metros y con la mesa exacta en y = 0 se puede medir el contorno y el perfil
+# del plato y rehacer su borde ANTES de texturizar: la forma queda limpia y el color, el filo y los
+# dibujos siguen saliendo de las fotos.
+# ---------------------------------------------------------------------------------------------
+
+CORTE = .93          # fuera de aquí (fracción del radio) el borde medido sustituye a la malla
+SECTORES = 256
+LATERAL = [(1, .93), (.996, .88), (.975, .80), (.93, .68), (.86, .52), (.78, .35), (.70, .19), (.64, .07), (.61, 0)]
+LATERAL_HONDO = [(1, .95), (.996, .90), (.985, .80), (.96, .62), (.92, .45), (.86, .28), (.78, .14), (.68, .04), (.60, 0)]
+
+
+def contorno_exacto(p, radio_max, alto_min=.004):
+    """Contorno (superelipse) y altura del borde en metros, o None si no es una vajilla regular.
+    `p`: puntos de la superficie en el marco del tapete."""
+    from scipy.optimize import least_squares
+    p = p[(p[:, 1] > alto_min) & (np.hypot(p[:, 0], p[:, 2]) < radio_max)]
+    if len(p) < 2000:
+        return None
+    lo, hi = np.percentile(p[:, [0, 2]], [.5, 99.5], axis=0)
+    centro, n = (lo + hi) / 2, 128
+    # El borde es la cresta exterior: en cada sector, el máximo de altura de los últimos milímetros.
+    alto = None
+    for vuelta in range(3):
+        d = p[:, [0, 2]] - centro
+        r, s = np.hypot(*d.T), (np.arctan2(d[:, 1], d[:, 0]) * n / (2 * np.pi)).astype(int) % n
+        orden = np.lexsort((r, s))
+        cortes = np.searchsorted(s[orden], np.arange(n + 1))
+        ext, crestas = np.full(n, np.nan), np.full(n, np.nan)
+        for k in range(n):
+            i = orden[cortes[k]:cortes[k + 1]]
+            if len(i) < 8:
+                continue
+            # El tejido que cuelga entre el borde y la mesa no cuenta: solo lo que está cerca de la cresta.
+            j = i if alto is None else i[p[i, 1] > .72 * alto]
+            if len(j) < 5:
+                continue
+            ext[k] = np.percentile(r[j], 98.5)
+            borde = p[j[r[j] > ext[k] - .008], 1]
+            crestas[k] = np.percentile(borde, 97 if np.ptp(borde) > .004 else 85)  # pared de bol o ala plana
+        ok = np.isfinite(ext)
+        if ok.sum() < .8 * n:
+            return None
+        alto = float(np.nanmedian(crestas))
+        ang = (np.arange(n) + .5) * 2 * np.pi / n
+        puntos = centro + np.c_[np.cos(ang), np.sin(ang)] * ext[:, None]
+        centro = np.nanmean([np.nanpercentile(puntos, 3, axis=0), np.nanpercentile(puntos, 97, axis=0)], axis=0)
+    puntos, crestas = puntos[ok], crestas[ok]
+    semi = (np.percentile(puntos, 97, axis=0) - np.percentile(puntos, 3, axis=0)) / 2
+    mejor = None
+    # Primero lo sencillo: círculo; solo se acepta una forma con más parámetros si encaja claramente mejor.
+    for grado in ("círculo", "óvalo", "rectángulo"):
+        for giro in ([0.] if grado == "círculo" else [0., np.pi / 4]):
+            if grado == "círculo":
+                def f(q): return np.hypot(*(puntos - q[:2]).T) - q[2]
+                x0, lim = [*centro, semi.mean()], ([-.2, -.2, .03], [.2, .2, .3])
+            else:
+                nn = 2. if grado == "óvalo" else 4.
+
+                def f(q):
+                    a = np.r_[q[:5], q[5] if grado == "rectángulo" else 2.]
+                    return (coordenadas_borde(puntos, a) - 1) * (a[2] + a[3]) / 2
+                x0 = [*centro, *np.clip(semi, .031, .29), giro] + ([nn] if grado == "rectángulo" else [])
+                lim = ([-.2, -.2, .03, .03, -np.pi] + ([2.] if len(x0) > 5 else []), [.2, .2, .3, .3, np.pi] + ([12.] if len(x0) > 5 else []))
+            fit = least_squares(f, x0, bounds=lim, loss="soft_l1", f_scale=.0015, max_nfev=80)
+            e = float(np.percentile(np.abs(fit.fun), 80))
+            if mejor is None or e < .6 * mejor[0] - .0003:
+                q = fit.x
+                mejor = (e, np.array([q[0], q[1], q[2], q[2], 0., 2.]) if grado == "círculo" else np.r_[q[:5], q[5] if len(q) > 5 else 2.], grado)
+        if mejor[0] < .0012:
+            break
+    error, ajuste, forma = mejor
+    desnivel = float(np.percentile(np.abs(crestas - alto), 75))
+    if error > .0035 or desnivel > .0045 or alto < .006:
+        return None
+    return {"ajuste": ajuste, "alto": alto, "error": error, "desnivel": desnivel, "forma": forma, "cobertura": float(ok.mean())}
+
+
+def perfil_superior(p, ajuste, alto, biblioteca=None):
+    """Altura de la cara superior según el radio (0…1), solo donde el anillo es realmente plato.
+    Devuelve (radios, alturas, fiable por anillo)."""
+    r = coordenadas_borde(p[:, [0, 2]], ajuste)
+    d = p[:, [0, 2]] - ajuste[:2]
+    s = (np.arctan2(d[:, 1], d[:, 0]) * 24 / np.pi).astype(int) % 48
+    centros = np.r_[np.arange(.02, .90, .02), np.arange(.90, 1.0, .01)]
+    alturas, fiable = np.full(len(centros), np.nan), np.zeros(len(centros), bool)
+    for k, c in enumerate(centros):
+        ancho = .012 if c < .9 else .006
+        sel = (np.abs(r - c) < ancho) & (p[:, 1] > .0015)
+        if sel.sum() < 40:
+            continue
+        por = np.array([np.median(p[sel & (s == j), 1]) if np.count_nonzero(sel & (s == j)) > 1 else np.nan for j in range(48)])
+        por = por[np.isfinite(por)]
+        if len(por) < 20:
+            continue
+        # Lo que hay encima (comida, salsa) solo sube: el plato es el nivel bajo y repetido.
+        base = np.percentile(por, 35)
+        cerca = np.abs(por - base) < .0016
+        if cerca.mean() >= (.45 if c > .5 else .6):
+            alturas[k], fiable[k] = np.median(por[cerca]), True
+    # Del borde hacia dentro un plato baja: un anillo que vuelve a subir es comida centrada, no vajilla.
+    nivel = np.inf
+    for k in range(len(centros) - 1, -1, -1):
+        if fiable[k] and alturas[k] > nivel + .0012:
+            fiable[k] = False
+        elif fiable[k]:
+            nivel = min(nivel, alturas[k])
+    if fiable.sum() < 4 or not fiable[centros > .8].any():
+        return None
+    x, y = centros[fiable], alturas[fiable]
+    # Quitar escalones sueltos con una mediana de tres y suavizar lo justo.
+    if len(y) > 4:
+        y = np.r_[y[0], np.median(np.c_[y[:-2], y[1:-1], y[2:]], axis=1), y[-1]]
+        y = np.r_[y[0], .25 * y[:-2] + .5 * y[1:-1] + .25 * y[2:], y[-1]]
+    if biblioteca:  # un plato ya medido otras veces completa lo que esta vez no se vio
+        q = np.array(biblioteca, float)
+        falta = q[~np.isin(np.round(q[:, 0], 2), np.round(x, 2))]
+        falta = falta[(falta[:, 0] >= .5) & (falta[:, 0] <= .99)]
+        x, y = np.r_[x, falta[:, 0]], np.r_[y, falta[:, 1] * alto]
+        o = np.argsort(x)
+        x, y = x[o], y[o]
+    return x, np.minimum(y, alto * 1.02), fiable
+
+
+def punto_borde(ajuste, ang):
+    """Vector del centro al contorno en la dirección `ang` (ángulo del parámetro)."""
+    _, _, a, b, theta, n = ajuste
+    x, z = np.cos(ang), np.sin(ang)
+    k = (np.abs(x / a) ** n + np.abs(z / b) ** n) ** (-1 / n)
+    x, z = x * k, z * k
+    c, s = np.cos(theta), np.sin(theta)
+    return np.c_[c * x - s * z, s * x + c * z]
+
+
+def superficie_anillos(ajuste, perfil, sectores=SECTORES):
+    """Malla de revolución (superelipse) por una lista de (radio, altura). Sentido: la primera cara mira
+    hacia arriba cuando el perfil va de dentro hacia fuera."""
+    ang = np.arange(sectores) * 2 * np.pi / sectores
+    rayo = punto_borde(ajuste, ang)
+    v = np.concatenate([np.c_[ajuste[0] + rayo[:, 0] * r, np.full(sectores, h), ajuste[1] + rayo[:, 1] * r] for r, h in perfil])
+    i = np.arange(sectores)
+    j = (i + 1) % sectores
+    f = np.concatenate([np.r_[np.c_[k * sectores + i, k * sectores + j, (k + 1) * sectores + i],
+                              np.c_[k * sectores + j, (k + 1) * sectores + j, (k + 1) * sectores + i]] for k in range(len(perfil) - 1)])
+    return v, f
+
+
+def rehacer_vajilla(v, caras, vajilla, direcciones=None, biblioteca=None):
+    """Sustituye el borde y el lateral por la forma medida y asienta la superficie del plato.
+    Devuelve (vértices, caras para texturizar, vértices y caras ocultos, resumen) o None.
+    `direcciones`: vectores unitarios del plato hacia cada cámara, para saber qué parte del lateral se vio."""
+    ajuste, alto = vajilla["ajuste"], vajilla["alto"]
+    perfil = perfil_superior(v, ajuste, alto, (biblioteca or {}).get("arriba"))
+    if perfil is None:
+        return None
+    x, y, fiable = perfil
+    r = coordenadas_borde(v[:, [0, 2]], ajuste)
+    v = v.copy()
+    objetivo = np.interp(r, x, y)
+    # 1. Asentar: lo que está a menos de ~2 mm del plato medido, en anillos fiables, es plato.
+    delta = objetivo - v[:, 1]
+    zona = np.interp(r, [x[0] - .03, x[0], .5, 1.0, 1.01], [0, .5, .8, 1, 1]) * (r >= x[0] - .03)
+    huecos = np.interp(r, x, np.r_[np.diff(x), 0.])  # entre anillos fiables muy separados no se toca nada
+    peso = np.clip((.0042 - np.abs(delta)) / .0022, 0, 1) * zona * (huecos < .07)
+    cerca_corte = np.clip((r - (CORTE - .06)) / .05, 0, 1)
+    peso = np.maximum(peso, cerca_corte * np.clip((.005 - np.abs(delta)) / .0015, 0, 1))
+    v[:, 1] += peso * delta
+    sobre = v[:, 1] - objetivo
+    # 2. Fuera del corte solo se conserva la comida: lo que sobresale claramente del borde medido.
+    rc = r[caras]
+    comida = comida_fuera(caras, sobre, rc)
+    dentro = (rc <= CORTE).all(1) & (v[caras, 1] > objetivo[caras] - .003).any(1)
+    fuera_plato = comida & (rc > 1.0).any(1) & (v[caras, 1].min(1) < .5 * alto)  # tejido que cuelga hasta la mesa
+    quedan = sin_restos(v, caras, dentro | (comida & ~fuera_plato))
+    # Franja de comida en el corte: que no queden dientes entre lo que se queda y lo que se va.
+    f1 = caras[quedan]
+    # 3. Borde medido, labio y lateral.
+    h = lambda q: float(np.interp(q, x, y))
+    interior = CORTE - .025
+    labio = float(np.clip(alto - h(.985), -.001, .004))
+    arriba = [(interior, h(interior) - .0004), (CORTE, h(CORTE)), *[(q, h(q)) for q in (.95, .965, .975)],
+              (.985, max(h(.985), alto - .0012)), (.992, alto - .0001 + min(labio, 0)), (.997, alto - .0006)]
+    hondo = np.clip((alto / ((ajuste[2] + ajuste[3]) / 2) - .22) / .25, 0, 1)
+    lat = (biblioteca or {}).get("lateral")
+    lat = np.array(lat, float) if lat else np.array(LATERAL) * (1 - hondo) + np.array(LATERAL_HONDO) * hondo
+    # El lateral nunca puede atravesar la cara superior: 3 mm de grosor como mínimo donde esta se conoce.
+    lateral = [(q, float(np.clip(k * alto, 0, max(0., h(q) - .003 if q < .97 else alto)))) for q, k in lat]
+    v2, f2 = superficie_anillos(ajuste, arriba + lateral)
+    # 4. Piso limpio bajo los agujeros de la malla (zonas blancas y brillantes sin puntos).
+    v3, f3 = piso(v, f1, ajuste, x, y)
+    # 5. Qué parte del lateral vio alguna cámara: el resto se pinta del tono de la vajilla.
+    tri = v2[f2]
+    n = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
+    n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-20)
+    paso = len(arriba) - 1
+    anillo = (np.arange(len(f2)) // (2 * SECTORES))
+    if direcciones is not None and len(direcciones):
+        vistas = (n @ np.asarray(direcciones).T > .35).sum(1)
+        visto = np.array([np.percentile(vistas[anillo == k], 20) >= max(3, .07 * len(direcciones)) for k in range(anillo.max() + 1)])
+    else:
+        visto = np.arange(anillo.max() + 1) < paso + 2
+    visto[:paso] = True
+    visto = np.logical_and.accumulate(visto)
+    ver = visto[anillo]
+    usados = np.unique(f1)
+    mapa = np.full(len(v), -1)
+    mapa[usados] = np.arange(len(usados))
+    textura_v = np.vstack([v[usados], v2, v3])
+    textura_f = np.vstack([mapa[f1], f2[ver] + len(usados), f3 + len(usados) + len(v2)])
+    pie = [lateral[-1], (.0001, lateral[-1][1])]
+    v4, f4 = superficie_anillos(ajuste, pie)
+    oculto_v = np.vstack([v2, v4])
+    oculto_f = np.vstack([f2[~ver], f4 + len(v2)])
+    resumen = {"widthCm": round(float(200 * max(ajuste[2], ajuste[3])), 1), "depthCm": round(float(200 * min(ajuste[2], ajuste[3])), 1),
+               "heightCm": round(100 * alto, 2), "n": round(float(ajuste[5]), 2), "cobertura": round(float(fiable.mean()), 2),
+               "arriba": [[round(float(a), 3), round(float(b / alto), 3)] for a, b in zip(x, y)][-80:],
+               "lateral": [[round(float(a), 3), round(float(b / alto), 3)] for a, b in lateral]}
+    return textura_v, textura_f, oculto_v, oculto_f, resumen
+
+
+def comida_fuera(caras, sobre, rc):
+    """Comida que pisa o desborda el borde: sobresale con claridad y se conserva hasta donde toca el plato."""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+    baja = (sobre[caras] > .0004).any(1) & (sobre[caras] > -.003).all(1) & (rc > CORTE).any(1)
+    if not baja.any():
+        return baja
+    f = caras[baja]
+    a = np.r_[f[:, 0], f[:, 1]]
+    b = np.r_[f[:, 1], f[:, 2]]
+    _, grupo = connected_components(coo_matrix((np.ones(len(a), bool), (a, b)), shape=(len(sobre),) * 2), directed=False)
+    altos = np.bincount(grupo[f[:, 0]], weights=(sobre[f] > .0045).all(1), minlength=grupo.max() + 1)
+    todos = np.bincount(grupo[f[:, 0]], minlength=grupo.max() + 1)
+    vale = (altos >= 40) & (altos > .12 * todos)
+    baja[np.flatnonzero(baja)[~vale[grupo[f[:, 0]]]]] = False
+    return baja
+
+
+def sin_restos(v, caras, mascara):
+    """Quita las migas de malla que quedan sueltas tras el corte."""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+    ids = np.flatnonzero(mascara)
+    f = caras[ids]
+    if not len(f):
+        return mascara
+    a, b = np.r_[f[:, 0], f[:, 1]], np.r_[f[:, 1], f[:, 2]]
+    _, grupo = connected_components(coo_matrix((np.ones(len(a), bool), (a, b)), shape=(len(v),) * 2), directed=False)
+    p = v[f]
+    area = np.bincount(grupo[f[:, 0]], weights=np.linalg.norm(np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0]), axis=1) / 2)
+    out = np.zeros(len(caras), bool)
+    out[ids[area[grupo[f[:, 0]]] > .004 * area.sum()]] = True
+    return out
+
+
+def piso(v, caras, ajuste, x, y, paso=.0035):
+    """Trozos de plato limpio solo donde la malla tiene agujeros, medio milímetro por debajo."""
+    vacio = np.empty((0, 3)), np.empty((0, 3), int)
+    desde, hasta = float(x[0]), CORTE + .005
+    a = (ajuste[2] + ajuste[3]) / 2
+    nr, ns = int((hasta - 0) * a / paso), SECTORES
+    c = v[caras].mean(1)
+    pts = np.vstack([c, v[np.unique(caras)]])
+    r = coordenadas_borde(pts[:, [0, 2]], ajuste)
+    dx = pts[:, [0, 2]] - ajuste[:2]
+    co, si = np.cos(ajuste[4]), np.sin(ajuste[4])
+    ang = np.arctan2(-si * dx[:, 0] + co * dx[:, 1], co * dx[:, 0] + si * dx[:, 1])
+    i, j = (r / hasta * nr).astype(int), (ang * ns / (2 * np.pi)).astype(int) % ns
+    lleno = np.zeros((nr, ns), bool)
+    ok = i < nr
+    lleno[i[ok], j[ok]] = True
+    from scipy.ndimage import binary_closing, binary_dilation, binary_opening
+    ancho = np.tile(lleno, (1, 3))
+    # Huecos de verdad, no celdas sin vértices por ser una zona de triángulos grandes.
+    hueco = binary_opening(~binary_closing(ancho, np.ones((3, 3)), border_value=1), np.ones((2, 2)))
+    hueco = binary_dilation(hueco, np.ones((3, 3)))[:, ns:2 * ns]
+    radios = np.arange(nr + 1) / nr * hasta
+    hueco &= (radios[:-1] >= desde - 1e-9)[:, None]
+    if not hueco.any():
+        return vacio
+    malla, _ = superficie_anillos(ajuste, [(max(q, 1e-4), float(np.interp(q, x, y)) - .0006) for q in radios])
+    ii, jj = np.nonzero(hueco)
+    k = (jj + 1) % ns
+    f = np.vstack([np.c_[ii * ns + jj, ii * ns + k, (ii + 1) * ns + jj], np.c_[ii * ns + k, (ii + 1) * ns + k, (ii + 1) * ns + jj]])
+    usados, inv = np.unique(f, return_inverse=True)
+    return malla[usados], inv.reshape(-1, 3)

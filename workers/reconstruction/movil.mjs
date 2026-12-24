@@ -21,7 +21,7 @@ function contar(doc) {
 }
 
 export async function optimizar(glb,{unlit=false, maxTriangles=120000,texture=4096,
-    objetivo=3200000,limite=4999999,log=()=>{}}={}) {
+    objetivo=4600000,limite=4999999,log=()=>{}}={}) {
   await MeshoptSimplifier.ready;
   const io=new NodeIO().registerExtensions(ALL_EXTENSIONS);
   let mejor;
@@ -114,7 +114,7 @@ export function bordes(p) {
   return {openRatio:opened/Math.max(max-min,top-floor,1e-9),irregular:nonManifold/Math.max(1,links.size)};
 }
 
-export async function controlCalidad(glb,scan,engine){
+export async function controlCalidad(glb,scan,engine,medido={}){
   const doc=await new NodeIO().registerExtensions(ALL_EXTENSIONS).readBinary(glb);
   const root=doc.getRoot(), bounds=getBounds(root.getDefaultScene()||root.listScenes()[0]);
   const [x,y,z]=medidas(bounds), triangles=contar(doc);
@@ -131,7 +131,8 @@ export async function controlCalidad(glb,scan,engine){
     if(tex && p.getAttribute('TEXCOORD_0'))textures.add(tex);
     if(engine==='real' && root.listMeshes().length===1 && mesh.listPrimitives().length===1){
       ({openRatio,irregular}=bordes(p));
-      if(openRatio>.30 || irregular>.01)warnings.push('Revisa las aberturas y los laterales de la malla.');
+      // Con la vajilla medida, el borde rehecho se solapa a propósito: no es una abertura.
+      if(!medido.plate && (openRatio>.30 || irregular>.01))warnings.push('Revisa las aberturas y los laterales de la malla.');
     }
   }
   if(engine==='real' && !textures.size)warnings.push('Falta textura fotográfica con coordenadas UV.');
@@ -151,9 +152,11 @@ export async function controlCalidad(glb,scan,engine){
     detail=Math.max(detail??0,gradient);
     clipped=Math.max(clipped,saturated/Math.max(count,1));
   }
+  if(Number.isInteger(medido.likeness) && medido.likeness<60)warnings.push('El modelo se parece poco a las fotos ('+medido.likeness+'/100).');
+  if(scan.mat && engine==='real' && !medido.measured)warnings.push('No se vio bien el tapete: el tamaño es aproximado.');
   if(detail!==null && detail<1.2)warnings.push('Textura con poco contraste. Comprueba el enfoque.');
   if(clipped>.28)warnings.push('Muchas zonas blancas. Comprueba la luz y los reflejos.');
-  return {texture,edgesChecked:engine==='real' && root.listMeshes().length===1 && root.listMeshes()[0].listPrimitives().length===1,warnings,triangles,detail,clipped,openRatio,irregular,estimatedCm,review:warnings.length>0};
+  return {texture,edgesChecked:!medido.plate && engine==='real' && root.listMeshes().length===1 && root.listMeshes()[0].listPrimitives().length===1,warnings,triangles,detail,clipped,openRatio,irregular,estimatedCm,review:warnings.length>0};
 }
 
 // Indicador técnico, no una comparación perceptual con el plato original.

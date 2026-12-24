@@ -4,7 +4,7 @@ import {stats} from './insights.mjs';
 import {configureMotor} from './fleet.mjs';
 import {one,q,tx,inRestaurant,provision,restaurant} from './db.mjs';
 import {AuthError,normalizeEmail,checkNewPassword,hashPassword} from './auth.mjs';
-import {getSettings,saveSettings} from './dishes.mjs';
+import {getSettings,saveSettings,legalInfo,saveLegal} from './dishes.mjs';
 
 const slugPattern=/^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 export const prefix=()=>restaurant()?'/r/'+restaurant().slug:'';
@@ -26,6 +26,8 @@ export function platformRoutes(admin,{env,auth,wrap,json,publicBase}){
     const menu=publicBase(req)+'/r/'+site.slug+'/';
     return {menu,panel:menu+'panel/'};
   };
+  admin.get(path+'/legal',wrap(async(_req,res)=>res.json(await legalInfo())));
+  admin.put(path+'/legal',json,wrap(async(req,res)=>res.json(await saveLegal(req.body||{}))));
   admin.get(path+'/:slug/stats',wrap(async(req,res)=>{
     const site=await resolveSite(req.params.slug);
     if(!site)throw new AuthError('Establecimiento desconocido.',404);
@@ -66,7 +68,7 @@ export function platformRoutes(admin,{env,auth,wrap,json,publicBase}){
       if(!site)throw new AuthError('Esta dirección ya existe.',409);
       const urls=links(req,site);
       return provision(site,async()=>{
-        await saveSettings({name,demo:false});
+        await saveSettings({name,demo:false,currency:env.DEFAULT_CURRENCY||'PEN'});
         const {code}=await auth.inviteUser({email,isOwner:true});
         return {...urls,slug,link:urls.panel+'#invitacion='+code};
       });
@@ -87,8 +89,10 @@ export function platformRoutes(admin,{env,auth,wrap,json,publicBase}){
     const urls=links(req,site);
     const id=Number(req.body?.id);
     if(!Number.isSafeInteger(id)||id<=0)throw new AuthError('Cuenta no válida.');
+    // reset: un propietario que ya entraba perdió su contraseña. Se anula la anterior y se cierran sus sesiones.
+    const reset=req.body?.reset===true;
     const {code}=await inRestaurant(site,()=>tx(async()=>{
-      const owner=await one('SELECT id FROM users WHERE id=$1 AND is_owner AND hash IS NULL FOR UPDATE',[id]);
+      const owner=await one('SELECT id FROM users WHERE id=$1 AND is_owner AND (hash IS NULL OR $2) FOR UPDATE',[id,reset]);
       if(!owner)throw new AuthError('La invitación ya no está pendiente.',409);
       return auth.resetUser({id:0},id);
     }));
@@ -113,7 +117,7 @@ export async function registerSite(body){
       ON CONFLICT DO NOTHING RETURNING id,slug,epoch`,[slug,name,email]);
     if(!site)throw new AuthError('No se pudo crear la cuenta. Si ya te registraste, pulsa «Entrar».',409);
     return provision(site,async()=>{
-      await saveSettings({name,demo:false});
+      await saveSettings({name,demo:false,currency:'PEN'});
       const user=await one(`INSERT INTO users(email,hash,is_owner,last_login_at)
         VALUES($1,$2,true,now()) RETURNING id,email,name,is_owner,session_version`,[email,hash]);
       return {site,user};
@@ -121,10 +125,10 @@ export async function registerSite(body){
   });
 }
 
-export async function directoryLogin(auth,emailRaw,password){
+export async function directoryLogin(auth,emailRaw,password,otp){
   const email=normalizeEmail(emailRaw);
   const site=await one('SELECT id,slug,epoch FROM public.giq_restaurants WHERE active AND signup_email=$1',[email]);
   if(!site)return null;
-  const user=await inRestaurant(site,()=>auth.login(email,password));
+  const user=await inRestaurant(site,()=>auth.login(email,password,otp));
   return user?{site,user}:null;
 }

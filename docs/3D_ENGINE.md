@@ -2,7 +2,18 @@
 
 Objetivo de la fase: comprobar qué vía da modelos fieles, ligeros y a escala real para cada tipo de plato, y que se ven bien en 3D y AR en iPhone y Android.
 
-## Vías que se prueban
+## Cómo funciona ahora (motor 0.18)
+
+1. **Tapete** (`tools/make-tapete.py`). Anillo de 24 marcadores alrededor del plato y otros mayores en los extremos. Papel mate, impresión al 100 %.
+2. **Captura** (`apps/server/public/panel/captura.mjs`, `tapete.mjs`). De los marcadores se obtiene la posición de la cámara y se cubren tres alturas: 54–80° (16 vistas), 33–52° (24) y 14–31° (24). Fotos de hasta 2880 px.
+3. **Situar el tapete** (`ia/perfil.py`). Con las cámaras de RealityScan (XMP) o COLMAP se triangulan las esquinas y se ajusta una semejanza robusta: mesa en y = 0, metros, frente del plato hacia +z. Si el error pasa de 2 mm, se usa el proceso antiguo.
+4. **Vajilla** (`ia/reparar_plato.py`). `contorno_exacto` ajusta círculo, óvalo o superelipse; `perfil_superior` mide la cara de arriba; `rehacer_vajilla` asienta el ruido, sustituye el borde a partir del 93 % del radio, tapa agujeros y cierra el lateral. La comida que pisa o desborda el borde se conserva. Si no hay un borde regular (hoja, tabla rota), se conserva lo observado.
+5. **Textura**: RealityScan o COLMAP, sobre la malla ya limpia. Lo que ninguna cámara vio se pinta del tono del esmalte.
+6. **Parecido** (`ia/calidad_3d.py`): media geométrica de detalle (SSIM), color y contorno en nueve vistas.
+
+Banco de pruebas sin GPU: ver la tabla de evidencia en `PROJECT_STATUS.md`.
+
+## Vías que se probaron en la fase 0
 
 | Vía | Cómo | Necesita | Estado |
 | --- | --- | --- | --- |

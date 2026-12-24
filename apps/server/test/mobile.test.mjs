@@ -39,5 +39,5 @@ test('modelo móvil con textura, normales, escala y base en cero', async () => {
   assert.ok(Math.abs(getBounds(out.listScenes()[0]).min[1]) < 1e-5);
   assert.equal(out.listExtensionsUsed().length,0);
   assert.ok(out.listMeshes()[0].listPrimitives()[0].getAttribute('NORMAL'));
-  assert.ok(out.listTextures()[0].getSize()[0] <= 1024);
+  assert.ok(out.listTextures()[0].getSize()[0] <= 1536);
 });

@@ -10,11 +10,11 @@ export async function recordRun(scanId,data){
   if(!scan)throw new UploadError('Reserva no disponible.',409);
   const engine=['RealityScan','COLMAP','TripoSR','Meshroom','Ejemplo'].includes(data.engine)?data.engine:null;
   const texture=/^\d{1,5}x\d{1,5}$/.test(data.texture)?data.texture:null;
-  await q(`INSERT INTO production_runs(run_id,scan_id,dish_id,seconds,score,cpu,gpu,ram,frames,selected,texture,engine,failed,warning)
-    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) ON CONFLICT(run_id) DO NOTHING`,
+  await q(`INSERT INTO production_runs(run_id,scan_id,dish_id,seconds,score,cpu,gpu,ram,frames,selected,texture,engine,failed,warning,likeness,mat_error_mm)
+    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) ON CONFLICT(run_id) DO NOTHING`,
     [data.id,scanId,scan.dish_id,number(data.seconds,604800),number(data.score,100,true),number(data.cpu,100),
       number(data.gpu,100),number(data.ram,65536),scan.frames,number(data.selected,scan.frames,true),texture,engine,
-      data.failed===true,data.warning===true]);
+      data.failed===true,data.warning===true,number(data.likeness,100,true),number(data.matErrorMm,100)]);
 }
 export async function recordVersion(dish,model,scan=null,run=null){
   if(!model)return;
@@ -50,7 +50,7 @@ async function report(internal,details){
     (SELECT COALESCE(sum(octet_length(bytes)),0) FROM mobile_models)::float8 AS mobile,
     (SELECT COALESCE(sum(octet_length(bytes)),0) FROM scan_frames)::float8 AS inputs,
     count(*)::int AS attempts, count(*) FILTER(WHERE failed)::int AS errors,
-    sum(seconds)::float8 AS seconds,round(avg(score) FILTER(WHERE model_id IS NOT NULL))::int AS quality,
+    sum(seconds)::float8 AS seconds,round(avg(likeness) FILTER(WHERE model_id IS NOT NULL))::int AS quality,
     round(avg(cpu))::int AS cpu, round(avg(gpu))::int AS gpu,max(ram) AS ram
     FROM production_runs WHERE recorded_at>=${period}`);
   totals.mb=(totals.media+totals.mobile+totals.inputs)/1e6;
@@ -63,15 +63,15 @@ async function report(internal,details){
   out.products=await q(`SELECT d.id,d.name,d.created_at,d.published,d.width_cm,d.depth_cm,d.height_cm,
     d.model_id,d.photo_id IS NOT NULL AS photo,m.size_bytes,m.input_bytes,m.triangles,m.created_at AS processed,
     octet_length(mm.bytes) AS mobile_bytes,v.reviewed_at,coalesce(r.engine,d.model_status) AS engine,
-    r.score,r.seconds,r.frames,r.selected,r.texture,r.warning ${internal?',r.cpu,r.gpu,r.ram':''},
+    r.score,r.likeness,r.mat_error_mm,r.seconds,r.frames,r.selected,r.texture,r.warning ${internal?',r.cpu,r.gpu,r.ram':''},
     (SELECT bottle FROM scans WHERE dish_id=d.id ORDER BY id DESC LIMIT 1) AS bottle
     FROM dishes d LEFT JOIN media m ON m.id=d.model_id LEFT JOIN mobile_models mm ON mm.model_id=m.id
     LEFT JOIN model_versions v ON v.model_id=m.id LEFT JOIN production_runs r ON r.model_id=m.id ORDER BY d.created_at DESC`);
-  out.versions=await q(`SELECT v.dish_id,v.created_at,v.size_bytes,coalesce(r.engine,v.engine) AS engine,r.score,r.seconds
+  out.versions=await q(`SELECT v.dish_id,v.created_at,v.size_bytes,coalesce(r.engine,v.engine) AS engine,r.score,r.likeness,r.seconds
     FROM model_versions v JOIN dishes d ON d.id=v.dish_id AND d.created_at=v.dish_created
     LEFT JOIN production_runs r ON r.model_id=v.model_id ORDER BY v.created_at DESC`);
   out.scans=await q(`SELECT dish_id,created_at,updated_at,status,engine,frames,error FROM scans ORDER BY id DESC`);
-  out.runs=await q(`SELECT dish_id,recorded_at,engine,failed,warning,seconds,score,frames,selected ${internal?',cpu,gpu,ram':''}
+  out.runs=await q(`SELECT dish_id,recorded_at,engine,failed,warning,seconds,score,likeness,mat_error_mm,frames,selected ${internal?',cpu,gpu,ram':''}
     FROM production_runs WHERE recorded_at>=${period} ORDER BY recorded_at DESC`);
   return out;
 }

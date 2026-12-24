@@ -8,20 +8,24 @@ import express from 'express';
 import {quickRoute,sendRanges} from './lib/quicklook.mjs';
 import multer from 'multer';
 import QRCode from 'qrcode';
+import sharp from 'sharp';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { platformOwner, platformRoutes, registerSite, directoryLogin, prefix, resolveSite } from './lib/restaurants.mjs';
 import { initDb, q, one, tx, restaurant, inRestaurant } from './lib/db.mjs';
 import { createAuth, rateLimit, sameOrigin, AuthError, userOut } from './lib/auth.mjs';
-import { UploadError, LIMITS, getMedia, getMobile, backfillMobile } from './lib/media.mjs';
+import { UploadError, LIMITS, getMobile, mediaHead, mediaBytes, savePhoto, deleteOrphanMedia, backfillMobile } from './lib/media.mjs';
+import { approveModel, rejectModel, restorePrevious } from './lib/kiri.mjs';
+import { auditRequests, recentActivity } from './lib/audit.mjs';
+import { listPlates, renamePlate, removePlate } from './lib/vajilla.mjs';
 import {
   publicMenu, adminDishes, createDish, updateDish, deleteDish, setPublished, getSettings, saveSettings, seedIfEmpty,
 } from './lib/dishes.mjs';
 import { recordEvent, stats, saveFeedback, listFeedback } from './lib/insights.mjs';
 import {usageRoutes,overview,recordRun} from './lib/usage.mjs';
-import {fleetClaim,fleetQueue,bindJob} from './lib/fleet.mjs';
-import { createWorkerToken, revokeWorkerToken, workerInfo, requireWorker, heartbeat, framesZip, submitResult, failScan, cancelScan, keepScan, releaseScan, startPhotoScan, startCapture, addCaptureFrames, finishCapture, cancelCapture } from './lib/worker.mjs';
-import { reorientDish } from './lib/dishes.mjs';
+import {fleetClaim,fleetQueue,bindJob,queueChanged} from './lib/fleet.mjs';
+import { createWorkerToken, revokeWorkerToken, workerInfo, requireWorker, heartbeat, framesZip, frameBytes, submitResult, failScan, cancelScan, keepScan, releaseScan, startPhotoScan, startCapture, addCaptureFrames, finishCapture, cancelCapture } from './lib/worker.mjs';
+import { reorientDish, legalInfo } from './lib/dishes.mjs';
 import { configureI18n, languageSettings, saveLanguageSettings, translateMissing, saveCategoryTranslations, exchangeRates } from './lib/i18n.mjs';
 import { designInfo, saveTheme, saveLogo, deleteLogo, currentThemeCss } from './lib/design.mjs';
 import { configureKiri, kiriInfo, saveKiriSettings, startScan, syncScans, listScans, startScanWatcher, MAX_FRAMES } from './lib/kiri.mjs';
@@ -29,6 +33,11 @@ import { configureKiri, kiriInfo, saveKiriSettings, startScan, syncScans, listSc
 const here = dirname(fileURLToPath(import.meta.url));
 const CARTA_DIR = join(here, '../carta-lab');
 const PANEL_DIR = join(here, 'public/panel');
+
+const FOTOS_POR_ENVIO = 6;
+// Sin caché ni hilos extra de imagen: en 512 MB la memoria importa más que unos milisegundos.
+sharp.cache(false);
+sharp.concurrency(1);
 
 export async function createApp(env = process.env) {
   await initDb(env.DATABASE_URL);
@@ -48,11 +57,24 @@ export async function createApp(env = process.env) {
       'Referrer-Policy': 'strict-origin-when-cross-origin',
       'X-Frame-Options': 'SAMEORIGIN',
       'Permissions-Policy': 'geolocation=(), microphone=()',
+      // Todo se sirve desde el propio sitio. El visor 3D usa WebAssembly y archivos temporales (blob:).
+      'Content-Security-Policy': "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' blob:; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self'; connect-src 'self' blob: data:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'",
     });
+    if (req.secure) res.set('Strict-Transport-Security', 'max-age=15552000');
     next();
   });
 
   const json = express.json({ limit: '20kb' });
+  // El servidor tiene 512 MB: como mucho dos subidas de fotos a la vez. El panel reintenta solo si recibe 429.
+  let subiendo = 0;
+  const turno = (req, res, next) => {
+    if (subiendo >= 2) { res.set('Retry-After', '2'); return res.status(429).json({ error: 'Hay otras fotos subiéndose. Se reintenta solo.' }); }
+    subiendo += 1;
+    let libre = false;
+    const soltar = () => { if (!libre) { libre = true; subiendo -= 1; } };
+    res.once('finish', soltar); res.once('close', soltar);
+    next();
+  };
   const upload = multer({
     storage: multer.memoryStorage(),
     limits: { fileSize: LIMITS.modelBytes, files: 2, fields: 120, fieldSize: 8 * 1024 },
@@ -102,10 +124,18 @@ export async function createApp(env = process.env) {
     req.giqSite=local;
     return inRestaurant(local,()=>site(req,res,err=>err?next(err):res.status(404).end()));
   }));
-  app.get('/registro',(_req,res)=>res.redirect(302,'/panel/?registro'));
+  // Los restaurantes entran por invitación. El alta libre dejaba enviar trabajos al motor a cualquiera.
+  const signupOpen=env.REGISTRO_ABIERTO==='1';
+  app.get('/api/legal',wrap(async(_req,res)=>res.set('Cache-Control','public, max-age=300').json(await legalInfo())));
+  app.get('/privacidad',(_req,res)=>res.redirect(302,'/privacidad.html'));
+  app.get('/registro',(_req,res)=>res.redirect(302,signupOpen?'/panel/?registro':'/restaurantes.html'));
   app.get('/entrar',(_req,res)=>res.redirect(302,'/panel/?entrar'));
   app.use(site);
-  site.use('/api/admin',(req,res,next)=>{res.set('Cache-Control','no-store');next();});
+  site.use('/api/admin',(req,res,next)=>{
+    res.set('Cache-Control','no-store');
+    if(!['GET','HEAD'].includes(req.method)){queueChanged();res.once('finish',queueChanged);}
+    next();
+  });
   // Los pilotos nunca usan la clave KIRI ni los enlaces de activación del laboratorio.
   site.use(['/api/kiri','/api/admin/setup','/api/admin/kiri','/api/admin/dishes/:id/scan'],(req,res,next)=>{
     if(!restaurant())return next();
@@ -115,7 +145,7 @@ export async function createApp(env = process.env) {
   // ---------- Público ----------
   site.get('/healthz', wrap(async (req, res) => {
     await q('SELECT 1');
-    res.json({ ok: true, version:'0.17.0' });
+    res.json({ ok: true, version:'0.18.0' });
   }));
 
   const sendMenu = wrap(async (req, res) => {
@@ -146,12 +176,13 @@ export async function createApp(env = process.env) {
     if (!m) return res.status(404).end();
     const mobile = req.path.startsWith('/mobile/');
     if (mobile && m[2] !== 'glb') return res.status(404).end();
-    const media = await (mobile ? getMobile : getMedia)(m[1]);
+    const media = await mediaHead(m[1], mobile);
     if (!media) return res.status(404).end();
     const etag = `"${media.sha256}"`;
     res.set({ 'Content-Type': media.mime, 'Cache-Control': res.locals.mediaCache || 'public, max-age=31536000, immutable', ETag: etag });
     if (req.headers['if-none-match'] === etag) return res.status(304).end();
-    const bytes=Buffer.isBuffer(media.bytes)?media.bytes:Buffer.from(media.bytes);
+    const bytes = await mediaBytes(m[1], media.sha256, mobile);
+    if (!bytes) return res.status(404).end();
     if(media.mime==='model/gltf-binary'){
       res.set('Accept-Ranges','bytes');
       return sendRanges(req,res,bytes);
@@ -181,7 +212,14 @@ export async function createApp(env = process.env) {
 
   // ---------- Ordenador del propietario (motor 3D local) ----------
   const workerRouter = express.Router();
-  workerRouter.use(rateLimit({ windowMs: 60_000, max: 120 }), requireWorker);
+  workerRouter.use(rateLimit({ windowMs: 60_000, max: 300 }), requireWorker);
+  const changesQueue = (req, res, next) => {
+    if (['GET', 'HEAD'].includes(req.method) || req.path === '/heartbeat') return next();
+    queueChanged();
+    res.once('finish', queueChanged);
+    next();
+  };
+  workerRouter.use(changesQueue);
   workerRouter.get('/usage',wrap(async(req,res)=>{
     res.set('Cache-Control','private, no-store');
     res.json(await overview(req,true));
@@ -205,6 +243,11 @@ export async function createApp(env = process.env) {
     res.set({ 'Content-Type': 'application/zip', 'Cache-Control': 'no-store' });
     await pipeline(zip,res);
   }));
+  workerRouter.get('/scans/:id/frames/:idx', wrap(async (req, res) => {
+    const bytes = await frameBytes(req.scanId, Number(req.params.idx));
+    res.set({ 'Content-Type': 'application/octet-stream', 'Cache-Control': 'no-store' });
+    res.end(bytes);
+  }));
   workerRouter.post('/scans/:id/result', withUpload, wrap(async (req, res) => res.json(await submitResult(req.scanId, req.files?.model?.[0], req.body))));
   workerRouter.post('/scans/:id/fail', json, wrap(async (req, res) => { await failScan(req.scanId, req.body); res.json({ ok: true }); }));
   site.use('/api/worker', workerRouter);
@@ -214,7 +257,7 @@ export async function createApp(env = process.env) {
   const setupLimit = rateLimit({ windowMs: 15 * 60_000, max: 10, failuresOnly: true, message: 'Demasiados intentos fallidos. Espera 15 minutos.' });
   const inviteLimit = rateLimit({ windowMs: 15 * 60_000, max: 20, failuresOnly: true, message: 'Demasiados intentos fallidos. Espera 15 minutos.' });
   const publicBase = (req) => (env.PUBLIC_URL || `${req.protocol}://${req.get('host')}`).replace(/\/$/, '');
-  const meOut = (u) => ({ email: u.email, name: u.name, isOwner: u.is_owner });
+  const meOut = (u) => ({ email: u.email, name: u.name, isOwner: u.is_owner, twoStep: Boolean(u.totp_secret) });
   const guard = (req, res) => {
     if (!auth.enabled) { res.status(503).json({ error: 'El panel no está configurado.' }); return false; }
     if (!sameOrigin(req)) { res.status(403).json({ error: 'Petición rechazada.' }); return false; }
@@ -229,13 +272,14 @@ export async function createApp(env = process.env) {
   site.post('/api/admin/register',signupLimit,json,wrap(async(req,res)=>{
     if(restaurant())return res.sendStatus(404);
     if(!guard(req,res))return;
+    if(!signupOpen)return res.status(403).json({error:'Las altas son por invitación. Pide tu enlace a Gastro IQ.'});
     enterSite(req,res,await registerSite(req.body),201);
   }));
   site.post('/api/admin/login', loginLimit, json, wrap(async (req, res) => {
     if (!guard(req, res)) return;
-    const user = !restaurant() && req.body?.directory===true ? null : await auth.login(req.body?.email, req.body?.password);
+    const user = !restaurant() && req.body?.directory===true ? null : await auth.login(req.body?.email, req.body?.password, req.body?.otp);
     if(!user && !restaurant()){
-      const match=await directoryLogin(auth,req.body?.email,req.body?.password);
+      const match=await directoryLogin(auth,req.body?.email,req.body?.password,req.body?.otp);
       if(match)return enterSite(req,res,match);
     }
     if (!user) return res.status(401).json({ error: 'Correo o contraseña incorrectos' });
@@ -267,13 +311,28 @@ export async function createApp(env = process.env) {
     res.set('Cache-Control', 'no-store');
     const user = await auth.sessionUser(req);
     res.json({
-      enabled: auth.enabled, loggedIn: Boolean(user), needsSetup: auth.enabled && !await auth.configured(),
+      signup: signupOpen, enabled: auth.enabled, loggedIn: Boolean(user), needsSetup: auth.enabled && !await auth.configured(),
       user: user ? {...meOut(user),superadmin:platformOwner(user,env)} : null,
     });
   }));
 
   const admin = express.Router();
-  admin.use(auth.requireAdmin);
+  admin.use(auth.requireAdmin, auditRequests);
+  const slowTry = rateLimit({ windowMs: 15 * 60_000, max: 10, failuresOnly: true, message: 'Demasiados intentos fallidos. Espera 15 minutos.' });
+  admin.get('/2fa', wrap(async (req, res) => {
+    if (req.user.totp_secret) return res.json({ enabled: true });
+    const { key, uri, token } = auth.startTotp(req.user);
+    res.json({ enabled: false, key, token, qr: await QRCode.toDataURL(uri, { margin: 1, width: 240 }) });
+  }));
+  admin.post('/2fa', slowTry, json, wrap(async (req, res) => {
+    auth.issue(res, await auth.enableTotp(req.user, req.body?.token, req.body?.code, req.body?.password), req.secure);
+    res.json({ enabled: true });
+  }));
+  admin.delete('/2fa', slowTry, json, wrap(async (req, res) => { await auth.disableTotp(req.user, req.body?.password); res.json({ enabled: false }); }));
+  admin.get('/actividad', auth.requireOwner, wrap(async (req, res) => res.json(await recentActivity())));
+  admin.get('/vajilla', wrap(async (req, res) => res.json({ plates: await listPlates() })));
+  admin.patch('/vajilla/:id', json, wrap(async (req, res) => { await renamePlate(req.params.id, req.body?.name); res.json({ ok: true }); }));
+  admin.delete('/vajilla/:id', wrap(async (req, res) => { await removePlate(req.params.id); res.status(204).end(); }));
   usageRoutes(admin,{wrap,json,superUser:user=>platformOwner(user,env),resolveSite,regenerate:startPhotoScan});
   platformRoutes(admin,{env,auth,wrap,json,publicBase});
   admin.use(['/worker/token','/kiri'],auth.requireOwner);
@@ -321,17 +380,17 @@ export async function createApp(env = process.env) {
   admin.delete('/dishes/:id', wrap(async (req, res) => { await deleteDish(req.params.id); res.status(204).end(); }));
   admin.get('/kiri', wrap(async (req, res) => res.json(await kiriInfo({ withBalance: true }))));
   admin.put('/kiri', json, wrap(async (req, res) => res.json(await saveKiriSettings(req.body))));
-  // 3D desde una foto, varias o fotogramas de un vídeo (campo «fotos», hasta 60, en tandas de 3 a un máximo de 4096 px).
+  // 3D desde una foto, varias o fotogramas de un vídeo (campo «fotos», en tandas pequeñas).
   const fotosUpload = multer({
     storage: multer.memoryStorage(),
-    limits: { fileSize: 12 * 1024 * 1024, files: 60, fields: 10, fieldSize: 1024 },
-  }).array('fotos', 60); // una sola petición (fotos sueltas) o tandas de la captura
-  const withFotos = (req, res, next) => fotosUpload(req, res, (err) => {
+    limits: { fileSize: 8 * 1024 * 1024, files: FOTOS_POR_ENVIO, fields: 10, fieldSize: 1024 },
+  }).array('fotos', FOTOS_POR_ENVIO);
+  const withFotos = (req, res, next) => turno(req, res, () => fotosUpload(req, res, (err) => {
     if (!err) return next();
-    const msg = err.code === 'LIMIT_FILE_SIZE' ? 'Alguna foto es demasiado grande (máx. 12 MB)'
-      : err.code === 'LIMIT_FILE_COUNT' || err.code === 'LIMIT_UNEXPECTED_FILE' ? `Máximo 60 fotos por envío` : 'No se pudo leer la subida';
+    const msg = err.code === 'LIMIT_FILE_SIZE' ? 'Alguna foto es demasiado grande (máx. 8 MB)'
+      : err.code === 'LIMIT_FILE_COUNT' || err.code === 'LIMIT_UNEXPECTED_FILE' ? `Máximo ${FOTOS_POR_ENVIO} fotos por envío` : 'No se pudo leer la subida';
     res.status(413).json({ error: msg });
-  });
+  }));
   admin.post('/dishes/:id/scan-foto', json, withFotos, wrap(async (req, res) => {
     res.status(202).json(await startPhotoScan(req.params.id, req.body || {}, { photos: req.files || [] }));
   }));
@@ -349,6 +408,18 @@ export async function createApp(env = process.env) {
   admin.post('/worker/token', wrap(async (req, res) => res.json({ token: await createWorkerToken() })));
   admin.delete('/worker/token', wrap(async (req, res) => { await revokeWorkerToken(); res.status(204).end(); }));
   admin.post('/scans/:id/cancel', wrap(async (req, res) => { await cancelScan(Number(req.params.id)); res.json({ ok: true }); }));
+  admin.post('/dishes/:id/modelo/aprobar', wrap(async (req, res) => res.json(await approveModel(req.params.id))));
+  admin.post('/dishes/:id/modelo/rechazar', wrap(async (req, res) => res.json(await rejectModel(req.params.id))));
+  admin.post('/dishes/:id/modelo/anterior', wrap(async (req, res) => res.json(await restorePrevious(req.params.id))));
+  admin.post('/dishes/:id/foto', withUpload, wrap(async (req, res) => {
+    const dish = await one('SELECT photo_id FROM dishes WHERE id=$1', [req.params.id]);
+    if (!dish) return res.status(404).json({ error: 'Ese plato no existe' });
+    if (!req.files?.photo?.[0]) return res.status(400).json({ error: 'Falta la foto' });
+    const id = await savePhoto(req.files.photo[0].buffer);
+    await q('UPDATE dishes SET photo_id=$2, updated_at=now() WHERE id=$1', [req.params.id, id]);
+    await deleteOrphanMedia([dish.photo_id]);
+    res.json({ poster: `media/${id}.webp` });
+  }));
   admin.post('/dishes/:id/reorient', json, wrap(async (req, res) => res.json(await reorientDish(req.params.id, req.body))));
   admin.get('/languages', wrap(async (req, res) => res.json(await languageSettings())));
   admin.put('/languages', json, wrap(async (req, res) => res.json(await saveLanguageSettings(req.body))));
@@ -399,7 +470,7 @@ export async function createApp(env = process.env) {
   // ---------- Errores ----------
   // eslint-disable-next-line no-unused-vars
   app.use((err, req, res, next) => {
-    if (err instanceof UploadError || err instanceof AuthError) return res.status(err.status).json({ error: err.message });
+    if (err instanceof UploadError || err instanceof AuthError) return res.status(err.status).json({ error: err.message, ...(err.extra || {}) });
     if (err?.type === 'entity.too.large') return res.status(413).json({ error: 'Petición demasiado grande' });
     if (err?.type === 'entity.parse.failed') return res.status(400).json({ error: 'Datos no válidos' });
     console.error('[error]', req.method, req.path, err);

@@ -1,6 +1,44 @@
 # Estado del proyecto
 
-**Versión:** v0.02 (en curso, 15-12-2026) · **Fase actual:** 0 — Laboratorio 3D y AR · **Coste acumulado:** 0 €
+**Versión:** v0.03 (en curso, 24-12-2026) · **Fase actual:** 0 — Laboratorio 3D y AR · **Coste acumulado:** 0 €
+
+## Tapete, vajilla medida y aprobación por el restaurante · Web 0.18.0 y Motor 0.18.0 · 24 de diciembre de 2026
+
+Decisiones del propietario: el negocio será en Perú, el restaurante escanea sus platos y se acepta el tapete impreso.
+
+### Qué cambia
+
+- **Tapete** (`apps/carta-lab/tapete/*.pdf`: A2, A2 en dos hojas A3 y A3). Marcadores AprilTag 36h11 con posiciones conocidas. Se descarga desde la pantalla de escaneo. Si la línea de 10 cm no mide 10 cm, se corrige la escala.
+- **Captura en el móvil**: la cámara se sitúa leyendo los marcadores (js-aruco2, MIT, en un Worker) y fotografía sola lo que falta: 64 vistas en tres alturas. Sin brújula ni orden obligatorio. La ruta sin tapete sigue disponible con 72 vistas (antes 108).
+- **Motor**: el tapete da mesa, centro y tamaño reales. Se mide el contorno (círculo, óvalo o rectángulo) y el perfil del plato, y el borde y el lateral se rehacen limpios **antes** de texturizar, de modo que el filo y los dibujos siguen saliendo de las fotos. Corrección suave de color con el papel. Sin tapete, el proceso anterior no cambia.
+- **Parecido con las fotos (0–100)**: se dibuja el modelo desde las cámaras reales y se compara detalle, color y contorno. Sustituye a la nota técnica al decidir. Por debajo de 60 se prueba con el otro motor y, si no mejora, se devuelve el motivo al restaurante.
+- **Aprobación**: en los locales el modelo llega como borrador; la carta no cambia hasta que alguien lo acepta. Se puede volver al modelo anterior y usar la vista 3D como foto.
+- **Vajilla**: cada escaneo con tapete aprende el plato vacío y lo reutiliza.
+- **Panel**: pestañas Platos, Diseño, Visitas y Ajustes. Alérgenos obligatorios para mostrar un plato (o «no contiene ninguno»). Soles por defecto en locales nuevos y nota de precios (IGV, recargo). Verificación en dos pasos, actividad de 180 días, restablecer el acceso de un propietario y datos legales.
+- **Carta**: «Ver en mi mesa» es la acción principal; el selector de calidad y el botón Objeto quedan para pruebas (`?calidad=1`, `?objeto=1`). Avisa cuando los alérgenos no están confirmados. La conversión de moneda funciona con base distinta del euro; el BCE no publica el sol, así que no hay conversión en cartas en soles. Página `/privacidad.html`, enlazada solo con responsable y correo rellenos.
+- **Servidor**: la caída por memoria del 23 y 24-12 se reprodujo (hasta 673 MB al preparar el ZIP de 108 fotos) y se corrigió: el motor descarga las fotos de una en una, máximo dos subidas a la vez. La cola se consulta en memoria para que Neon pueda dormir. Altas cerradas salvo `REGISTRO_ABIERTO=1`. CSP y HSTS. Render ejecuta `scripts/comprobar.mjs` al instalar: una versión que no arranca no se publica.
+- **Motor sin nadie delante**: atiende de 7 a 24 h de Lima (`HORARIO`, `ZONA_HORARIA`), fuera consulta cada 30 min. Guarda las fotos de los últimos 60 trabajos (`HISTORIAL`) para rehacerlos cuando el motor mejore.
+
+### Evidencia
+
+| Prueba | Tipo | Resultado |
+| --- | --- | --- |
+| Servidor, panel y carta | Automática (PGlite) | 104 de 104 |
+| Motor y visor (Node) | Automática | 45 de 45 |
+| Limpieza 3D (Python) | Automática | 42 de 42 |
+| Escena sintética: plato de 27,0 cm con filo y dibujos, superficie con ruido y agujeros | Banco | 27,0 cm medidos, perfil con 0,3 mm de error mediano |
+| Cámaras calculadas con COLMAP (CPU) sobre esas fotos | Banco | Error de posición 0,1 mm; tapete 0,26 mm |
+| Ocho formas (óvalo, cuadrado, rectángulo, bol, llano, pizarra, comida que desborda, hoja) | Banco | Medidas a ±2 mm; el bol de 7 cm sale 6 mm más bajo |
+| Nota de parecido | Banco | Bueno 97 · fotos desajustadas 4 mm 57 · mesa pegada 29 · borde comido 29 · esfera de ruido 2 (la nota técnica le daba 100) |
+| Cámara en Chromium con vídeo falso | Banco | 64 de 64 vistas en 65 s |
+| Recorrido completo: fotos → cola → motor → borrador → aprobación → carta | Banco, con RealityScan simulado | Correcto |
+
+### Pendiente
+
+- **Física**: RealityScan real con fotos del tapete, móviles iPhone y Android, tapete impreso, AR en mesa. Nada de esto se ha probado todavía. El umbral de 60 en el parecido está calibrado con escenas sintéticas; hay que revisarlo con 10 platos reales.
+- Mover fotos y modelos fuera de PostgreSQL (Cloudflare R2: cuenta y claves del propietario). Mientras tanto hay caché en disco en el servidor.
+- Texto de privacidad: rellenar responsable en Restaurantes y revisión por un abogado (Ley 29733 de Perú y RGPD).
+- Dominio propio antes de imprimir QR.
 
 ## Registro público de restaurantes · Web 0.17.0 · 23 de diciembre de 2026
 

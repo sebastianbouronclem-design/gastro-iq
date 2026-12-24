@@ -31,7 +31,7 @@ const activate=(path,link,pw=password)=>request(path+admin+'invite','','POST',{c
 const create=slug=>request(registry,root,'POST',{slug,name:'Local '+slug,email});
 before(async()=>{
   const app=await createApp({DATABASE_URL:'pglite:memory',NODE_ENV:'test',SEED:'false',
-    SESSION_SECRET:'solo-pruebas',ADMIN_PASSWORD:password,SUPERADMIN_USER_ID:'1'});
+    SESSION_SECRET:'solo-pruebas',ADMIN_PASSWORD:password,SUPERADMIN_USER_ID:'1',REGISTRO_ABIERTO:'1'});
   server=app.listen(0);
   base='http://127.0.0.1:'+server.address().port;
   root=await cookieOf(request(admin+'login','','POST',{email,password}));
@@ -94,6 +94,7 @@ test('dos cartas concurrentes con igual plato, temas, logo, QR y fotos privados'
     f.set('name','Tarta');
     f.set('price',price);
     f.set('published','true');
+    f.set('noAllergens','true');
     f.set('photo',new Blob([photo],{type:'image/jpeg'}),'tarta.jpg');
     await json(request(path+admin+'dishes',c,'POST',f),201);
     await json(request(path+admin+'design',c,'PUT',theme));
@@ -212,11 +213,19 @@ test('una laptop recibe dos trabajos con el mismo ID local y devuelve cada resul
   const usage={id:crypto.randomUUID(),engine:'TripoSR',seconds:360,cpu:45,gpu:83,ram:8.7,texture:'2048x2048',selected:1,score:74};
   await ok(motor(path+'usage',usage));
   await ok(motor(path+'usage',usage));
-  f.set('usage',JSON.stringify(usage));
+  // Sin nadie delante: lo que no se parece a sus fotos se rechaza; lo demás llega como borrador para el local.
   f.set('automatic','true');
+  f.set('usage',JSON.stringify({...usage,likeness:40}));
   await ok(motor(path+'result',f),409);
-  f.set('automatic','false');
-  await ok(motor(path+'result',f));
+  f.set('usage',JSON.stringify(usage));
+  assert.equal((await json(motor(path+'result',f))).pending,true);
+  let mine=(await json(request(A+admin+'dishes',a))).dishes[0];
+  assert.equal(mine.model,null,'la carta no cambia hasta que el restaurante lo aprueba');
+  assert.ok(mine.draft.model);
+  await ok(request(B+admin+'dishes/tarta/modelo/aprobar',b,'POST'),409);
+  await ok(request(A+'/'+mine.draft.model),404);
+  await ok(request(A+'/'+mine.draft.model,a));
+  await ok(request(A+admin+'dishes/tarta/modelo/aprobar',a,'POST'));
   const report=await json(motor('usage'));
   const local=report.find(r=>r.slug==='sol');
   assert.equal(local.totals.attempts,1);
@@ -304,7 +313,7 @@ test('registro abierto, sesión aislada, reingreso y motor compartido sin creden
   await ok(request(path2+admin+'dishes',cookie),401);
   assert.equal((await json(request(path2+'/menu.json'))).restaurant.name,'Mi restaurante');
   const f=new FormData();
-  f.set('name','Café');f.set('price','5');f.set('published','true');
+  f.set('name','Café');f.set('price','5');f.set('published','true');f.set('noAllergens','true');
   const dish=await json(request(path+admin+'dishes',cookie,'POST',f),201);
   const scan=await json(request(path+admin+'dishes/'+dish.id+'/captura',cookie,'POST'),201);
   const frames=new FormData();

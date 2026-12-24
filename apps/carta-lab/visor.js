@@ -193,7 +193,8 @@ export function modeloInicial(dish) {
 
 // El modo Objeto usa el mismo visor y la misma órbita, sin volver a descargar el GLB.
 function modoObjeto(box, viewer, dish, el, t, toggle, foto) {
-  const open=el('button',{type:'button',class:'object-open',text:t('objectView'),'aria-haspopup':'dialog'});
+  const pedido=new URLSearchParams(window.location?.search).has('objeto');
+  const open=el('button',{type:'button',class:'object-open'+(pedido?'':' oculto'),text:t('objectView'),'aria-haspopup':'dialog'});
   const close=el('button',{type:'button',class:'object-close',text:'×','aria-label':t('closeObject')});
   const reset=el('button',{type:'button',class:'object-reset',text:'↺','aria-label':t('resetView'),title:t('resetView')});
   const title=el('strong',{text:dish.name});
@@ -323,7 +324,8 @@ export function montarVisor({ box, dish, note, el, t, track, spinModel, gpu = ad
     }
     function qualityControl(){
       if(!distinct)return;
-      select=el('select',{class:'viewer-quality','aria-label':t('quality')});
+      const q=new URLSearchParams(window.location?.search);
+      select=el('select',{class:'viewer-quality'+(q.has('calidad')||q.has('detalle')?'':' oculto'),'aria-label':t('quality')});
       for(const [value,key] of [['auto','automatic'],['standard','standard'],['hd','highDefinition']]){
         select.append(el('option',{value,text:t(key)}));
       }
@@ -335,6 +337,7 @@ export function montarVisor({ box, dish, note, el, t, track, spinModel, gpu = ad
         change(mode==='auto'?modeloInicial({...dish,ignoreDetail:true}):mode==='hd'?dish.model:dish.mobileModel);
         if(mode==='auto')automatic();
       });
+      // El cambio a alta definición es automático al acercarse. El selector queda para pruebas (?calidad=1).
       box.append(select);
     }
     function finishChange(){
@@ -361,6 +364,7 @@ export function montarVisor({ box, dish, note, el, t, track, spinModel, gpu = ad
       limit=ajustarVista(viewer,dish);
     }
     function avisoAngle(){
+      if(limit>=70){note.hidden=true;return;} // solo si el modelo tiene el borde incompleto
       note.textContent=t('arAngle',{angle:limit});
       note.hidden=false;
     }
@@ -464,10 +468,7 @@ export function montarVisor({ box, dish, note, el, t, track, spinModel, gpu = ad
       spinModel(viewer);
       diagnostico(viewer, note, el, inicio);
       if (!viewer.canActivateAR) aviso('noAR');
-      else {
-        note.textContent=t('arAngle',{angle:limit});
-        note.hidden=false;
-      }
+      else avisoAngle();
     });
     function falloAR() {
       if (current !== viewer || !arTimer) return;
