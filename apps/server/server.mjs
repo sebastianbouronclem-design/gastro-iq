@@ -25,7 +25,7 @@ import { recordEvent, stats, saveFeedback, listFeedback } from './lib/insights.m
 import {usageRoutes,overview,recordRun} from './lib/usage.mjs';
 import {fleetClaim,fleetQueue,bindJob,queueChanged} from './lib/fleet.mjs';
 import { createWorkerToken, revokeWorkerToken, workerInfo, requireWorker, heartbeat, framesZip, frameBytes, submitResult, failScan, cancelScan, keepScan, releaseScan, startPhotoScan, startCapture, addCaptureFrames, finishCapture, cancelCapture } from './lib/worker.mjs';
-import { reorientDish, legalInfo } from './lib/dishes.mjs';
+import { reorientDish, legalInfo, mediaUrl } from './lib/dishes.mjs';
 import { configureI18n, languageSettings, saveLanguageSettings, translateMissing, saveCategoryTranslations, exchangeRates } from './lib/i18n.mjs';
 import { designInfo, saveTheme, saveLogo, deleteLogo, currentThemeCss } from './lib/design.mjs';
 import { configureKiri, kiriInfo, saveKiriSettings, startScan, syncScans, listScans, startScanWatcher, MAX_FRAMES } from './lib/kiri.mjs';
@@ -145,7 +145,7 @@ export async function createApp(env = process.env) {
   // ---------- Público ----------
   site.get('/healthz', wrap(async (req, res) => {
     await q('SELECT 1');
-    res.json({ ok: true, version:'0.18.1' });
+    res.json({ ok: true, version:'0.18.2' });
   }));
 
   const sendMenu = wrap(async (req, res) => {
@@ -418,7 +418,7 @@ export async function createApp(env = process.env) {
     const id = await savePhoto(req.files.photo[0].buffer);
     await q('UPDATE dishes SET photo_id=$2, updated_at=now() WHERE id=$1', [req.params.id, id]);
     await deleteOrphanMedia([dish.photo_id]);
-    res.json({ poster: `media/${id}.webp` });
+    res.json({ poster: mediaUrl(id, 'webp') });
   }));
   admin.post('/dishes/:id/reorient', json, wrap(async (req, res) => res.json(await reorientDish(req.params.id, req.body))));
   admin.get('/languages', wrap(async (req, res) => res.json(await languageSettings())));

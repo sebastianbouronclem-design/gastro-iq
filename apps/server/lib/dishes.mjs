@@ -265,7 +265,10 @@ export async function saveLegal(body) {
   return legalInfo();
 }
 
-const mediaUrl = (id, ext) => (id ? `media/${id}.${ext}` : null);
+// Los archivos se guardan un año en el navegador. El número obliga a pedirlos otra vez: la 0.18.0 sirvió copias corruptas
+// durante nueve minutos y quien las recibió no volvería a preguntar por ellas.
+const MEDIA_VERSION = '?v=2';
+export const mediaUrl = (id, ext) => (id ? `media/${id}.${ext}${MEDIA_VERSION}` : null);
 
 function dishOut(d) {
   return {
@@ -281,7 +284,7 @@ function dishOut(d) {
     sizeLabel: d.size_label,
     dimensions: { widthCm: d.width_cm, depthCm: d.depth_cm, heightCm: d.height_cm },
     model: mediaUrl(d.model_id, 'glb'),
-    mobileModel: d.mobile_ready ? `mobile/${d.model_id}.glb` : undefined,
+    mobileModel: d.mobile_ready ? `mobile/${d.model_id}.glb${MEDIA_VERSION}` : undefined,
     poster: mediaUrl(d.photo_id, 'webp'),
     modelStatus: d.model_status,
     featured: d.featured,

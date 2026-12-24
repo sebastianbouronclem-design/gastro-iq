@@ -2,6 +2,7 @@
 // La lógica de colores y contraste está en apps/carta-lab/theme.mjs (compartida con el panel y la carta).
 import { q, getSetting, setSetting, deleteSetting } from './db.mjs';
 import { savePhoto, UploadError } from './media.mjs';
+import { mediaUrl } from './dishes.mjs';
 import { normalizeTheme, checkTheme, themeCss, FONTS, PRESETS, RADII, MOTIONS } from '../../carta-lab/theme.mjs';
 
 export async function getTheme() {
@@ -28,7 +29,7 @@ export async function designInfo() {
   const logo = await logoId();
   return {
     theme,
-    logo: logo ? `/media/${logo}.webp` : null,
+    logo: logo ? `/${mediaUrl(logo, 'webp')}` : null,
     checks: checkTheme(theme),
     options: {
       presets: Object.entries(PRESETS).map(([id, p]) => ({ id, name: p.name })),

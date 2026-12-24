@@ -374,7 +374,7 @@ export function montarVisor({ box, dish, note, el, t, track, spinModel, gpu = ad
     }
     current = viewer;
     // Safari puede recibir el USDZ ya preparado. Nunca bloquear la vista GLB.
-    const match = /^mobile\/([a-f0-9-]{36})\.glb$/.exec(src);
+    const match = /^mobile\/([a-f0-9-]{36})\.glb(?:\?|$)/.exec(src);
     if (match && document.createElement?.('a')?.relList?.supports?.('ar')) {
       const url = 'quick/' + match[1] + '.usdz';
       fetch(url, {method:'HEAD', signal:window.AbortSignal?.timeout?.(8000)}).then(response => {
