@@ -4,7 +4,9 @@
 
 ## Tapete, vajilla medida y aprobación por el restaurante · Web 0.18.0 y Motor 0.18.0 · 24 de diciembre de 2026
 
-Decisiones del propietario: el negocio será en Perú, el restaurante escanea sus platos y se acepta el tapete impreso.
+**Publicado** el 24-12-2026 en producción (web 0.18.2) y en `motor-estable` (motor 0.18.0), con autorización del propietario.
+
+Decisiones del propietario: el negocio será en Perú, el restaurante escanea sus platos y se acepta el tapete impreso. No se incluye a Claude ni otra IA de pago en la creación o revisión del 3D; primero se prueba este trabajo con platos reales.
 
 ### Qué cambia
 
@@ -35,7 +37,7 @@ Decisiones del propietario: el negocio será en Perú, el restaurante escanea su
 
 ### Incidencia del 24 de diciembre
 
-Al publicar la 0.18.0, las fotos y los modelos 3D dejaron de verse en la web. El controlador de PostgreSQL no admite lecturas binarias y corrompía los archivos al pasarlos por texto; los datos guardados no se tocaron. Las pruebas usaban solo PGlite, que no lo reproduce. Corregido en la 0.18.1: los archivos viajan en base64, se comprueba su huella antes de guardarlos en caché y las pruebas de cada cambio se ejecutan también contra PostgreSQL 16.
+Al publicar la 0.18.0, las fotos y los modelos 3D dejaron de verse en la web. El controlador de PostgreSQL no admite lecturas binarias y corrompía los archivos al pasarlos por texto; los datos guardados no se tocaron. Las pruebas usaban solo PGlite, que no lo reproduce. Corregido en la 0.18.1: los archivos viajan en base64, se comprueba su huella antes de guardarlos en caché y las pruebas de cada cambio se ejecutan también contra PostgreSQL 16. Duró nueve minutos (19:44 a 19:53 UTC). Los navegadores que abrieron la carta en ese rato guardaron las copias malas, así que en la 0.18.2 las direcciones llevan una versión (`MEDIA_VERSION` en `lib/dishes.mjs`) y se piden de nuevo.
 
 ### Pendiente
 
