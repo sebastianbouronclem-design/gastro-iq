@@ -1,0 +1,31 @@
+# Todas las pruebas en cada cambio. Un pull request no debería unirse a main si esto falla.
+name: Pruebas
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  pruebas:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Servidor
+        run: npm ci && npm test
+        working-directory: apps/server
+      - name: Motor y visor
+        run: npm ci && node --test *.test.mjs ../../apps/carta-lab/visor.test.mjs
+        working-directory: workers/reconstruction
+      - name: Limpieza 3D (Python)
+        run: |
+          pip install numpy==1.26.4 scipy==1.13.1 pillow==10.4.0 trimesh==4.0.5 opencv-python-headless==4.11.0.86 networkx
+          python -m unittest discover -s ia
+        working-directory: workers/reconstruction

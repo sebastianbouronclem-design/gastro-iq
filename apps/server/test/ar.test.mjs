@@ -39,7 +39,7 @@ test('un modelo subido sale sin extensiones obligatorias, con textura JPEG', asy
   const old = await oldStyleGlb();
   assert.ok(needsArFix(old), 'el de partida exige extensiones');
   const form = new FormData();
-  form.set('name', 'Prueba AR'); form.set('price', '9');
+  form.set('name', 'Prueba AR'); form.set('price', '9'); form.set('noAllergens', 'true');
   form.set('model', new Blob([old]), 'm.glb');
   form.set('widthCm', '24');
   const r = await fetch(`${base}/api/admin/dishes`, { method: 'POST', headers: { Cookie: cookie, Origin: base }, body: form });

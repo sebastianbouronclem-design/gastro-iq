@@ -83,19 +83,19 @@ test('subir un plato con foto y modelo: se guarda, se escala a tamaño real y ap
 
 test('rechaza archivos que no son lo que dicen y modelos sin medida', async () => {
   const form = new FormData();
-  form.set('name', 'Falso'); form.set('price', '1');
+  form.set('name', 'Falso'); form.set('price', '1'); form.set('noAllergens', 'true');
   form.set('model', new Blob([Buffer.from('esto no es un glb')]), 'falso.glb');
   form.set('widthCm', '20');
   let res = await api('/api/admin/dishes', { method: 'POST', body: form, headers: origin() });
   assert.equal(res.status, 400);
   const model = await readFile(new URL('../../carta-lab/models/pizza.glb', import.meta.url));
   const f2 = new FormData();
-  f2.set('name', 'Sin medida'); f2.set('price', '1');
+  f2.set('name', 'Sin medida'); f2.set('price', '1'); f2.set('noAllergens', 'true');
   f2.set('model', new Blob([model]), 'pizza.glb');
   res = await api('/api/admin/dishes', { method: 'POST', body: f2, headers: origin() });
   assert.equal(res.status, 400);
   assert.match((await res.json()).error, /medida/);
-  const f3 = new FormData(); f3.set('name', 'Foto mala'); f3.set('price', '1');
+  const f3 = new FormData(); f3.set('name', 'Foto mala'); f3.set('price', '1'); f3.set('noAllergens', 'true');
   f3.set('photo', new Blob([Buffer.from('nada')]), 'x.jpg');
   res = await api('/api/admin/dishes', { method: 'POST', body: f3, headers: origin() });
   assert.equal(res.status, 400);

@@ -4,10 +4,11 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { Zip, ZipPassThrough } from 'fflate';
 import sharp from 'sharp';
-import { restaurant, tx, q, one, getSetting, setSetting, deleteSetting, toBuffer } from './db.mjs';
+import { restaurant, tx, q, one, bytesOf, getSetting, setSetting, deleteSetting, toBuffer } from './db.mjs';
 import { UploadError, savePhoto, deleteOrphanMedia } from './media.mjs';
 import {recordRun} from './usage.mjs';
 import { attachScanModel } from './kiri.mjs';
+import { learnPlate, parsePlate, plateLibrary } from './vajilla.mjs';
 
 const sha = (s) => createHash('sha256').update(String(s)).digest('hex');
 const WORKER_ENGINES = ['local', 'ia', 'real'];
@@ -23,7 +24,7 @@ async function centralInfo(){
   if(!row)return null;
   const machine=row.paired&&row.info?JSON.parse(row.info):null;
   if(machine)machine.name='Gastro IQ';
-  return {paired:!!row.paired,seen:row.paired?row.seen:null,machine};
+  return {paired:!!row.paired,seen:row.paired?seenAt('0')||row.seen:null,machine};
 }
 export async function createWorkerToken() {
   return tx(async()=>{
@@ -34,6 +35,7 @@ export async function createWorkerToken() {
     const token = `giq-w-${randomBytes(24).toString('base64url')}`;
     await setSetting('worker_token_hash', sha(token));
     await deleteSetting('worker_last_seen');
+    presence.delete(siteKey());
     return token;
   });
 }
@@ -41,6 +43,7 @@ export async function createWorkerToken() {
 export async function revokeWorkerToken() {
   await deleteSetting('worker_token_hash');
   await deleteSetting('worker_last_seen');
+  presence.delete(siteKey());
 }
 
 export async function workerInfo() {
@@ -51,7 +54,7 @@ export async function workerInfo() {
            FROM scans WHERE engine IN ('local', 'ia', 'real')`),
   ]);
   const central=await centralInfo();
-  const stamp=central?central.seen:lastSeen;
+  const stamp=central?central.seen:(lastSeen&&seenAt(siteKey()))||lastSeen;
   const seen=stamp?new Date(stamp):null;
   return {
     central:!!central, paired: central?central.paired:Boolean(hash),
@@ -63,16 +66,28 @@ export async function workerInfo() {
   };
 }
 
+/* El motor pregunta cada pocos segundos, también de noche. Contestarle desde memoria deja dormir a la base de datos:
+ * despierta todo el mes gastaría 182 de las 100 horas de cálculo gratuitas de Neon. Hay una sola instancia del servidor. */
+const SAVE_SEEN_MS = 10 * 60_000;
+const presence = new Map(); // local → { hash, at, seen, saved }
+const siteKey = (id) => String(id ?? restaurant()?.id ?? 0);
+export const forgetWorkers = () => { for (const p of presence.values()) p.hash = null; };
+const seenAt = (key) => { const p = presence.get(key); return p?.seen ? new Date(p.seen).toISOString() : null; };
+
 /** Middleware: exige la clave del ordenador en «Authorization: Bearer giq-w-…». */
 export async function requireWorker(req, res, next) {
   try {
-    const stored = await getSetting('worker_token_hash');
+    const p = presence.get(siteKey()) || {};
+    presence.set(siteKey(), p);
+    if (!p.hash || Date.now() - p.at > SAVE_SEEN_MS) { p.hash = await getSetting('worker_token_hash'); p.at = Date.now(); }
+    const stored = p.hash;
     const token = (req.headers.authorization || '').replace(/^Bearer\s+/i, '');
     if (!stored || !token) return res.status(401).json({ error: 'Clave del ordenador no válida. Genera una nueva en Panel → Ajustes.' });
     const a = Buffer.from(sha(token)); const b = Buffer.from(stored);
     if (a.length !== b.length || !timingSafeEqual(a, b)) return res.status(401).json({ error: 'Clave del ordenador no válida. Genera una nueva en Panel → Ajustes.' });
     if(!restaurant())req.rootMotor=stored;
-    await setSetting('worker_last_seen', new Date().toISOString());
+    p.seen = Date.now();
+    if (!p.saved || p.seen - p.saved > SAVE_SEEN_MS) { p.saved = p.seen; await setSetting('worker_last_seen', new Date(p.seen).toISOString()); }
     next();
   } catch (err) {
     next(err);
@@ -87,8 +102,12 @@ export async function heartbeat(body) {
     version: typeof body?.version === 'string' ? body.version.slice(0, 20) : null,
     engines: Array.isArray(body?.engines) ? body.engines.filter((e) => WORKER_ENGINES.includes(e)) : [],
   };
-  await setSetting('worker_info', JSON.stringify(info));
-  return workerInfo();
+  const p = presence.get(siteKey());
+  const text = JSON.stringify(info);
+  if (p && p.info === text) return { ok: true };
+  await setSetting('worker_info', text);
+  if (p) p.info = text;
+  return { ok: true };
 }
 
 
@@ -111,7 +130,7 @@ export async function claimScan(engines, scanId = null) {
            AND ($3::bigint IS NULL OR id = $3::bigint)
          ORDER BY id LIMIT 1
          FOR UPDATE SKIP LOCKED)
-      RETURNING id, dish_id, engine, frames, width_cm, depth_cm, height_cm, bottle`,
+      RETURNING id, dish_id, engine, frames, width_cm, depth_cm, height_cm, bottle, mat, mat_scale`,
     [STALE, list, only],
   );
   const scan = rows[0];
@@ -120,6 +139,7 @@ export async function claimScan(engines, scanId = null) {
   return {
     bottle: scan.bottle, id: Number(scan.id), dishId: scan.dish_id, dishName: dish?.name || scan.dish_id, engine: scan.engine,
     frames: scan.frames, widthCm: scan.width_cm, heightCm: scan.height_cm,
+    mat: scan.mat, matScale: scan.mat_scale, plates: scan.mat && !scan.bottle ? await plateLibrary() : undefined,
   };
 }
 
@@ -168,7 +188,8 @@ const engineFor = async (frames) => (frames >= REAL_MIN_FRAMES && await workerCa
 
 const motorUnavailable=w=>w.central?'El motor central no está disponible. Vuelve a intentarlo más tarde.':'Primero conecta tu ordenador: Ajustes y QR → Mi ordenador.';
 export const DEFAULT_PLATE_CM = 26; // plato llano normal: se usa si no se indica tamaño (se puede cambiar al editar)
-export const MAX_PHOTO_FRAMES = 108; // tres alturas de 36 vistas
+export const MAX_PHOTO_FRAMES = 72; // tres alturas; más fotos solo alargaban la cola y llenaban la base de datos
+export const MATS = ['A2', 'A3'];
 
 /**
  * 3D desde fotos o vídeo (IA en el ordenador del propietario). Sin medidas obligatorias.
@@ -297,17 +318,21 @@ async function closeCapture(id,body){
       throw new UploadError('Actualiza Gastro IQ Motor y usa el escaneo completo de la botella.');
   }
   const widthCm = Number.isFinite(n) && n > 0 && n <= 200 ? n : dish?.width_cm || DEFAULT_PLATE_CM;
-  if (dish && !dish.photo_id) {
+  const mat = MATS.includes(body.mat) ? body.mat : null;
+  const scale = Number(body.matScale);
+  const matScale = mat ? (scale >= 0.8 && scale <= 1.2 ? scale : 1) : null;
+  // Sobre el tapete la foto sale con los marcadores alrededor: no sirve para la carta. Se toma del modelo al aprobarlo.
+  if (dish && !dish.photo_id && !mat) {
     const first = await one('SELECT bytes FROM scan_frames WHERE scan_id = $1 ORDER BY idx LIMIT 1', [scan.id]);
     const photoId = await savePhoto(toBuffer(first.bytes));
     await q('UPDATE dishes SET photo_id = $2, updated_at = now() WHERE id = $1', [scan.dish_id, photoId]);
   }
-  if (dish && !dish.width_cm) await q('UPDATE dishes SET width_cm = $2 WHERE id = $1', [scan.dish_id, widthCm]);
+  if (dish && !dish.width_cm && !mat) await q('UPDATE dishes SET width_cm = $2 WHERE id = $1', [scan.dish_id, widthCm]);
   const engine = await engineFor(scan.frames);
   const same = !bottle && widthCm === dish?.width_cm;
   await q(
-    `UPDATE scans SET status = 'en_cola', engine = $2, width_cm = $3, depth_cm = $4, height_cm = $5, bottle = $6, updated_at = now() WHERE id = $1`,
-    [scan.id, engine, widthCm, bottle ? widthCm : same ? dish.depth_cm : null, bottle ? height : same ? dish.height_cm : null, bottle],
+    `UPDATE scans SET status = 'en_cola', engine = $2, width_cm = $3, depth_cm = $4, height_cm = $5, bottle = $6, mat = $7, mat_scale = $8, set_photo = set_photo AND $7::text IS NULL, updated_at = now() WHERE id = $1`,
+    [scan.id, engine, widthCm, bottle ? widthCm : same ? dish.depth_cm : null, bottle ? height : same ? dish.height_cm : null, bottle, mat, matScale],
   );
   return { id: Number(scan.id), status: 'en_cola', engine, frames: scan.frames, widthCm };
 }
@@ -317,9 +342,16 @@ export async function cancelCapture(id) {
   await q("DELETE FROM scans WHERE id = $1 AND status = 'enviando'" , [scan.id]);
 }
 
-/** Imagen subida → JPEG de hasta 4096 px, girada según EXIF y sin metadatos. Rechaza lo que no sea imagen. */
+/**
+ * Imagen subida → JPEG de hasta 4096 px, girada según EXIF y sin metadatos. Rechaza lo que no sea imagen.
+ * El panel ya envía JPEG sin metadatos y a su tamaño: esos pasan tal cual. Volver a comprimirlos
+ * perdía detalle y necesitaba unos 50 MB por foto 4K en un servidor de 512 MB.
+ */
 async function normalizeFrame(buffer) {
   try {
+    const m = await sharp(buffer, { limitInputPixels: 65000000 }).metadata();
+    const jpeg = buffer[0] === 0xff && buffer[1] === 0xd8 && buffer.lastIndexOf(Buffer.from([0xff, 0xd9])) > buffer.length - 64;
+    if (jpeg && m.format === 'jpeg' && !m.exif && !m.xmp && !m.iptc && Math.max(m.width, m.height) <= 4096) return buffer;
     return await sharp(buffer, { failOn: 'error', limitInputPixels: 65000000 }).rotate()
       .resize({ width: 4096, height: 4096, fit: 'inside', withoutEnlargement: true })
       .jpeg({ quality: 93, chromaSubsampling: '4:2:0' }).toBuffer();
@@ -364,15 +396,29 @@ export async function framesZip(id) {
   })();
 }
 
+/** Una sola foto del escaneo: el motor las pide de una en una y el servidor nunca junta la captura. */
+export async function frameBytes(id, idx) {
+  const scan = await lockedScan(id);
+  if (!Number.isInteger(idx) || idx < 0 || idx >= scan.frames) throw new UploadError('Esa foto no existe', 404);
+  const bytes = await bytesOf('SELECT bytes FROM scan_frames WHERE scan_id=$1 AND idx=$2', [id, idx]);
+  if (!bytes) throw new UploadError('Esa foto ya no está guardada', 410);
+  return bytes;
+}
+
+export const LIKENESS_MIN = 60;
+/** Los locales aprueban cada modelo; la carta original del laboratorio publica directamente. */
+const needsApproval = () => Boolean(restaurant());
+
 export async function submitResult(id, file, body) {
+  let metrics = null;
   const scan = await lockedScan(id);
   if (!file?.buffer?.length) throw new UploadError('Falta el modelo GLB');
   if (scan.bottle && body?.engineUsed !== 'real') throw new UploadError('Esta botella requiere fotogrametría.');
   let run=null;
   if(body?.usage){
-    let metrics;
     try { metrics=JSON.parse(body.usage); } catch { throw new UploadError('Medición inválida.'); }
-    if(body.automatic==='true' && (!Number.isInteger(metrics?.score)||metrics.score<80||metrics.warning||metrics.failed))
+    // Sin nadie delante solo se envía un modelo que se parece a sus propias fotos y no tiene alertas.
+    if(body.automatic==='true' && (!Number.isInteger(metrics?.likeness)||metrics.likeness<LIKENESS_MIN||metrics.warning||metrics.failed))
       throw new UploadError('El modelo requiere revisión manual.',409);
     await recordRun(id,metrics);
     run=metrics.id;
@@ -390,8 +436,11 @@ export async function submitResult(id, file, body) {
   }
   // Fotogrametría que falló y se resolvió con la IA: la carta debe decir que es aproximado.
   const status = scan.engine === 'real' ? (body?.engineUsed === 'ia' ? 'ia' : 'escaneado') : null;
-  const model = await attachScanModel(scan, file.buffer, { up: body?.up === 'z' ? 'z' : 'y', flip: body?.flip === 'true', status, run });
-  return { ok: true, dishId: scan.dish_id, model: model ? { widthCm: model.widthCm, heightCm: model.heightCm, triangles: model.triangles } : null };
+  const measured = Boolean(scan.mat) && body?.measured === 'true' && !scan.bottle;
+  const model = await attachScanModel(scan, file.buffer, { up: body?.up === 'z' ? 'z' : 'y', flip: body?.flip === 'true', status, run, medido: measured, draft: needsApproval(),
+    notes: { likeness: Number.isInteger(metrics?.likeness) ? metrics.likeness : undefined, matErrorMm: Number.isFinite(metrics?.matErrorMm) ? metrics.matErrorMm : undefined, warning: metrics?.warning === true || undefined } });
+  const plate = measured && model ? await learnPlate(parsePlate(body?.plate)) : null;
+  return { ok: true, dishId: scan.dish_id, pending: needsApproval(), plate, model: model ? { widthCm: model.widthCm, heightCm: model.heightCm, triangles: model.triangles } : null };
 }
 
 export async function failScan(id, body) {

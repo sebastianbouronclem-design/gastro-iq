@@ -35,7 +35,7 @@ const ana = browser();
 
 test('sin cuentas, el panel pide activación y nadie puede entrar', async () => {
   const s = await json(await owner.call('/api/admin/session'));
-  assert.deepEqual(s, { enabled: true, loggedIn: false, needsSetup: true, user: null });
+  assert.deepEqual(s, { signup: false, enabled: true, loggedIn: false, needsSetup: true, user: null });
   assert.equal((await owner.call('/api/admin/login', { method: 'POST', body: { email: 'a@b.es', password: 'loquesea1' } })).status, 401);
   assert.equal((await owner.call('/api/admin/setup', { method: 'POST', body: { code: 'inventado', email: 'a@b.es', password: 'contraseña-larga' } })).status, 403);
 });
@@ -46,7 +46,7 @@ test('paso desde la contraseña única: el primero que entra con ella y su corre
   assert.equal((await p.call('/api/admin/login', { method: 'POST', body: { email: 'jefa@casa.es', password: 'mala-clave-1' } })).status, 401);
   const ok = await p.call('/api/admin/login', { method: 'POST', body: { email: ' Jefa@Casa.es ', password: 'vieja-clave-1' } });
   assert.equal(ok.status, 200);
-  assert.deepEqual((await json(ok)).user, { email: 'jefa@casa.es', name: '', isOwner: true });
+  assert.deepEqual((await json(ok)).user, { email: 'jefa@casa.es', name: '', isOwner: true, twoStep: false });
   assert.equal(await getSetting('admin_hash'), null, 'la contraseña única ya no sirve sola');
   assert.equal((await p.call('/api/admin/login', { method: 'POST', body: { email: 'otro@casa.es', password: 'vieja-clave-1' } })).status, 401);
   assert.equal((await p.call('/api/admin/login', { method: 'POST', body: { email: 'jefa@casa.es', password: 'vieja-clave-1' } })).status, 200);
@@ -62,7 +62,7 @@ test('enlace de activación: crea o recupera la cuenta de un propietario (un sol
   assert.equal((await owner.call('/api/admin/setup', { method: 'POST', body: { code, email: 'otro@casa.es', password: 'otra-mas-larga' } })).status, 403, 'el enlace no sirve dos veces');
   const s = await json(await owner.call('/api/admin/session'));
   assert.equal(s.loggedIn, true);
-  assert.deepEqual(s.user, { email: 'dueno@casa.es', name: 'Sebastián', isOwner: true });
+  assert.deepEqual(s.user, { email: 'dueno@casa.es', name: 'Sebastián', isOwner: true, twoStep: false, superadmin: false });
 });
 
 let anaId; let anaLink;

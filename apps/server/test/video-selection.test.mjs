@@ -47,7 +47,7 @@ test('sin brújula selecciona por tiempo y rechaza duplicados incluso con cambio
   assert.equal(s.evaluar(brighter,null,920),'repetido');
 });
 
-test('108 fotogramas por tandas llegan ordenados a la cola de fotogrametría', async () => {
+test('72 fotogramas por tandas llegan ordenados a la cola de fotogrametría', async () => {
   const { createApp } = await import('../server.mjs');
   const { closeDb, q } = await import('../lib/db.mjs');
   const { createWorkerToken, heartbeat, startCapture, addCaptureFrames, finishCapture } = await import('../lib/worker.mjs');
@@ -58,31 +58,31 @@ test('108 fotogramas por tandas llegan ordenados a la cola de fotogrametría', a
     await heartbeat({engines:['real','ia']});
     const [dish]=await q('SELECT id FROM dishes LIMIT 1');
     const capture=await startCapture(dish.id);
-    for (let i=0;i<108;i+=8) {
+    for (let i=0;i<72;i+=8) {
       const batch=[];
-      for(let j=i;j<Math.min(i+8,108);j++) {
-        const buffer=await sharp({create:{width:64,height:64,channels:3,background:{r:j*2,g:50,b:70}}}).jpeg().toBuffer();
+      for(let j=i;j<Math.min(i+8,72);j++) {
+        const buffer=await sharp({create:{width:64,height:64,channels:3,background:{r:j*3,g:50,b:70}}}).jpeg().toBuffer();
         batch.push({buffer});
       }
       await addCaptureFrames(capture.id,batch,i);
       if(!i){
         assert.equal((await addCaptureFrames(capture.id,batch,0)).frames,8);
         await assert.rejects(addCaptureFrames(capture.id,batch.slice(4),0),/Conflicto/);
-        await assert.rejects(finishCapture(capture.id,{expected:108}),/incompleta/);
+        await assert.rejects(finishCapture(capture.id,{expected:72}),/incompleta/);
       }
     }
     await assert.rejects(addCaptureFrames(capture.id,[{buffer:Buffer.from('x')}]),/Máximo/);
-    const result=await finishCapture(capture.id,{widthCm:26,expected:108});
-    assert.equal((await finishCapture(capture.id,{expected:108})).frames,108);
+    const result=await finishCapture(capture.id,{widthCm:26,expected:72});
+    assert.equal((await finishCapture(capture.id,{expected:72})).frames,72);
     assert.equal(result.engine,'real');
-    assert.equal(result.frames,108);
+    assert.equal(result.frames,72);
     assert.equal(result.status,'en_cola');
     const frames=await q('SELECT idx,bytes FROM scan_frames WHERE scan_id=$1 ORDER BY idx',[capture.id]);
-    assert.equal(frames.length,108);
+    assert.equal(frames.length,72);
     for (const [i,row] of frames.entries()) {
       assert.equal(row.idx,i);
       const data=await sharp(Buffer.from(row.bytes)).raw().toBuffer();
-      assert.ok(Math.abs(data[0]-i*2)<5);
+      assert.ok(Math.abs(data[0]-i*3)<5);
     }
   } finally { await closeDb(); }
 });

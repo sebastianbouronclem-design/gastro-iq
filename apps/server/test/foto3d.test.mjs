@@ -26,6 +26,7 @@ const dishes = async () => (await (await admin('/api/admin/dishes')).json()).dis
 const photoForm = async (fields, { model } = {}) => {
   const jpg = await sharp({ create: { width: 800, height: 600, channels: 3, background: '#c84' } }).jpeg().toBuffer();
   const form = new FormData();
+  form.set('noAllergens', 'true');
   for (const [k, v] of Object.entries(fields)) form.set(k, v);
   form.set('photo', new Blob([jpg], { type: 'image/jpeg' }), 'plato.jpg');
   if (model) form.set('model', new Blob([model]), 'm.glb');
@@ -94,14 +95,14 @@ test('si la IA falla, el plato muestra un motivo claro y se borra la foto de la 
   assert.equal(r.status, 200);
   const d = (await dishes()).find((x) => x.id === job.dishId);
   assert.equal(d.scanStatus, 'fallido');
-  assert.match(d.scanError, /^Tu ordenador no pudo crear el 3D desde la foto: La IA no encontró/);
+  assert.match(d.scanError, /^El motor 3D no pudo crear el 3D desde la foto: La IA no encontró/);
   assert.equal((await q('SELECT COUNT(*)::int AS n FROM scan_frames WHERE scan_id = $1', [job.id]))[0].n, 0);
 });
 
 test('varias fotos o fotogramas de vídeo, sin medidas: la IA elige la mejor y pasa a ser la foto del plato', async () => {
   // Plato sin foto ni medida
   const form0 = new FormData();
-  for (const [k, v] of Object.entries({ name: 'Ensalada', priceCents: '1100', categoryName: 'Entrantes' })) form0.set(k, v);
+  for (const [k, v] of Object.entries({ noAllergens: 'true', name: 'Ensalada', priceCents: '1100', categoryName: 'Entrantes' })) form0.set(k, v);
   const dish = await (await admin('/api/admin/dishes', { method: 'POST', body: form0 })).json();
   const colors = ['#a52', '#3a5', '#25a'];
   const form = new FormData();
@@ -130,7 +131,7 @@ test('varias fotos o fotogramas de vídeo, sin medidas: la IA elige la mejor y p
   const files = unzipSync(new Uint8Array(await zip.arrayBuffer()));
   assert.deepEqual(Object.keys(files), ['foto-001.jpg', 'foto-002.jpg', 'foto-003.jpg']);
   const meta = await sharp(Buffer.from(files['foto-001.jpg'])).metadata();
-  assert.ok(meta.width <= 1920, 'reducidas a 1920 px');
+  assert.equal(meta.width, 3000, 'llega tal cual: el panel ya la envía a su tamaño');
 
   const res = new FormData();
   res.set('model', new Blob([glb]), 'm.glb');
@@ -155,9 +156,10 @@ test('vídeo por tandas: con 20+ imágenes y un ordenador con COLMAP va a 3D rea
   const batch = (list) => { const f = new FormData(); for (const b of list) f.append('fotos', new Blob([b], { type: 'image/jpeg' }), 'f.jpg'); return f; };
   const capture = async (dishId, n) => {
     const { id } = await (await admin(`/api/admin/dishes/${dishId}/captura`, { method: 'POST' })).json();
-    const a = await (await admin(`/api/admin/capturas/${id}/fotos`, { method: 'POST', body: batch(jpgs.slice(0, Math.min(n, 12))) })).json();
-    if (n > 12) assert.equal((await (await admin(`/api/admin/capturas/${id}/fotos`, { method: 'POST', body: batch(jpgs.slice(12, n)) })).json()).frames, n);
-    else assert.equal(a.frames, n);
+    const a = await (await admin(`/api/admin/capturas/${id}/fotos`, { method: 'POST', body: batch(jpgs.slice(0, Math.min(n, 6))) })).json();
+    let sent = a.frames;
+    while (sent < n) sent = (await (await admin(`/api/admin/capturas/${id}/fotos`, { method: 'POST', body: batch(jpgs.slice(sent, Math.min(n, sent + 6))) })).json()).frames;
+    assert.equal(sent, n);
     return (await admin(`/api/admin/capturas/${id}/listo`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })).json();
   };
   const drain = async (want, engines) => {
@@ -240,7 +242,7 @@ test('app del ordenador: ver la cola, elegir qué procesar, mantenerlo reservado
   queue = await (await get('/api/worker/queue')).json();
   const done = queue.recent.find((s) => s.id === a.id);
   assert.equal(done.status, 'fallido');
-  assert.match(done.error, /Descartado al revisarlo/);
+  assert.match(done.error, /Descartado durante la revisión/);
   await worker('/api/worker/claim', { engines: ['ia'], scanId: b.id });
   await worker(`/api/worker/scans/${b.id}/fail`, { error: 'limpieza' });
 });

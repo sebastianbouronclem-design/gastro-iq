@@ -8,6 +8,7 @@
 import { createHmac, createHash, timingSafeEqual, scrypt as scryptCb, randomBytes } from 'node:crypto';
 import { promisify } from 'node:util';
 import { restaurant, tx, q, one, getSetting, setSetting, deleteSetting } from './db.mjs';
+import { checkCode, newSecret, open, otpauth, seal, base32 } from './totp.mjs';
 
 const scrypt = promisify(scryptCb);
 const cookieName=()=>restaurant()?'giq_site_'+restaurant().id:'giq_session';
@@ -39,7 +40,7 @@ async function verifyHash(password, stored) {
 }
 
 export class AuthError extends Error {
-  constructor(message, status = 400) { super(message); this.status = status; }
+  constructor(message, status = 400, extra = null) { super(message); this.status = status; this.extra = extra; }
 }
 
 export function normalizeEmail(value) {
@@ -114,13 +115,14 @@ export function createAuth({ envPassword, secret }) {
   }
 
   /** Entrar con correo y contraseña. Devuelve el usuario o null. */
-  async function login(emailRaw, password) {
+  async function login(emailRaw, password, otp) {
     if (!enabled || typeof password !== 'string' || !password) return null;
     let email;
     try { email = normalizeEmail(emailRaw); } catch { return null; }
     const user = await one('SELECT * FROM users WHERE email = $1', [email]);
     if (user?.hash) {
       if (!await verifyHash(password, user.hash)) return null;
+      if (user.totp_secret) await useOtp(user, otp);
       await touch(user);
       return user;
     }
@@ -155,7 +157,7 @@ export function createAuth({ envPassword, secret }) {
     const user = await one(
       `INSERT INTO users (email, name, hash, is_owner, last_login_at) VALUES ($1, $2, $3, true, now())
        ON CONFLICT (email) DO UPDATE SET hash = EXCLUDED.hash, is_owner = true, invite_hash = NULL, invite_expires = NULL,
-         session_version = users.session_version + 1, last_login_at = now(),
+         totp_secret = NULL, totp_last = NULL, session_version = users.session_version + 1, last_login_at = now(),
          name = CASE WHEN EXCLUDED.name <> '' THEN EXCLUDED.name ELSE users.name END
        RETURNING *`,
       [email, cleanName(name), await hashPassword(password)],
@@ -163,6 +165,36 @@ export function createAuth({ envPassword, secret }) {
     await deleteSetting('setup_code_hash');
     await deleteSetting('admin_hash');
     return user;
+  }
+
+  /* ---------- Verificación en dos pasos ---------- */
+
+  /** Acepta cada código una sola vez, también si llegan dos peticiones a la vez. */
+  async function useOtp(user, otp) {
+    if (otp === undefined || otp === null || otp === '') throw new AuthError('Escribe el código de tu app de verificación.', 401, { otp: true });
+    const step = checkCode(open(user.totp_secret, secret), otp, user.totp_last);
+    const ok = step && await one('UPDATE users SET totp_last=$2 WHERE id=$1 AND COALESCE(totp_last,0) < $2 RETURNING id', [user.id, step]);
+    if (!ok) throw new AuthError('El código no es correcto o ya se usó. Espera al siguiente.', 401, { otp: true });
+  }
+  function startTotp(user) {
+    const bytes = newSecret();
+    return { key: base32(bytes), uri: otpauth(bytes, user.email), token: seal(Buffer.concat([Buffer.from(`${user.id}.`), bytes]), secret) };
+  }
+  async function enableTotp(user, token, code, password) {
+    if (!await verifyHash(password ?? '', user.hash)) throw new AuthError('La contraseña no es correcta.', 403);
+    let bytes;
+    try {
+      const raw = open(token, secret); const prefix = Buffer.from(`${user.id}.`);
+      if (!raw.subarray(0, prefix.length).equals(prefix)) throw new Error('otra cuenta');
+      bytes = raw.subarray(prefix.length);
+    } catch { throw new AuthError('Vuelve a empezar la activación.'); }
+    const step = checkCode(bytes, code);
+    if (!step) throw new AuthError('El código no es correcto. Comprueba la hora del móvil y usa el código actual.');
+    return one('UPDATE users SET totp_secret=$2, totp_last=$3, session_version=session_version+1 WHERE id=$1 RETURNING *', [user.id, seal(bytes, secret), step]);
+  }
+  async function disableTotp(user, password) {
+    if (!await verifyHash(password ?? '', user.hash)) throw new AuthError('La contraseña no es correcta.', 403);
+    return one('UPDATE users SET totp_secret=NULL, totp_last=NULL WHERE id=$1 RETURNING *', [user.id]);
   }
 
   async function changePassword(user, current, next) {
@@ -176,7 +208,7 @@ export function createAuth({ envPassword, secret }) {
   async function newInvite(id) {
     const code = randomBytes(18).toString('base64url');
     const user = await one(
-      `UPDATE users SET hash = NULL, invite_hash = $2, invite_expires = now() + interval '${INVITE_DAYS} days',
+      `UPDATE users SET hash = NULL, totp_secret = NULL, totp_last = NULL, invite_hash = $2, invite_expires = now() + interval '${INVITE_DAYS} days',
          session_version = session_version + 1 WHERE id = $1 RETURNING *`,
       [id, sha256hex(code)],
     );
@@ -280,7 +312,7 @@ export function createAuth({ envPassword, secret }) {
     return fn(me, ...args);
   });
   return {
-    enabled, configured, issue, sessionUser, login, setup:(...args)=>tx(()=>setup(...args)), changePassword, clear, requireAdmin, requireOwner,
+    enabled, configured, issue, sessionUser, login, setup:(...args)=>tx(()=>setup(...args)), changePassword, clear, requireAdmin, requireOwner, startTotp, enableTotp, disableTotp,
     listUsers, inviteUser:body=>tx(()=>inviteUser(body)), resetUser, updateUser:ownerAction(updateUser),
     removeUser:ownerAction(removeUser), findInvite, acceptInvite,
   };

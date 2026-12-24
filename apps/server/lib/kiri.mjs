@@ -10,7 +10,7 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
 import { unzipSync } from 'fflate';
 import {recordVersion} from './usage.mjs';
-import { q, one, getSetting, setSetting, deleteSetting } from './db.mjs';
+import { tx, q, one, getSetting, setSetting, deleteSetting } from './db.mjs';
 import { UploadError, saveModel, deleteOrphanMedia } from './media.mjs';
 
 export const MIN_FRAMES = 20;
@@ -221,25 +221,81 @@ async function finishScan(scan) {
   await attachScanModel(scan, Buffer.from(files[glbName]));
 }
 
-/** Prepara el GLB de un escaneo (escala real con el diámetro medido) y lo pone en el plato. */
-export async function attachScanModel(scan, glb, { up = 'y', flip = false, status = null, run = null } = {}) {
-  const model = await saveModel(glb, { diameterCm: scan.width_cm, up, flip });
+/**
+ * Prepara el GLB de un escaneo y lo entrega al plato.
+ * - medido: el motor ya lo escaló con el tapete; no se vuelve a escalar con la medida escrita en la ficha.
+ * - draft: queda en borrador hasta que el restaurante lo aprueba; la carta sigue con el modelo actual.
+ */
+export async function attachScanModel(scan, glb, { up = 'y', flip = false, status = null, run = null, medido = false, draft = false, notes = {} } = {}) {
+  const model = await saveModel(glb, { diameterCm: scan.width_cm, up, flip, keepScale: medido });
   if (scan.bottle && Math.abs(model.heightCm - scan.height_cm) > Math.max(.15, scan.height_cm*.025)) {
     await deleteOrphanMedia([model.id]);
     throw new UploadError('El modelo no coincide con la altura medida. Revisa la captura y el motor de la laptop.');
   }
-  const dish = await one('SELECT model_id, height_cm FROM dishes WHERE id = $1', [scan.dish_id]);
+  const dish = await one('SELECT id FROM dishes WHERE id = $1', [scan.dish_id]);
   if (!dish) { await deleteOrphanMedia([model.id]); return null; }
-  await q(
-    `UPDATE dishes SET model_id = $2, model_status = $7, width_cm = $3, depth_cm = COALESCE($4, depth_cm),
-       height_cm = COALESCE($5, height_cm, $6), updated_at = now() WHERE id = $1`,
-    [scan.dish_id, model.id, scan.width_cm, scan.depth_cm, scan.height_cm, model.heightCm, status || (scan.engine === 'ia' ? 'ia' : 'escaneado')],
-  );
-  await recordVersion(scan.dish_id,model,scan,run);
-  await deleteOrphanMedia([dish.model_id]);
+  const info = {
+    status: status || (scan.engine === 'ia' ? 'ia' : 'escaneado'), scan: Number(scan.id), run,
+    widthCm: medido ? model.widthCm : scan.width_cm, depthCm: medido ? model.depthCm : scan.depth_cm,
+    heightCm: medido ? model.heightCm : scan.height_cm ?? model.heightCm, medido, ...notes,
+  };
+  const old = await one('SELECT draft_model_id FROM dishes WHERE id=$1', [scan.dish_id]);
+  await q('UPDATE dishes SET draft_model_id=$2, draft_info=$3, updated_at=now() WHERE id=$1', [scan.dish_id, model.id, JSON.stringify(info)]);
+  await deleteOrphanMedia([old?.draft_model_id]);
   await q(`UPDATE scans SET status = 'listo', error = NULL, updated_at = now() WHERE id = $1`, [scan.id]);
   await q('DELETE FROM scan_frames WHERE scan_id = $1', [scan.id]);
+  if (!draft) await approveModel(scan.dish_id);
   return model;
+}
+
+/* ---------- El restaurante decide qué modelo se ve en la carta ---------- */
+
+const infoOf = (d) => ({ status: d.model_status, widthCm: d.width_cm, depthCm: d.depth_cm, heightCm: d.height_cm, sizeLabel: d.size_label });
+
+export async function approveModel(id) {
+  return tx(async () => {
+    const d = await one('SELECT * FROM dishes WHERE id=$1 FOR UPDATE', [id]);
+    if (!d) throw new UploadError('Ese plato no existe', 404);
+    if (!d.draft_model_id) throw new UploadError('No hay ningún modelo pendiente de aprobar', 409);
+    const n = d.draft_info || {};
+    await q(`UPDATE dishes SET model_id=draft_model_id, model_status=$2, width_cm=COALESCE($3,width_cm), depth_cm=COALESCE($4,depth_cm),
+        height_cm=COALESCE($5,height_cm), size_label=CASE WHEN $6 THEN $7 ELSE size_label END,
+        previous_model_id=model_id, previous_info=CASE WHEN model_id IS NULL THEN NULL ELSE $8::jsonb END,
+        draft_model_id=NULL, draft_info=NULL, updated_at=now() WHERE id=$1`,
+      [id, n.status || 'escaneado', n.widthCm ?? null, n.depthCm ?? null, n.heightCm ?? null, n.medido === true, sizeText(n.widthCm, n.heightCm), JSON.stringify(infoOf(d))]);
+    await recordVersion(id, { id: d.draft_model_id }, n.scan ? { id: n.scan } : null, n.run);
+    await deleteOrphanMedia([d.previous_model_id]);
+    return { id, approved: true };
+  });
+}
+
+export async function rejectModel(id) {
+  const d = await one('SELECT draft_model_id FROM dishes WHERE id=$1', [id]);
+  if (!d) throw new UploadError('Ese plato no existe', 404);
+  if (!d.draft_model_id) throw new UploadError('No hay ningún modelo pendiente de aprobar', 409);
+  await q('UPDATE dishes SET draft_model_id=NULL, draft_info=NULL, updated_at=now() WHERE id=$1', [id]);
+  await deleteOrphanMedia([d.draft_model_id]);
+  return { id, approved: false };
+}
+
+/** Intercambia el modelo actual y el anterior: se puede deshacer. */
+export async function restorePrevious(id) {
+  return tx(async () => {
+    const d = await one('SELECT * FROM dishes WHERE id=$1 FOR UPDATE', [id]);
+    if (!d) throw new UploadError('Ese plato no existe', 404);
+    if (!d.previous_model_id) throw new UploadError('Este plato no tiene un modelo anterior guardado', 409);
+    const n = d.previous_info || {};
+    await q(`UPDATE dishes SET model_id=previous_model_id, model_status=COALESCE($2,model_status), width_cm=COALESCE($3,width_cm), depth_cm=COALESCE($4,depth_cm),
+        height_cm=COALESCE($5,height_cm), size_label=COALESCE($6,size_label), previous_model_id=model_id, previous_info=$7::jsonb, updated_at=now() WHERE id=$1`,
+      [id, n.status ?? null, n.widthCm ?? null, n.depthCm ?? null, n.heightCm ?? null, n.sizeLabel ?? null, JSON.stringify(infoOf(d))]);
+    return { id };
+  });
+}
+
+function sizeText(w, h) {
+  if (!w) return '';
+  const fmt = (n) => String(Math.round(n * 10) / 10).replace('.', ',');
+  return h ? `${fmt(w)} cm · ${fmt(h)} cm de alto` : `${fmt(w)} cm`;
 }
 
 let running = null;

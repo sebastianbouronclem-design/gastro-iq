@@ -2,7 +2,10 @@ import { compactModel } from './mobile.mjs';
 // Archivos subidos: se tratan como no confiables. Se valida el contenido real (no la extensión).
 import { createHash, randomUUID } from 'node:crypto';
 import sharp from 'sharp';
-import { q, one, toBuffer, getSetting, setSetting } from './db.mjs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { mkdir, readFile, writeFile, readdir, stat, rm, rename } from 'node:fs/promises';
+import { q, one, bytesOf, toBuffer, getSetting, setSetting } from './db.mjs';
 import { prepareModel, ModelError } from './prepare.mjs';
 
 export const LIMITS = {
@@ -62,7 +65,7 @@ function serial(fn) {
 }
 
 /** Modelo GLB: escala real, orientación, base en el suelo y optimización para móvil. */
-export async function saveModel(buffer, { diameterCm, heightCm, up, flip }) {
+export async function saveModel(buffer, { diameterCm, heightCm, up, flip, keepScale = false }) {
   if (!buffer?.length) throw new UploadError('El modelo está vacío');
   if (buffer.length > LIMITS.modelBytes) throw new UploadError('El modelo supera 30 MB. Expórtalo con menos calidad.', 413);
   if (buffer.subarray(0, 4).toString('latin1') !== 'glTF') {
@@ -71,12 +74,12 @@ export async function saveModel(buffer, { diameterCm, heightCm, up, flip }) {
   return serial(async () => {
     let result;
     try {
-      result = await prepareModel(new Uint8Array(buffer), { diameterCm, heightCm, up, flip, texture:4096 });
+      result = await prepareModel(new Uint8Array(buffer), { diameterCm, heightCm, up, flip, keepScale, texture:4096 });
       if (result.glb.length >= 5000000) {
-        result = await prepareModel(new Uint8Array(buffer), {diameterCm,heightCm,up,flip,texture:2048});
+        result = await prepareModel(new Uint8Array(buffer), {diameterCm,heightCm,up,flip,keepScale,texture:2048});
       }
       if (result.glb.length >= 5000000) {
-        result = await prepareModel(new Uint8Array(buffer), { diameterCm, heightCm, up, flip, texture: 1024, simplifyRatio: 0.5 });
+        result = await prepareModel(new Uint8Array(buffer), { diameterCm, heightCm, up, flip, keepScale, texture: 1024, simplifyRatio: 0.5 });
       }
     } catch (err) {
       if (err instanceof ModelError) throw new UploadError(err.message);
@@ -97,6 +100,44 @@ export async function storeRaw(kind, mime, bytes) {
   return store(kind, mime, bytes);
 }
 
+/* ---------- Copia en disco ----------
+ * Los archivos no cambian nunca (su nombre es su huella). Se leen una vez de la base de datos y después
+ * del disco del servidor: así cada visita no gasta la transferencia mensual de Neon (5 GB). */
+const CACHE_DIR = join(tmpdir(), 'giq-archivos');
+const CACHE_MAX = 220 * 1024 * 1024;
+let cleaning = false;
+async function trimCache() {
+  if (cleaning) return;
+  cleaning = true;
+  try {
+    const files = [];
+    for (const name of await readdir(CACHE_DIR)) { const s = await stat(join(CACHE_DIR, name)).catch(() => null); if (s) files.push({ name, size: s.size, at: s.mtimeMs }); }
+    let total = files.reduce((n, f) => n + f.size, 0);
+    for (const f of files.sort((a, b) => a.at - b.at)) { if (total <= CACHE_MAX) break; await rm(join(CACHE_DIR, f.name), { force: true }); total -= f.size; }
+  } catch { /* sin caché: se sigue leyendo de la base de datos */ } finally { cleaning = false; }
+}
+async function cached(sha, load) {
+  const file = join(CACHE_DIR, sha);
+  try { return await readFile(file); } catch { /* primera vez */ }
+  const bytes = await load();
+  if (!bytes) return null;
+  try {
+    await mkdir(CACHE_DIR, { recursive: true });
+    const temp = `${file}.${randomUUID()}`;
+    await writeFile(temp, bytes); await rename(temp, file);
+    trimCache();
+  } catch { /* disco lleno o de solo lectura */ }
+  return bytes;
+}
+/** Tipo y huella, sin leer el archivo: basta para responder «no ha cambiado». */
+export function mediaHead(id, mobile = false) {
+  return mobile ? one("SELECT sha256, 'model/gltf-binary' AS mime FROM mobile_models WHERE model_id = $1", [id])
+    : one('SELECT sha256, mime FROM media WHERE id = $1', [id]);
+}
+export function mediaBytes(id, sha, mobile = false) {
+  return cached(sha, () => bytesOf(mobile ? 'SELECT bytes FROM mobile_models WHERE model_id = $1' : 'SELECT bytes FROM media WHERE id = $1', [id]));
+}
+
 export async function getMedia(id) {
   return one('SELECT id, mime, bytes, size_bytes, sha256 FROM media WHERE id = $1', [id]);
 }
@@ -107,7 +148,7 @@ export async function deleteOrphanMedia(ids) {
   if (!list.length) return;
   await q(
     `DELETE FROM media m WHERE m.id = ANY($1::uuid[])
-       AND NOT EXISTS (SELECT 1 FROM dishes d WHERE d.photo_id = m.id OR d.model_id = m.id)
+       AND NOT EXISTS (SELECT 1 FROM dishes d WHERE m.id IN (d.photo_id, d.model_id, d.draft_model_id, d.previous_model_id))
        AND NOT EXISTS (SELECT 1 FROM settings s WHERE s.key = 'logo_id' AND s.value = m.id::text)`,
     [list],
   );
@@ -165,8 +206,12 @@ async function makeMobile(id, bytes) {
   }
 }
 
-// Arranque independiente de las visitas. No se recalculan las copias ya guardadas.
+// Arranque independiente de las visitas. No se recalculan las copias ya guardadas, salvo al subir su calidad (una vez).
 export async function backfillMobile() {
+  if ((await getSetting('mobile_quality')) !== '2') {
+    await q('DELETE FROM mobile_models');
+    await setSetting('mobile_quality', '2');
+  }
   const rows = await q(`SELECT DISTINCT m.id FROM dishes d JOIN media m ON m.id=d.model_id
     LEFT JOIN mobile_models a ON a.model_id=m.id
     WHERE a.model_id IS NULL AND m.size_bytes >= 300000 AND d.model_status='escaneado'`);

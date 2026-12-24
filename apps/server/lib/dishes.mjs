@@ -46,6 +46,8 @@ export function parseDishFields(body) {
     priceCents: priceToCents(body.price),
     ingredients: list(body.ingredients),
     allergens: [...new Set(allergens)],
+    // Marcar alguno ya es informar. Si no contiene ninguno, el restaurante tiene que decirlo.
+    allergensKnown: allergens.length > 0 || bool(body.noAllergens),
     portion: str(body.portion, 80),
     sizeLabel: str(body.sizeLabel, 80),
     widthCm: num(body.widthCm),
@@ -106,6 +108,7 @@ async function processFiles(files, f) {
 
 export async function createDish(body, files) {
   const f = parseDishFields(body);
+  requireAllergens(f.published, f.allergensKnown);
   const i18n = parseTranslations(body, await enabledLanguages());
   const up = await processFiles(files, f);
   try {
@@ -115,13 +118,13 @@ export async function createDish(body, files) {
       const { max } = await one('SELECT COALESCE(MAX(sort), 0) AS max FROM dishes WHERE category_id = $1', [categoryId]);
       await q(
         `INSERT INTO dishes (id, category_id, name, description, price_cents, ingredients, allergens, portion,
-           size_label, width_cm, depth_cm, height_cm, photo_id, model_id, model_status, published, featured, sort)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)`,
+           size_label, width_cm, depth_cm, height_cm, photo_id, model_id, model_status, published, featured, sort, allergens_known)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)`,
         // i18n se guarda justo después para no alargar la lista de parámetros
         [id, categoryId, f.name, f.description, f.priceCents, f.ingredients, f.allergens, f.portion,
           autoSizeLabel(f, up.model), f.widthCm ?? up.model?.widthCm ?? null, f.depthCm ?? up.model?.depthCm ?? null,
           f.heightCm ?? up.model?.heightCm ?? null, up.photoId ?? null, up.model?.id ?? null, f.modelStatus,
-          f.published, f.featured, Number(max) + 1],
+          f.published, f.featured, Number(max) + 1, f.allergensKnown],
       );
       await q('UPDATE dishes SET i18n = $2 WHERE id = $1', [id, JSON.stringify(i18n)]);
       await recordVersion(id,up.model);
@@ -137,6 +140,8 @@ export async function updateDish(id, body, files) {
   const current = await one('SELECT * FROM dishes WHERE id = $1', [id]);
   if (!current) throw new UploadError('Ese plato no existe', 404);
   const f = parseDishFields(body);
+  // Los platos que ya estaban publicados sin esta información se pueden seguir editando: la carta avisa de que falta.
+  if (!current.published) requireAllergens(f.published, f.allergensKnown);
   const baseChanged = f.name !== current.name || f.description !== current.description
     || f.portion !== current.portion || (f.sizeLabel && f.sizeLabel !== current.size_label);
   const i18n = parseTranslations(body, await enabledLanguages(), current.i18n || {}, baseChanged);
@@ -149,11 +154,11 @@ export async function updateDish(id, body, files) {
       await q(
         `UPDATE dishes SET category_id=$2, name=$3, description=$4, price_cents=$5, ingredients=$6, allergens=$7,
            portion=$8, size_label=$9, width_cm=$10, depth_cm=$11, height_cm=$12, photo_id=$13, model_id=$14,
-           model_status=$15, published=$16, featured=$17, i18n=$18, updated_at=now()
+           model_status=$15, published=$16, featured=$17, i18n=$18, allergens_known=$19, updated_at=now()
          WHERE id=$1`,
         [id, categoryId, f.name, f.description, f.priceCents, f.ingredients, f.allergens, f.portion,
           autoSizeLabel(f, up.model), f.widthCm ?? up.model?.widthCm ?? null, f.depthCm ?? up.model?.depthCm ?? null,
-          f.heightCm ?? up.model?.heightCm ?? null, photoId, modelId, f.modelStatus, f.published, f.featured, JSON.stringify(i18n)],
+          f.heightCm ?? up.model?.heightCm ?? null, photoId, modelId, f.modelStatus, f.published, f.featured, JSON.stringify(i18n), f.allergensKnown],
       );
       await recordVersion(id,up.model);
     });
@@ -166,7 +171,15 @@ export async function updateDish(id, body, files) {
   return { id, model: up.model ? summarizeModel(up.model) : null };
 }
 
+function requireAllergens(published, known) {
+  if (published && !known) throw new UploadError('Antes de publicar, indica los alérgenos del plato o marca «No contiene ninguno». También puedes guardarlo oculto.');
+}
+
 export async function setPublished(id, published) {
+  if (published) {
+    const d = await one('SELECT allergens_known FROM dishes WHERE id = $1', [id]);
+    if (d) requireAllergens(true, d.allergens_known);
+  }
   const rows = await q('UPDATE dishes SET published = $2, updated_at = now() WHERE id = $1 RETURNING id, published', [id, published]);
   if (!rows.length) throw new UploadError('Ese plato no existe', 404);
   return rows[0];
@@ -189,10 +202,10 @@ export async function reorientDish(id, body) {
 }
 
 export async function deleteDish(id) {
-  const current = await one('SELECT photo_id, model_id FROM dishes WHERE id = $1', [id]);
+  const current = await one('SELECT photo_id, model_id, draft_model_id, previous_model_id FROM dishes WHERE id = $1', [id]);
   if (!current) throw new UploadError('Ese plato no existe', 404);
   await q('DELETE FROM dishes WHERE id = $1', [id]);
-  await deleteOrphanMedia([current.photo_id, current.model_id]);
+  await deleteOrphanMedia([current.photo_id, current.model_id, current.draft_model_id, current.previous_model_id]);
   await deleteEmptyCategories();
 }
 
@@ -204,6 +217,9 @@ function summarizeModel(m) {
   return { widthCm: m.widthCm, depthCm: m.depthCm, heightCm: m.heightCm, triangles: m.triangles, sizeMb: Math.round(m.sizeBytes / 10485.76) / 100 };
 }
 
+// Moneda oficial de los precios y formato en el que se escriben.
+export const CURRENCIES = { EUR: 'es-ES', PEN: 'es-PE', USD: 'es-PE' };
+
 export async function getSettings() {
   const rows = await q('SELECT key, value FROM settings');
   const s = Object.fromEntries(rows.map((r) => [r.key, r.value]));
@@ -211,8 +227,9 @@ export async function getSettings() {
     name: s.name || 'Mi restaurante',
     tagline: s.tagline || '',
     demo: s.demo !== 'false',
-    currency: s.currency || 'EUR',
-    locale: s.locale || 'es-ES',
+    currency: CURRENCIES[s.currency] ? s.currency : 'EUR',
+    locale: CURRENCIES[s.currency] || 'es-ES',
+    priceNote: s.price_note || '',
   };
 }
 
@@ -222,6 +239,11 @@ export async function saveSettings(body) {
     tagline: str(body.tagline, 140),
     demo: bool(body.demo) ? 'true' : 'false',
   };
+  if (body.currency !== undefined) {
+    if (!CURRENCIES[body.currency]) throw new UploadError('Moneda no admitida.');
+    entries.currency = body.currency;
+  }
+  if (body.priceNote !== undefined) entries.price_note = str(body.priceNote, 160);
   for (const [key, value] of Object.entries(entries)) {
     await q('INSERT INTO settings (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value', [key, value]);
   }
@@ -239,6 +261,7 @@ function dishOut(d) {
     priceCents: d.price_cents,
     ingredients: d.ingredients,
     allergens: d.allergens,
+    allergensKnown: d.allergens_known,
     portion: d.portion,
     sizeLabel: d.size_label,
     dimensions: { widthCm: d.width_cm, depthCm: d.depth_cm, heightCm: d.height_cm },
@@ -269,7 +292,7 @@ export async function publicMenu(requestedLang) {
     languages: langs.map((code) => ({ code, name: d.languages[code].langName })),
     showFx: (await getSetting('show_fx')) !== 'false',
     restaurant: {
-      name: settings.name, tagline: tagline.text, currency: settings.currency, locale: settings.locale, demo: settings.demo,
+      name: settings.name, tagline: tagline.text, currency: settings.currency, locale: settings.locale, demo: settings.demo, priceNote: settings.priceNote,
       logo: mediaUrl(await getSetting('logo_id'), 'webp'),
     },
     categories: categories.map((c) => ({ id: c.id, name: (lang !== BASE_LANG && c.i18n?.[lang]?.name) || c.name })),
@@ -317,6 +340,8 @@ export async function adminDishes() {
       scanError: d.scan_error || null,
       scanEngine: d.scan_engine || null,
       scanId: d.scan_id ? Number(d.scan_id) : null,
+      draft: d.draft_model_id ? { model: mediaUrl(d.draft_model_id, 'glb'), ...d.draft_info } : null,
+      canRestore: Boolean(d.previous_model_id),
       i18n: d.i18n || {},
       updatedAt: d.updated_at,
     })),
@@ -337,8 +362,8 @@ export async function seedIfEmpty(cartaDir) {
     const photoId = d.poster ? await storeRaw('photo', 'image/webp', await readFile(join(cartaDir, d.poster))) : null;
     await q(
       `INSERT INTO dishes (id, category_id, name, description, price_cents, ingredients, allergens, portion, size_label,
-         width_cm, depth_cm, height_cm, photo_id, model_id, model_status, published, featured, sort)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,true,$16,$17)`,
+         width_cm, depth_cm, height_cm, photo_id, model_id, model_status, published, featured, sort, allergens_known)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,true,$16,$17,true)`,
       [d.id, d.category, d.name, d.description, d.priceCents, d.ingredients, d.allergens, d.portion || '', d.sizeLabel || '',
         d.dimensions?.widthCm ?? null, d.dimensions?.depthCm ?? null, d.dimensions?.heightCm ?? null,
         photoId, modelId, d.modelStatus || 'provisional', Boolean(d.featured), i + 1],

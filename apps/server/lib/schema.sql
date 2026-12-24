@@ -1,4 +1,4 @@
--- Gastro IQ · esquema de laboratorio (v1). Un solo restaurante: el multiempresa llega en la Fase 2.
+-- Gastro IQ · esquema de cada restaurante. La raíz usa public y cada local su propio esquema.
 -- Precios en céntimos, fechas en UTC (timestamptz), archivos en la tabla media (bytea).
 
 CREATE TABLE IF NOT EXISTS settings (
@@ -146,3 +146,47 @@ CREATE TABLE IF NOT EXISTS production_runs (
 CREATE INDEX IF NOT EXISTS runs_by_date ON production_runs(recorded_at);
 CREATE INDEX IF NOT EXISTS runs_by_scan ON production_runs(scan_id);
 CREATE UNIQUE INDEX IF NOT EXISTS runs_by_model ON production_runs(model_id) WHERE model_id IS NOT NULL;
+
+-- 0.18 · Alérgenos: «sin rellenar» y «no contiene» no son lo mismo. Solo true si el restaurante lo confirmó.
+ALTER TABLE dishes ADD COLUMN IF NOT EXISTS allergens_known boolean NOT NULL DEFAULT false;
+UPDATE dishes SET allergens_known=true WHERE NOT allergens_known AND allergens<>'{}';
+
+-- El modelo nuevo espera en borrador hasta que el restaurante lo aprueba. Se conserva el anterior para volver atrás.
+ALTER TABLE dishes ADD COLUMN IF NOT EXISTS draft_model_id uuid REFERENCES media(id) ON DELETE SET NULL;
+ALTER TABLE dishes ADD COLUMN IF NOT EXISTS draft_info jsonb;
+ALTER TABLE dishes ADD COLUMN IF NOT EXISTS previous_model_id uuid REFERENCES media(id) ON DELETE SET NULL;
+ALTER TABLE dishes ADD COLUMN IF NOT EXISTS previous_info jsonb;
+
+-- Tapete impreso con marcadores: formato (A2, A3) y corrección si la impresora no lo sacó a su tamaño.
+ALTER TABLE scans ADD COLUMN IF NOT EXISTS mat text;
+ALTER TABLE scans ADD COLUMN IF NOT EXISTS mat_scale real;
+
+-- Vajilla del local: se aprende sola con cada escaneo sobre el tapete y se reutiliza en los siguientes.
+CREATE TABLE IF NOT EXISTS vajilla (
+  id          bigserial PRIMARY KEY,
+  name        text NOT NULL,
+  width_cm    real NOT NULL CHECK (width_cm > 0),
+  depth_cm    real NOT NULL CHECK (depth_cm > 0),
+  height_cm   real NOT NULL CHECK (height_cm > 0),
+  shape       jsonb NOT NULL,
+  uses        integer NOT NULL DEFAULT 1,
+  created_at  timestamptz NOT NULL DEFAULT now(),
+  updated_at  timestamptz NOT NULL DEFAULT now()
+);
+
+ALTER TABLE production_runs ADD COLUMN IF NOT EXISTS likeness smallint;
+ALTER TABLE production_runs ADD COLUMN IF NOT EXISTS mat_error_mm real;
+
+-- Quién hizo qué en el panel. Sin contenido de los formularios ni direcciones IP.
+CREATE TABLE IF NOT EXISTS audit (
+  id     bigserial PRIMARY KEY,
+  at     timestamptz NOT NULL DEFAULT now(),
+  actor  text NOT NULL,
+  action text NOT NULL,
+  target text
+);
+CREATE INDEX IF NOT EXISTS audit_at_idx ON audit (at);
+
+-- Verificación en dos pasos (TOTP). El secreto se guarda cifrado con SESSION_SECRET.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_secret text;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_last bigint;
