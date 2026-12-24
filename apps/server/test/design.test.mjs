@@ -101,7 +101,7 @@ test('logo: se sube como WebP ≤ 600 px con transparencia, aparece en la carta 
   const up = await admin('/api/admin/design/logo', { method: 'POST', body: fd });
   assert.equal(up.status, 200);
   const { logo } = await up.json();
-  assert.match(logo, /^\/media\/[\w-]+\.webp$/);
+  assert.match(logo, /^\/media\/[\w-]+\.webp\?v=\d+$/);
   const menu = await fetch(`${base}/menu.json`).then((r) => r.json());
   assert.equal(`/${menu.restaurant.logo}`, logo);
   const img = Buffer.from(await fetch(base + logo).then((r) => r.arrayBuffer()));
