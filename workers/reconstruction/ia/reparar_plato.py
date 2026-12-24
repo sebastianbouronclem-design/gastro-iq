@@ -421,8 +421,8 @@ def rehacer_vajilla(v, caras, vajilla, direcciones=None, biblioteca=None):
     paso = len(arriba) - 1
     anillo = (np.arange(len(f2)) // (2 * SECTORES))
     if direcciones is not None and len(direcciones):
-        vistas = (n @ np.asarray(direcciones).T > .25).sum(1)
-        visto = np.array([np.percentile(vistas[anillo == k], 20) >= max(2, .03 * len(direcciones)) for k in range(anillo.max() + 1)])
+        vistas = (n @ np.asarray(direcciones).T > .35).sum(1)
+        visto = np.array([np.percentile(vistas[anillo == k], 20) >= max(3, .07 * len(direcciones)) for k in range(anillo.max() + 1)])
     else:
         visto = np.arange(anillo.max() + 1) < paso + 2
     visto[:paso] = True

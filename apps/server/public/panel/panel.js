@@ -1,7 +1,9 @@
 import {temporaryFrames, uploadQueue, retryUpload} from './upload.mjs?v=016';
 import { perspectiva, ajustarVista } from '/visor.js';
 import { encuadrePlato, Selector, medirVideo, maximaResolucion, mejorVista, regionGuia, diagnostico, suficiente, rumbo } from './video-selection.mjs?v=015';
-import { planCaptura, inclinacion, Orbit, sectorDe } from './angles.mjs?v=016';
+import { planCaptura, inclinacion, Orbit, sectorDe, SECTORES } from './angles.mjs?v=018';
+import { matCapture, buscarTapete } from './captura.mjs?v=018';
+import { OBJETIVO, escalaImpresa } from './tapete.mjs';
 // Gastro IQ · Panel del restaurante (laboratorio)
 // Sin build ni dependencias. Todo el texto entra con textContent (nunca innerHTML).
 
@@ -748,16 +750,16 @@ function workerLine(w) {
 
 /* ---------------- 3D: foto, varias fotos o vídeo (un paso) ---------------- */
 
-const CAPTURE_MAX = 108;        // imágenes por plato (con 20+ se hace 3D real)
+const CAPTURE_MAX = 72;        // imágenes por plato (con 20+ se hace 3D real)
 const VIDEO_FRAMES = 48;       // fotogramas que se sacan de un vídeo
-const CAPTURE_SIDE = 4096;     // lado mayor de cada imagen subida: la textura del 3D real sale de ellas
+const CAPTURE_SIDE = 2880;     // lado mayor de cada imagen subida: la textura del 3D real sale de ellas
 const BATCH = 3;               // imágenes por petición: se suben mientras se siguen sacando
 const PLATE_SIZES = [['Pequeño', 18], ['Normal', 26], ['Grande', 30]];
 
 async function imageToJpeg(file) {
   const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' }).catch(() => null);
   if (!bmp) throw new Error(`No se pudo leer «${file.name}». Usa fotos JPG, PNG o WebP.`);
-  const blob = await toJpeg(scaledCanvas(bmp, bmp.width, bmp.height, CAPTURE_SIDE), .94);
+  const blob = await toJpeg(scaledCanvas(bmp, bmp.width, bmp.height, CAPTURE_SIDE), .88);
   bmp.close?.();
   return blob;
 }
@@ -811,7 +813,7 @@ async function* videoFrames(file, n, onCount, bottle=false) {
       await seek(best.time);
       history.push(best);
       const canvas=scaledCanvas(v,w,h,CAPTURE_SIDE);
-      const blob=await toJpeg(canvas,.94);
+      const blob=await toJpeg(canvas,.88);
       canvas.width=canvas.height=1;
       if(!blob?.size)throw Error('No se pudo codificar el fotograma.');
       yield blob;
@@ -913,7 +915,7 @@ async function* guidedCapture(compassOk, bottle = false) {
   let manualMode=!compassOk,armed=false;
   const range=()=>[90-tilts[loop][1],90-tilts[loop][0]].join('–')+'°';
   function refresh(){
-    counter.textContent=manualMode?'Tramo '+Math.min(4,Math.floor((loopCount-(checkpoint?1:0))/9)+1)+'/4 · '+loopCount+'/36 fotos':loopCount*10+'° / 360° · '+loopCount+'/36';
+    counter.textContent=manualMode?'Tramo '+Math.min(4,Math.floor((loopCount-(checkpoint?1:0))/6)+1)+'/4 · '+loopCount+'/'+SECTORES+' fotos':loopCount*360/SECTORES+'° / 360° · '+loopCount+'/'+SECTORES;
     meter.value=loopCount;
   }
   function phase(){
@@ -944,22 +946,22 @@ async function* guidedCapture(compassOk, bottle = false) {
     window.removeEventListener('deviceorientation',onOrient);
     selector.best=null;tilt=heading=null;
     refresh();
-    if(loopCount===36)requestConfirmation();
+    if(loopCount===SECTORES)requestConfirmation();
   }
   manual.onclick=useManual;
   function requestConfirmation(){
     checkpoint=true;selector.best=null;refresh();
     done.hidden=done.disabled=false;
-    done.textContent=loopCount===36?'He vuelto al inicio':'Confirmar ¼';
-    tip.textContent=loopCount===36?'Cobertura sin verificar. Vuelve al punto inicial y confirma solo si rodeaste todo el objeto.':
-      'Sin brújula. Confirma al llegar al '+loopCount/9+'º cuarto de vuelta o continúa caminando hasta la marca.';
+    done.textContent=loopCount===SECTORES?'He vuelto al inicio':'Confirmar ¼';
+    tip.textContent=loopCount===SECTORES?'Cobertura sin verificar. Vuelve al punto inicial y confirma solo si rodeaste todo el objeto.':
+      'Sin brújula. Confirma al llegar al '+loopCount/6+'º cuarto de vuelta o continúa caminando hasta la marca.';
     guideStatus('Confirmación manual');
   }
   done.onclick=()=>{
     if(transition){armed=true;done.hidden=true;return;}
     if(!checkpoint)return;
     checkpoint=false;done.hidden=true;refresh();
-    if(loopCount===36)advance();
+    if(loopCount===SECTORES)advance();
     else tip.textContent='Avanza otro cuarto de vuelta en el mismo sentido.';
   };
   if(bottle){
@@ -1014,13 +1016,13 @@ async function* guidedCapture(compassOk, bottle = false) {
     }
     if(!manualMode&&heading==null){manual.hidden=false;guideStatus('Sin orientación');return;}
     const sector=manualMode?null:sectorDe(heading);
-    if(loopCount===36){
+    if(loopCount===SECTORES){
       if(manualMode){requestConfirmation();return;}
       ctx.drawImage(video,...regionGuia(video.videoWidth,video.videoHeight,innerWidth,innerHeight,bottle),0,0,side,side);
       const current=medirVideo(ctx.getImageData(0,0,side,side).data,side);
       if(valid&&orbit.closure(heading,current?.signature)){advance();return;}
       guideStatus('Cierra la vuelta');
-      const turn=(orbit.first*10-heading+360)%360;
+      const turn=(orbit.first*360/SECTORES-heading+360)%360;
       tip.textContent=Math.min(turn,360-turn)<=7?'Repite el encuadre inicial para confirmar el cierre.':'Regresa a la marca inicial · '+Math.round(Math.min(turn,360-turn))+'° '+(turn>180?'en sentido antihorario.':'en sentido horario.');
       sectors[orbit.first].classList.add('goal');
       return;
@@ -1047,7 +1049,7 @@ async function* guidedCapture(compassOk, bottle = false) {
       manual.hidden=true;
       busy = true;
       let blob;
-      try { blob = await toJpeg(winnerCanvas, .94); }
+      try { blob = await toJpeg(winnerCanvas, .88); }
       finally { busy = false; }
       if (finished) return;
       if (!blob?.size) throw new Error('No se pudo guardar el fotograma. Repite el escaneo.');
@@ -1061,7 +1063,7 @@ async function* guidedCapture(compassOk, bottle = false) {
       }
       refresh();
       guideStatus('✓ Guardado',true);
-      if(manualMode&&loopCount%9===0)requestConfirmation();
+      if(manualMode&&loopCount%6===0)requestConfirmation();
       return;
     }
     if (!valid) {
@@ -1161,11 +1163,42 @@ async function* guidedCapture(compassOk, bottle = false) {
   }
 }
 
+/** Lo que mide de verdad la línea de 10 cm del tapete impreso. Se pregunta una vez por móvil. */
+const savedScale = () => { try { return localStorage.getItem('giq_tapete') || '10'; } catch { return '10'; } };
+
 async function renderScan(dish) {
   const [worker, kiri] = await Promise.all([workerStatus(), kiriStatus()]);
   const advanced = !worker?.central && (kiri?.configured || /meshroom/i.test(worker?.machine?.engine || ''));
+  const msg = el('div');
+  let dimensions;
 
-  // Tamaño: sin escribir. El del plato si ya lo tiene; si no, «Normal» (26 cm).
+  // ---- Plato con tapete: el camino normal. El tamaño lo mide el tapete, no se pregunta. ----
+  const plate = el('input', { type: 'radio', name: 'scanKind', value: 'plate', checked: true });
+  const bottle = el('input', { type: 'radio', name: 'scanKind', value: 'bottle' });
+  const modes = el('fieldset', { class: 'capture-kinds' },
+    el('legend', { text: '¿Qué vas a escanear?' }),
+    el('label', {}, plate, el('span', { text: 'Plato de comida' })),
+    el('label', {}, bottle, el('span', { text: 'Botella' })));
+  const pdf = (name, text) => el('a', { class: 'btn ghost small', href: `/tapete/${name}.pdf`, target: '_blank', rel: 'noopener', text });
+  const scale = el('input', { type: 'text', inputmode: 'decimal', value: savedScale().replace('.', ','), size: 5 });
+  const scaleNote = el('small', { class: 'hint' });
+  const readScale = () => {
+    const k = escalaImpresa(scale.value);
+    scaleNote.textContent = k ? (Math.abs(k - 1) < 0.004 ? 'Tamaño correcto.' : 'Se corregirá el tamaño del 3D.') : 'Mide otra vez: debería estar entre 8,5 y 11,5 cm. Si no, reimprime al 100 %.';
+    if (k) try { localStorage.setItem('giq_tapete', String(k * 10)); } catch { /* sin almacenamiento */ }
+    return k;
+  };
+  scale.addEventListener('input', readScale);
+  const matCard = el('div', { class: 'grid' },
+    el('ol', { class: 'steps' },
+      el('li', {}, el('strong', { text: 'Imprime el tapete (solo la primera vez). ' }), 'A2 en una copistería, o dos hojas A3 unidas por la línea. El A3 sencillo vale para platos de hasta 22 cm.',
+        el('div', { class: 'row' }, pdf('tapete-A2', 'PDF A2'), pdf('tapete-A2-en-dos-hojas-A3', 'A2 en dos hojas A3'), pdf('tapete-A3', 'PDF A3'))),
+      el('li', {}, el('strong', { text: 'Pon el plato en el centro. ' }), 'El lado más bonito, hacia la palabra «FRENTE». Luz de día o suave, sin sombras fuertes ni flash.'),
+      el('li', {}, el('strong', { text: 'Pulsa Escanear y rodea el plato despacio. ' }), 'Las fotos se hacen solas: primero desde arriba, luego a media altura y por último casi a ras de mesa. Tarda unos dos minutos. No muevas el plato.')),
+    el('details', {}, el('summary', { text: 'Comprobar el tamaño de impresión' }),
+      el('label', {}, '¿Cuántos centímetros mide la línea de «10,0 cm» del papel?', scale), scaleNote));
+
+  // ---- Plato sin tapete: solo si no se puede imprimir. ----
   let widthCm = dish.dimensions?.widthCm || 26;
   const sizes = [...PLATE_SIZES];
   if (!sizes.some(([, cm]) => cm === widthCm)) sizes.unshift([`Actual (${String(widthCm).replace('.', ',')} cm)`, widthCm]);
@@ -1173,14 +1206,12 @@ async function renderScan(dish) {
     type: 'button', class: 'seg-btn', 'aria-pressed': String(cm === widthCm), text: cm === widthCm || label.startsWith('Actual') ? label : `${label} · ${cm} cm`,
     onclick: (e) => { widthCm = cm; sizeBtns.forEach((b) => b.setAttribute('aria-pressed', String(b === e.currentTarget))); },
   }));
+  const plainBtn = el('button', { class: 'btn light', type: 'button', text: 'Escanear sin tapete' });
+  const plain = el('details', { class: 'plain-scan' }, el('summary', { text: 'No tengo el tapete' }),
+    el('p', { class: 'hint', text: 'Puedes escanear igual, pero el borde del plato y el tamaño salen peor. Elige el tamaño del plato:' }),
+    el('div', { class: 'seg' }, sizeBtns), plainBtn);
 
-  const plate = el('input',{type:'radio',name:'scanKind',value:'plate'});
-  const bottle = el('input',{type:'radio',name:'scanKind',value:'bottle'});
-  const advancedBtn=advanced ? el('button', { class: 'btn ghost small', type: 'button', text: 'Grabar una vuelta con Meshroom o KIRI (avanzado)', onclick: () => renderRecording(dish) }) : null;
-  const modes=el('fieldset',{class:'capture-kinds'},
-    el('legend',{text:'¿Qué vas a escanear?'}),
-    el('label',{},plate,el('span',{text:'Plato de comida'})),
-    el('label',{},bottle,el('span',{text:'Botella'})));
+  // ---- Botella ----
   const measure = () => el('input', { type:'number', inputmode:'decimal', min:1, step:'any', placeholder:'cm' });
   const diameter = measure(), height = measure();
   const units=el('select',{},el('option',{value:'1',text:'Centímetros (cm)'}),el('option',{value:'10',text:'Milímetros (mm)'}));
@@ -1192,50 +1223,27 @@ async function renderScan(dish) {
   }
   for(const input of [diameter,height,units])input.addEventListener('input',showSize);
   showSize();
-  const plateSize = el('div', { class:'grid' },
-    el('span', { class:'hint', text:'Tamaño del plato (para la realidad aumentada)' }),
-    el('div', { class:'seg' }, sizeBtns));
   const bottleSize = el('div', { class:'grid', hidden:true },
+    el('p', { class: 'lead', text: 'Haz tres vueltas con la botella quieta: tapón, etiqueta y base. Mantén la botella entera a la vista.' }),
     el('label', {}, 'Unidad de medida', units),
     el('label', {}, 'Diámetro máximo del cuerpo', diameter),
     el('label', {}, 'Altura hasta el tapón', height),preview,
-    el('p', { class:'hint', text:'Solo envases redondos de pie. Usa luz difusa y evita reflejos. En vidrio transparente pueden faltar detalles.' }));
-  const lead = el('p', { class:'lead' });
-  const tips = el('ul', { class:'tips' });
+    el('p', { class:'hint', text:'Solo envases redondos de pie. Usa luz suave y evita reflejos. En vidrio transparente pueden faltar detalles.' }));
+
+  const advancedBtn = advanced ? el('button', { class: 'btn ghost small', type: 'button', text: 'Grabar una vuelta con Meshroom o KIRI (avanzado)', onclick: () => renderRecording(dish) }) : null;
+  const guideBtn = canGuide()
+    ? el('button', { class: 'btn accent big-choice wide', type: 'button' }, el('span', { class: 'scan-icon', 'aria-hidden':'true' }), el('span', { text: 'Escanear' }))
+    : null;
+  const engineLine = el('p', { class: 'hint', text: workerLine(worker) });
   const updateGuide = () => {
     const active = bottle.checked;
-    const selected=plate.checked || active;
-    if(advancedBtn)advancedBtn.hidden=!plate.checked;
-    plateSize.hidden = !plate.checked;
-    tips.hidden=importBtn.hidden=!selected;
-    if(guideBtn)guideBtn.hidden=!selected;
-    if(!selected){
-      bottleSize.hidden=true;
-      lead.textContent='Elige una opción para ajustar el encuadre, las medidas y el recorrido.';
-      return;
-    }
+    matCard.hidden = plain.hidden = active;
     bottleSize.hidden = !active;
-    lead.textContent = active
-      ? 'Haz tres vueltas con la botella quieta. Empieza por el tapón, baja a la etiqueta y termina junto a la base. Mantén la botella entera a la vista. Hasta 108 fotogramas.'
-      : 'Haz tres vueltas en unos 90 s con la cámara a 1×. Empieza arriba (65–80°), sigue a media altura (35–50°) y termina en el borde (10–20°). En vertical, ocupa el 75–85 % del ancho de pantalla, sin cortar el plato. Hasta 108 fotogramas.';
-    tips.replaceChildren(...[
-      active ? 'Mantén la botella entera en vertical, del tapón a la base. No la gires.' : 'Mantén el plato entero dentro de la guía, quieto y bien iluminado.',
-      'También puedes elegir un vídeo de la galería. Si tu móvil lo permite, grábalo en 4K con buena luz.',
-      'Permite los sensores para ver la cobertura. Sin brújula, identifica cuatro puntos alrededor de la mesa y confirma al llegar a cada uno.',
-      'Mantén la pantalla abierta hasta terminar el envío. Puedes seguir capturando mientras se suben las imágenes.',
-      'Dedica unos 30 segundos a cada vuelta. Evita el zoom y el flash. Solo se suben los fotogramas elegidos, sin audio.',
-      worker?.central ? workerLine(worker) : worker?.online ? `Ordenador conectado (${worker.machine?.engine || 'IA'}).` : 'Abre Gastro IQ Motor en tu ordenador para procesar la cola.',
-    ].map(text => el('li', {text})));
     msg.replaceChildren();
-    if (active && !worker?.machine?.bottle) msg.append(notice('warn',worker?.central?'El escaneo de botellas no está disponible en este momento.':'Actualiza y abre Gastro IQ Motor 0.7 o posterior con fotogrametría y vuelve a entrar en esta pantalla.'));
+    if (active && !worker?.machine?.bottle) msg.append(notice('warn', 'El escaneo de botellas no está disponible en este momento.'));
   };
-  let dimensions;
-  // La cámara guiada y la galería comparten cola, medidas y validación.
-  const guideBtn = canGuide()
-    ? el('button', { class: 'btn accent big-choice wide', type: 'button' }, el('span', { class: 'scan-icon', 'aria-hidden':'true' }), el('span', { text: 'Escanear con vídeo' }))
-    : null;
-  function validarMedidas() {
-    if (!plate.checked && !bottle.checked)return false;
+  /** Medidas y modo del escaneo, o undefined si falta algo. */
+  function preparar(conTapete) {
     if (bottle.checked) {
       if (!worker?.machine?.bottle) { updateGuide(); return; }
       const d = diameter.valueAsNumber/Number(units.value), h = height.valueAsNumber/Number(units.value);
@@ -1244,34 +1252,47 @@ async function renderScan(dish) {
         return;
       }
       dimensions = { bottle:true, widthCm:d, heightCm:h };
+    } else if (conTapete) {
+      const matScale = readScale();
+      if (!matScale) { msg.replaceChildren(notice('error', scaleNote.textContent)); return; }
+      dimensions = { matScale };
     } else dimensions = { widthCm };
     return true;
   }
   const videoFile=el('input',{type:'file',accept:'video/*',hidden:true});
-  const importBtn=el('button',{type:'button',class:'btn light wide',text:'Elegir vídeo de la galería',onclick:()=>{
-    if(validarMedidas())videoFile.click();
+  const importBtn=el('button',{type:'button',class:'btn ghost wide',text:'Usar un vídeo de la galería',onclick:()=>{
+    if(preparar(true))videoFile.click();
   }});
   videoFile.onchange=()=>{
     const file=videoFile.files?.[0];videoFile.value='';
-    if(file && validarMedidas())prepare([file]);
+    if(file && preparar(true))prepare([file]);
   };
-  guideBtn?.addEventListener('click', async () => {
-    if(!validarMedidas())return;
+  async function sinTapete() {
+    if (!preparar(false)) return;
     busy(true);
     const compassOk = await askCompass();
     prepare([], guidedCapture(compassOk, dimensions.bottle));
+  }
+  plainBtn.addEventListener('click', sinTapete);
+  guideBtn?.addEventListener('click', async () => {
+    if (bottle.checked) { sinTapete(); return; }
+    if (!preparar(true)) return;
+    busy(true);
+    const meta = {};
+    await prepare([], matCapture({ el, toJpeg, meta }), meta);
+    // Eligió seguir sin tapete desde la cámara: se le enseña esa opción con sus tamaños.
+    if (meta.sinTapete) { msg.replaceChildren(notice('info', 'Elige el tamaño del plato y pulsa «Escanear sin tapete».')); plain.open = true; plainBtn.scrollIntoView({ block: 'center' }); }
   });
   const thumbs = el('div', { class: 'thumbs' });
   const status = el('p', { class: 'scan-count' });
   const bar = el('span');
   const progress = el('div', { class: 'progress', hidden: true }, bar);
-  const msg = el('div');
   modes.addEventListener('change', updateGuide);
   updateGuide();
   const busy = (on) => {
     if(advancedBtn)advancedBtn.disabled=on;
     importBtn.disabled=modes.disabled=on;
-    for(const input of [diameter,height,units,...sizeBtns])input.disabled=on;
+    for(const input of [diameter,height,units,plainBtn,scale,...sizeBtns])input.disabled=on;
     if (guideBtn) guideBtn.disabled=on;
   };
 
@@ -1292,7 +1313,7 @@ async function renderScan(dish) {
     }
   }
 
-  async function prepare(files, live = null) {
+  async function prepare(files, live = null, meta = null) {
     msg.replaceChildren();
     const list = [...(files || [])];
     if (!list.length && !live) return;
@@ -1300,7 +1321,7 @@ async function renderScan(dish) {
     thumbs.replaceChildren();
     progress.hidden = false; bar.style.width = '0%';
     const isVideo = !!live || list.some((f) => f.type.startsWith('video/'));
-    expected = live ? planCaptura(bottle.checked).target : Math.min(bottle.checked?60:CAPTURE_MAX, list.filter((f) => !f.type.startsWith('video/')).length + (isVideo ? VIDEO_FRAMES : 0));
+    expected = meta ? OBJETIVO : live ? planCaptura(bottle.checked).target : Math.min(bottle.checked?60:CAPTURE_MAX, list.filter((f) => !f.type.startsWith('video/')).length + (isVideo ? VIDEO_FRAMES : 0));
     let captureId,queue,made=0,sent=0,retrying=false,draining=false;
     const preventExit=e=>{e.preventDefault();e.returnValue='';};
     window.addEventListener('beforeunload',preventExit);
@@ -1334,20 +1355,24 @@ async function renderScan(dish) {
         blobs.forEach((b,i)=>fd.append('fotos',b,'foto-'+(offset+i+1)+'.jpg'));
         return post(path+'/fotos',fd,signal);
       },(n,wait)=>{sent=n;retrying=wait;show();},BATCH);
+      const muestra=[];
       for await(const blob of (live||frameSource(list))){
         await queue.add(blob);
+        if(!live&&muestra.length<6&&made%6===0)muestra.push(blob);
         made++;show();
       }
-      if(isVideo && made<20)throw Error('Se necesitan al menos 20 vistas distintas y nítidas. Repite las vueltas más despacio.');
+      if(isVideo && made<20)throw Error('Se necesitan al menos 20 vistas distintas y nítidas. Repite el escaneo más despacio.');
       draining=true;expected=made;stop.hidden=false;show();
       await queue.finish();
       status.textContent='Enviando al motor 3D…';
-      const body=JSON.stringify({...dimensions,expected:made});
+      // Un vídeo de la galería también puede estar grabado sobre el tapete.
+      const mat=meta?.mat||(!live&&!dimensions.bottle?await buscarTapete(muestra):null);
+      const body=JSON.stringify({...dimensions,mat:mat||undefined,matScale:mat?dimensions.matScale:undefined,widthCm:mat?undefined:dimensions.widthCm??(dimensions.bottle?undefined:widthCm),expected:made});
       const r=await retryUpload(()=>post(path+'/listo',body,queue.signal,true),queue.signal,()=>{retrying=true;show();});
       await finished(r);
     } catch(err){
       if(captureId)api('/api/admin/capturas/'+captureId,{method:'DELETE'}).catch(()=>{});
-      msg.replaceChildren(notice('error',err.message));
+      if(!meta?.sinTapete)msg.replaceChildren(notice('error',err.message));
       status.textContent='';progress.hidden=true;
       busy(false);
     } finally{
@@ -1358,13 +1383,9 @@ async function renderScan(dish) {
   }
 
   async function finished(r) {
-    const how = r.engine === 'real'
-      ? `Tu ordenador está creando el 3D real con las ${r.frames} imágenes. El tiempo depende de la resolución y de la GPU`
-      : `Tu ordenador está creando el 3D con IA${r.frames > 1 ? ` usando la mejor de las ${r.frames} imágenes` : ''} (menos de un minuto)`;
-    const tip = r.engine === 'ia' && r.frames > 1 && r.frames < 20 ? ' Para un 3D fiel al plato, graba un vídeo dando una vuelta (20 imágenes o más).' : '';
-    const done = notice('ok', worker?.central
-      ? 'Captura recibida. Gastro IQ procesará las '+r.frames+' imágenes. Puedes consultar el estado en Platos.'
-      : `Listo. ${how}. Lo verás en la app «Gastro IQ Motor» de tu ordenador para revisarlo y publicarlo en la carta.${tip}${worker?.online ? '' : ' Ahora mismo tu ordenador no está conectado: se hará en cuanto abras «Gastro IQ Motor».'}`);
+    const done = notice('ok', r.engine === 'real'
+      ? `Escaneo recibido (${r.frames} fotos). El 3D tarda unos minutos${worker?.online ? '' : ' desde que el motor se conecte'}. Te aparecerá en Platos para que lo revises antes de ponerlo en la carta.`
+      : 'Foto recibida. El 3D aproximado estará en un momento; lo verás en Platos para revisarlo.');
     const back = state.returnTo;
     state.returnTo = null;
     if (back) shell(el('section', { class: 'stack' }, done, el('a', { class: 'btn', href: back, text: '← Volver a la carta' })));
@@ -1388,10 +1409,9 @@ async function renderScan(dish) {
       el('h1', { text: `3D de «${dish.name}»` }),
       el('button', { class: 'btn ghost small', type: 'button', text: 'Cancelar', onclick: leaveForm })),
     el('div', { class: 'card grid scan-studio' },
-      modes,
-      lead, plateSize, bottleSize,
+      modes, matCard, bottleSize,
       guideBtn || notice('warn', 'Abre el panel en el móvil para usar la cámara.'),
-      importBtn, videoFile, thumbs, progress, status, msg, tips),
+      thumbs, progress, status, msg, engineLine, importBtn, videoFile, plain),
     advancedBtn,
   ));
 }

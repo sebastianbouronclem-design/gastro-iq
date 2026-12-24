@@ -194,8 +194,8 @@ test('ruta más corta, cruce por cero y ausencia de brújula',()=>{
 test('alturas, cobertura y encuadre según tipo de captura',async()=>{
   const {planCaptura}=await import('../public/panel/angles.mjs');
   const {encuadrePlato}=await import('../public/panel/video-selection.mjs');
-  assert.deepEqual(planCaptura(),{target:108,sectors:36,tilts:[[10,25],[40,55],[70,80]]});
-  assert.deepEqual(planCaptura(true),{target:108,sectors:36,tilts:[[36,55],[56,74],[75,90]]});
+  assert.deepEqual(planCaptura(),{target:72,sectors:24,tilts:[[10,25],[40,55],[70,80]]});
+  assert.deepEqual(planCaptura(true),{target:72,sectors:24,tilts:[[36,55],[56,74],[75,90]]});
   for(const [loop,ratio] of [1.05,1.42,2.8].entries()){
     function sample(width,center=.5){
       const p=new Uint8ClampedArray(160*160*4);
@@ -212,21 +212,22 @@ test('alturas, cobertura y encuadre según tipo de captura',async()=>{
   }
 });
 
-test('36 sectores sin repeticiones, cierre angular y visual obligatorio',async()=>{
+test('24 sectores sin repeticiones, cierre angular y visual obligatorio',async()=>{
   const {Orbit,sectorDe}=await import('../public/panel/angles.mjs');
   assert.equal(sectorDe(359),0);
-  assert.equal(sectorDe(6),1);
+  assert.equal(sectorDe(7),0);
+  assert.equal(sectorDe(8),1);
   const o=new Orbit();
-  for(let i=0;i<36;i++)if(i!==8)assert.ok(o.add(i,[i,i]));
+  for(let i=0;i<24;i++)if(i!==8)assert.ok(o.add(i,[i,i]));
   assert.equal(o.add(2,[80,80]),false);
   assert.equal(o.closure(0,[0,0]),false);
   o.add(8,[8,8]);
   assert.equal(o.closure(null,[0,0]),false);
   assert.equal(o.closure(349,[0,0]),false);
-  assert.equal(o.closure(359,[35,35]),false);
+  assert.equal(o.closure(359,[23,23]),false);
   assert.ok(o.closure(359,[1,1]));
   const fixed=new Orbit();
-  for(let i=0;i<36;i++)fixed.add(i,[0,0]);
+  for(let i=0;i<24;i++)fixed.add(i,[0,0]);
   assert.equal(fixed.closure(0,[0,0]),false);
 });
 

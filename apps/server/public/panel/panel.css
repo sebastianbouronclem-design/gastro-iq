@@ -307,3 +307,31 @@ body.guide-open { overflow: hidden; }
 .signup p { margin:0 }
 .signup .btn { min-height:48px; font-size:16px }
 .login .access-link { font-weight:600; font-size:15px; text-align:center; padding:10px 0; color:#8d1026; text-underline-offset:4px }
+
+/* Escaneo con tapete */
+.guide.mat { --signal:#ffcd76; }
+.guide.mat[data-status="ok"] { --signal:#74f3b6; }
+.mat-dome { position:absolute; top:max(12px, env(safe-area-inset-top)); right:12px; width:min(34vw,150px); padding:6px; border-radius:50%; background:#061614c9; }
+.mat-dome g { transition:transform .16s linear; }
+.mat-dome path { fill:#ffffff38; }
+.mat-dome path.toca { fill:#ffcf55; }
+.mat-dome path.ok { fill:#4cd07d; }
+.mat-dome .yo { fill:#fff; stroke:#061614; stroke-width:1.6; }
+.mat-panel { position:absolute; left:0; right:0; bottom:0; margin:auto; width:min(100%,520px); display:grid; gap:10px; padding:14px 16px max(16px, env(safe-area-inset-bottom)); border-radius:24px 24px 0 0; background:#061614ed; border-top:4px solid var(--signal); }
+.mat-line { display:flex; align-items:center; gap:12px; justify-content:space-between; }
+.mat-count { font-size:20px; font-variant-numeric:tabular-nums; }
+.mat-panel progress { width:100%; height:10px; accent-color:#4cd07d; }
+.mat-tip { flex:1; margin:0; font-size:19px; font-weight:650; line-height:1.3; min-height:2.6em; display:flex; align-items:center; }
+.mat-arrow { font-size:34px; line-height:1; color:var(--signal); width:42px; text-align:center; }
+.mat-arrow:not([data-hacia]), .mat-arrow[data-hacia=""] { display:none; }
+.mat-arrow[data-hacia="izquierda"]::before { content:"←"; }
+.mat-arrow[data-hacia="derecha"]::before { content:"→"; }
+.mat-arrow[data-hacia="baja"]::before { content:"↓"; }
+.mat-arrow[data-hacia="sube"]::before { content:"↑"; }
+.mat-panel .row { display:grid; grid-template-columns:repeat(auto-fit,minmax(110px,1fr)); gap:10px; }
+.mat-panel .btn.ghost { color:#fff; border-color:#ffffff42; background:#ffffff10; }
+.mat-panel .btn.accent { color:#06231a; background:#74f3b6; border-color:transparent; }
+.steps { margin:0; padding-left:1.3em; display:grid; gap:14px; }
+.steps .row { margin-top:8px; }
+@media (orientation:landscape) and (max-height:560px) { .mat-panel { left:auto; right:0; width:46vw; border-radius:24px 0 0 0; } .mat-dome { right:auto; left:12px; } }
+@media (prefers-reduced-motion:reduce) { .mat-dome g { transition:none; } }
