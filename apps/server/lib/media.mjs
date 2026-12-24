@@ -121,6 +121,8 @@ async function cached(sha, load) {
   try { return await readFile(file); } catch { /* primera vez */ }
   const bytes = await load();
   if (!bytes) return null;
+  // Nunca se guarda en caché algo que no coincide con su huella.
+  if (createHash('sha256').update(bytes).digest('hex') !== sha) { console.error('[archivos] huella distinta', sha); return bytes; }
   try {
     await mkdir(CACHE_DIR, { recursive: true });
     const temp = `${file}.${randomUUID()}`;

@@ -33,6 +33,10 @@ Decisiones del propietario: el negocio será en Perú, el restaurante escanea su
 | Cámara en Chromium con vídeo falso | Banco | 64 de 64 vistas en 65 s |
 | Recorrido completo: fotos → cola → motor → borrador → aprobación → carta | Banco, con RealityScan simulado | Correcto |
 
+### Incidencia del 24 de diciembre
+
+Al publicar la 0.18.0, las fotos y los modelos 3D dejaron de verse en la web. El controlador de PostgreSQL no admite lecturas binarias y corrompía los archivos al pasarlos por texto; los datos guardados no se tocaron. Las pruebas usaban solo PGlite, que no lo reproduce. Corregido en la 0.18.1: los archivos viajan en base64, se comprueba su huella antes de guardarlos en caché y las pruebas de cada cambio se ejecutan también contra PostgreSQL 16.
+
 ### Pendiente
 
 - **Física**: RealityScan real con fotos del tapete, móviles iPhone y Android, tapete impreso, AR en mesa. Nada de esto se ha probado todavía. El umbral de 60 en el parecido está calibrado con escenas sintéticas; hay que revisarlo con 10 platos reales.

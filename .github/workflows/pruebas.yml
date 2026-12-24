@@ -10,6 +10,14 @@ jobs:
   pruebas:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -18,9 +26,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - name: Servidor
+      - name: Servidor (también contra PostgreSQL real, que es lo que hay en producción)
         run: npm ci && npm test
         working-directory: apps/server
+        env:
+          PG_TEST_URL: postgres://postgres@127.0.0.1:5432/postgres
       - name: Motor y visor
         run: npm ci && node --test *.test.mjs ../../apps/carta-lab/visor.test.mjs
         working-directory: workers/reconstruction

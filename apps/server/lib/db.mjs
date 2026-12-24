@@ -29,7 +29,6 @@ export async function initDb(url){
     pool.on('error',err=>console.error('[db]',err.message));
     impl={
       query:(sql,params)=>pool.query(sql,params),
-      raw:(client,sql,params)=>(client||pool).query({text:sql,values:params,binary:true}),
       close:()=>pool.end(),
       async transaction(fn){
         const client=await pool.connect();
@@ -39,8 +38,7 @@ export async function initDb(url){
           // Una transacción usa una sola conexión: las consultas van en fila aunque se pidan a la vez.
           let last=Promise.resolve();
           const inOrder=run=>{const r=last.then(run,run);last=r.catch(()=>{});return r;};
-          const out=await fn({query:(sql,params)=>inOrder(()=>client.query(sql,params)),exec:sql=>inOrder(()=>client.query(sql)),
-            raw:(sql,params)=>inOrder(()=>client.query({text:sql,values:params,binary:true}))});
+          const out=await fn({query:(sql,params)=>inOrder(()=>client.query(sql,params)),exec:sql=>inOrder(()=>client.query(sql))});
           await last;
           await client.query('COMMIT');
           return out;
@@ -95,15 +93,13 @@ export async function q(text,params=[]){
   const result=await (ctx?.client||impl).query(text,params);
   return result.rows;
 }
-/** Una columna bytea en binario: sin la copia en texto hexadecimal, que ocupa el doble de memoria. */
+/**
+ * Un archivo guardado en la base de datos (consulta de una fila y una columna bytea). Viaja en base64: exacto y
+ * un tercio más ligero que el hexadecimal habitual. El modo binario de pg no sirve: pasa los bytes por texto y los corrompe.
+ */
 export async function bytesOf(text,params=[]){
-  const ctx=context.getStore();
-  if(ctx?.site && !ctx.client)return tx(()=>bytesOf(text,params));
-  const result=ctx?.client?.raw ? await ctx.client.raw(text,params)
-    : !ctx?.client && impl.raw ? await impl.raw(null,text,params)
-    : await (ctx?.client||impl).query(text,params);
-  const row=result.rows[0];
-  return row?toBuffer(Object.values(row)[0]):null;
+  const [row]=await q(`SELECT encode((${text}),'base64') AS b`,params);
+  return row?.b==null?null:Buffer.from(row.b,'base64');
 }
 export async function one(text,params=[]){
   return (await q(text,params))[0]||null;
