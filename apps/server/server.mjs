@@ -145,7 +145,7 @@ export async function createApp(env = process.env) {
   // ---------- Público ----------
   site.get('/healthz', wrap(async (req, res) => {
     await q('SELECT 1');
-    res.json({ ok: true, version:'0.18.0' });
+    res.json({ ok: true, version:'0.18.1' });
   }));
 
   const sendMenu = wrap(async (req, res) => {
