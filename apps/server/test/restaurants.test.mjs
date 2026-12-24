@@ -213,10 +213,11 @@ test('una laptop recibe dos trabajos con el mismo ID local y devuelve cada resul
   const usage={id:crypto.randomUUID(),engine:'TripoSR',seconds:360,cpu:45,gpu:83,ram:8.7,texture:'2048x2048',selected:1,score:74};
   await ok(motor(path+'usage',usage));
   await ok(motor(path+'usage',usage));
-  f.set('usage',JSON.stringify(usage));
+  // Sin nadie delante: lo que no se parece a sus fotos se rechaza; lo demás llega como borrador para el local.
   f.set('automatic','true');
+  f.set('usage',JSON.stringify({...usage,likeness:40}));
   await ok(motor(path+'result',f),409);
-  f.set('automatic','false');
+  f.set('usage',JSON.stringify(usage));
   assert.equal((await json(motor(path+'result',f))).pending,true);
   let mine=(await json(request(A+admin+'dishes',a))).dishes[0];
   assert.equal(mine.model,null,'la carta no cambia hasta que el restaurante lo aprueba');

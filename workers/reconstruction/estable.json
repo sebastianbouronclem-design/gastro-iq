@@ -2,18 +2,18 @@
   "format": 1,
   "version": "0.18.0",
   "files": {
-    "motor.mjs": "618f66b4ce63cd3d4caee1c8f7cba06b9a6a710f213cd6b90ce7d19838753a48",
+    "motor.mjs": "aff5d53a66ddff80b6749d215b8b98f8a5a3b7f235616bb74a3d291184467cd0",
     "historial-botella.mjs": "49ad4c33808b9274f8b42f8ce3c300998d0eedbceae8f0b1b9992c787d89037c",
     "revisar-botella.bat": "81a982abb9ed85b54c5d5a33df9fc7a630b4b65bb33b98f4a21ef1ed07c3ad5e",
     "ia/botella.py": "f895b7b92f672f2af27ea935f7176ac743f2c6ca6e845db9cbb450afa147f8cb",
     "ia/limpiar_escena.py": "8528fafa2b60272f5359527b69e05c9e2ad129dce17372570256ec9c17331dc5",
     "ia/perfil.py": "49e274555790dfa93606b7f86e299e0ebc29d6939a3ea2d117471ce3bf4ca8e9",
     "ia/calidad_3d.py": "d416d2e601173eed0426d2045f9b9803ec7e4644aef19e3b3d1234af1b819400",
-    "ia/reparar_plato.py": "3523e3793b4a78421df9e5222bb4c189153d44f52274a832979895d9e435263e",
+    "ia/reparar_plato.py": "df05aeaa712eea44126b21478a183dd8963ef61a7cf9267c593efd4b4d7392f3",
     "movil.mjs": "b6c709804274189987c8aa317deee584b79719bf7e1bd387cec13869d7d45920",
     "seleccion-fotos.mjs": "49557f45c70603e353a2e7b41aa7b0c1e572333f30114890ecf01cfedd7f70cf",
     "app/app.js": "400c10b498f68735c03dc3a3d4809dc870be23aaa2317864c6de7c8fdbe02a73",
     "app/index.html": "0268221fa4977b7723fc66132396d6a263c04238178aebe803a2eb131ff75c3c",
-    "app/servidor.mjs": "79269752a4a065eb7d9787f553124121c53a1ebf7dbefa4877c4cd59fb9eb867"
+    "app/servidor.mjs": "512946c65919c4735c44d5eabac1baa7eec9e4e808422719cdb80f1a687ddc96"
   }
 }

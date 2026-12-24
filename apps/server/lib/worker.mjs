@@ -139,6 +139,7 @@ export async function claimScan(engines, scanId = null) {
   return {
     bottle: scan.bottle, id: Number(scan.id), dishId: scan.dish_id, dishName: dish?.name || scan.dish_id, engine: scan.engine,
     frames: scan.frames, widthCm: scan.width_cm, heightCm: scan.height_cm,
+    review: needsApproval(), // una persona del local lo revisa antes de que lo vean los clientes
     mat: scan.mat, matScale: scan.mat_scale, plates: scan.mat && !scan.bottle ? await plateLibrary() : undefined,
   };
 }
@@ -417,8 +418,11 @@ export async function submitResult(id, file, body) {
   let run=null;
   if(body?.usage){
     try { metrics=JSON.parse(body.usage); } catch { throw new UploadError('Medición inválida.'); }
-    // Sin nadie delante solo se envía un modelo que se parece a sus propias fotos y no tiene alertas.
-    if(body.automatic==='true' && (!Number.isInteger(metrics?.likeness)||metrics.likeness<LIKENESS_MIN||metrics.warning||metrics.failed))
+    // Sin nadie delante no se envía lo que no se parece a sus fotos. Si el local lo revisa antes, los avisos se le
+    // enseñan a él; si va directo a la carta (la raíz), no puede haber ninguno.
+    const seen=Number.isInteger(metrics?.likeness);
+    const bad=metrics?.failed || (seen && metrics.likeness<LIKENESS_MIN) || (!needsApproval() && (!seen || metrics?.warning));
+    if(body.automatic==='true' && bad)
       throw new UploadError('El modelo requiere revisión manual.',409);
     await recordRun(id,metrics);
     run=metrics.id;

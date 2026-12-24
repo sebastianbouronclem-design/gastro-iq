@@ -250,6 +250,21 @@ export async function saveSettings(body) {
   return getSettings();
 }
 
+/** Responsable del servicio, común a todos los locales. Sin nombre y correo no se enlaza la página de privacidad. */
+export async function legalInfo() {
+  const rows = await q("SELECT key,value FROM public.settings WHERE key IN ('legal_name','legal_contact','legal_address')");
+  const s = Object.fromEntries(rows.map((r) => [r.key.slice(6), r.value]));
+  return s.name && s.contact ? { name: s.name, contact: s.contact, address: s.address || '' } : { name: '', contact: '', address: '' };
+}
+export async function saveLegal(body) {
+  const contact = str(body.contact, 120), name = str(body.name, 120);
+  if ((name || contact) && !(name && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contact))) throw new UploadError('Escribe el nombre del responsable y un correo válido.');
+  for (const [key, value] of [['legal_name', name], ['legal_contact', contact], ['legal_address', str(body.address, 160)]]) {
+    await q('INSERT INTO public.settings (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value', [key, value]);
+  }
+  return legalInfo();
+}
+
 const mediaUrl = (id, ext) => (id ? `media/${id}.${ext}` : null);
 
 function dishOut(d) {
@@ -311,6 +326,7 @@ export async function publicMenu(requestedLang) {
       };
     }),
     allergenNames: d.languages[lang].allergenNames,
+    privacy: Boolean((await legalInfo()).name),
   };
 }
 
@@ -327,8 +343,9 @@ export async function adminDishes() {
       ORDER BY c.sort, d.sort, d.name`,
   );
   const categories = await q('SELECT id, name, i18n FROM categories ORDER BY sort, name');
+  const { currency, locale } = await getSettings();
   return {
-    categories,
+    categories, currency, locale,
     allergenNames: ALLERGENS,
     dishes: rows.map((d) => ({
       ...dishOut(d),

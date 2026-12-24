@@ -157,7 +157,9 @@ export function meter(hardware={},start=Date.now()){
   };
 }
 // Decide el parecido con las fotos, no la nota técnica: una esfera de ruido sacaba 100 en la técnica.
-export function canPublish(usage){
+export function canPublish(usage,review=false){
+  // Si el restaurante lo revisa antes de ponerlo en la carta, los avisos se le muestran a él.
+  if(review)return !!usage && !usage.failed && (usage.likeness==null || usage.likeness>=60);
   return !!usage && Number.isInteger(usage.likeness) && usage.likeness>=60 && usage.likeness<=100 && !usage.warning && !usage.failed;
 }
 
@@ -299,7 +301,7 @@ export async function startApp(ctx) {
     log(`👀 «${job.scan.dishName}» listo para revisar (${job.result.sizeMB} MB, ${Math.round(job.seconds / 60)} min)`);
     await save(job);
     // Sin nadie delante: lo que se parece a las fotos se entrega; lo que no, se devuelve con el motivo.
-    if (settings.autoPublish && canPublish(out.usage)) await publishJob(job.scan.id,true);
+    if (settings.autoPublish && canPublish(out.usage, job.scan.review)) await publishJob(job.scan.id,true);
     else if (settings.autoPublish && settings.auto && job.scan.mat && Number.isInteger(out.likeness) && out.likeness < 60) {
       job.error = `El 3D no salió fiel al plato (parecido ${out.likeness}/100). Repite el escaneo con más luz, sin reflejos y despacio.`;
       await drop(job.scan.id, 'fallido');

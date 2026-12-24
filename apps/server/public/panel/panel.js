@@ -4,6 +4,7 @@ import { encuadrePlato, Selector, medirVideo, maximaResolucion, mejorVista, regi
 import { planCaptura, inclinacion, Orbit, sectorDe, SECTORES } from './angles.mjs?v=018';
 import { matCapture, buscarTapete } from './captura.mjs?v=018';
 import { OBJETIVO, escalaImpresa } from './tapete.mjs';
+import { renderReview, twoFactorCard, activityCard, platesCard, legalCard } from './extras.mjs?v=018';
 // Gastro IQ · Panel del restaurante (laboratorio)
 // Sin build ni dependencias. Todo el texto entra con textContent (nunca innerHTML).
 
@@ -31,7 +32,10 @@ function el(tag, attrs = {}, ...children) {
   return node;
 }
 
-const euros = (cents) => new Intl.NumberFormat('es-ES', { style: 'currency', currency: 'EUR' }).format(cents / 100);
+/** Precio en la moneda de la carta. */
+const money = (cents) => new Intl.NumberFormat(state.data?.locale || 'es-PE', { style: 'currency', currency: state.data?.currency || 'PEN' }).format(cents / 100);
+const CURRENCY_NAMES = { PEN: 'Soles (S/)', USD: 'Dólares (US$)', EUR: 'Euros (€)' };
+const CURRENCY_SIGN = { PEN: 'S/', USD: 'US$', EUR: '€' };
 const mb = (bytes) => {
   if (!bytes) return '';
   if (bytes < 100 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
@@ -99,7 +103,7 @@ function passwordForm({ title, intro, fields, button, onSubmit, message }) {
 async function postJson(path, data) {
   const res = await localFetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
   const body = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(body.error || 'No se pudo completar');
+  if (!res.ok) throw Object.assign(new Error(body.error || 'No se pudo completar'), { otp: body.otp === true });
   return body;
 }
 
@@ -129,18 +133,23 @@ function renderSignup(){
 function renderLogin(message) {
   const email = el('input', { type: 'email', autocomplete: 'username', inputmode: 'email', required: true, value: lastEmail() });
   const input = el('input', { type: 'password', autocomplete: 'current-password', required: true });
+  const otp = el('input', { type: 'text', inputmode: 'numeric', autocomplete: 'one-time-code', maxlength: 6 });
   passwordForm({
     title: 'Entrar', intro: 'Con tu correo y tu contraseña. La sesión queda abierta 90 días en este dispositivo.', button: 'Entrar', message,
-    fields: [['Correo', email], ['Contraseña', input]],
+    fields: [['Correo', email], ['Contraseña', input], ['Código de tu app de verificación', otp]],
     onSubmit: async () => {
-      const result=await postJson('/api/admin/login',{email:email.value,password:input.value,directory:!siteRoot&&location.search==='?entrar'});
+      let result;
+      try { result=await postJson('/api/admin/login',{email:email.value,password:input.value,otp:otp.value.trim()||undefined,directory:!siteRoot&&location.search==='?entrar'}); }
+      catch(err){ if(err.otp){otp.closest('label').hidden=false;otp.value='';otp.focus();} throw err; }
       if(result.panel){input.value='';location.replace(result.panel);return;}
       rememberEmail(email.value.trim().toLowerCase());
       input.value = '';
       start();
     },
   });
-  if(!siteRoot)view.querySelector('form').append(el('a',{class:'access-link',href:'/registro',text:'Crear una cuenta para mi restaurante'}));
+  otp.closest('label').hidden = true;
+  view.querySelector('form').append(el('p', { class: 'hint', text: siteRoot ? '¿Olvidaste la contraseña? Pide un enlace nuevo al propietario del restaurante.' : '¿Olvidaste la contraseña? Escríbenos y te enviamos un enlace nuevo.' }));
+  if(!siteRoot&&state.signup)view.querySelector('form').append(el('a',{class:'access-link',href:'/registro',text:'Crear una cuenta para mi restaurante'}));
   if (email.value) input.focus();
 }
 
@@ -207,14 +216,15 @@ document.getElementById('logout').addEventListener('click', async () => {
 /* ---------------- Estructura ---------------- */
 
 const TABS = [
-  ['consumo','Consumo 3D'],
-  ['platos', 'Platos'], ['diseno', 'Diseño'], ['estadisticas', 'Estadísticas'], ['cuestionarios', 'Cuestionarios'], ['ajustes', 'Ajustes y QR'],
+  ['platos', 'Platos'], ['diseno', 'Diseño'], ['estadisticas', 'Visitas'], ['ajustes', 'Ajustes y QR'],
 ];
+// Lo que solo le sirve a quien administra la plataforma no aparece en el panel de los restaurantes.
+const ADMIN_TABS = [['restaurantes', 'Restaurantes'], ['consumo', 'Motor 3D'], ['cuestionarios', 'Cuestionarios']];
 
 function shell(content) {
   topActions.hidden = false;
   const tabs = el('div', { class: 'tabs', role: 'tablist' },
-    (state.me?.superadmin ? [['restaurantes', 'Restaurantes'], ...TABS] : TABS).filter(([id]) => id !== 'diseno' || canDesign()).map(([id, label]) => el('button', {
+    (state.me?.superadmin ? [...ADMIN_TABS, ...TABS] : TABS).filter(([id]) => id !== 'diseno' || canDesign()).map(([id, label]) => el('button', {
       type: 'button', role: 'tab', 'aria-selected': String(state.tab === id), text: label,
       onclick: () => { state.tab = id; route(); },
     })),
@@ -253,6 +263,12 @@ async function renderDishes(flash) {
     wrap.append(el('p', { class: 'card muted', text: 'Todavía no hay platos. Pulsa «Añadir plato» para subir el primero.' }));
     return wrap;
   }
+  const pending = dishes.filter((d) => d.draft);
+  const review = (d) => renderReview(d, { el, api, notice, shell, loadViewer, confirmDialog, rescan: () => renderScan(d),
+    back: async (flash) => { shell(await renderDishes(flash)); window.scrollTo({ top: 0 }); } });
+  if (pending.length) wrap.append(el('div', { class: 'card stack to-review' },
+    el('h2', { text: pending.length === 1 ? 'Tienes un 3D nuevo por revisar' : `Tienes ${pending.length} modelos 3D por revisar` }),
+    pending.map((d) => el('div', { class: 'row' }, el('strong', { text: d.name }), el('button', { class: 'btn accent small', type: 'button', text: 'Revisar', onclick: () => review(d) })))));
   const list = el('div', { class: 'stack' });
   for (const d of dishes) {
     const status = {
@@ -262,13 +278,14 @@ async function renderDishes(flash) {
       d.poster ? el('img', { src: `/${d.poster}`, alt: '', loading: 'lazy' }) : el('div', { class: 'noimg', 'aria-hidden': 'true' }),
       el('div', {},
         el('h3', { text: d.name }),
-        el('div', { class: 'meta', text: `${d.categoryName} · ${euros(d.priceCents)}` }),
+        el('div', { class: 'meta', text: `${d.categoryName} · ${money(d.priceCents)}` }),
         d.scanStatus === 'fallido' && d.scanError ? el('div', { class: 'meta', text: d.scanError }) : null,
         el('div', { class: 'badges' },
           el('span', { class: `badge ${d.published ? 'on' : 'off'}`, text: d.published ? 'Publicado' : 'Oculto' }),
           d.model ? el('span', { class: `badge ${status[1]}`, text: `${status[0]} · ${mb(d.modelBytes)}` }) : el('span', { class: 'badge', text: 'Sin 3D' }),
           d.poster ? null : el('span', { class: 'badge', text: 'Sin foto' }),
-          scanBadge(d),
+          d.allergensKnown ? null : el('span', { class: 'badge warn', text: 'Falta confirmar alérgenos' }),
+          d.draft ? el('span', { class: 'badge warn', text: '3D por revisar' }) : scanBadge(d),
         ),
       ),
       el('div', { class: 'actions' },
@@ -280,7 +297,12 @@ async function renderDishes(flash) {
             try { await api(`/api/admin/scans/${d.scanId}/cancel`, { method: 'POST' }); view.lastElementChild.replaceWith(await renderDishes(notice('ok', 'Escaneo cancelado.'))); }
             catch (err) { alertInline(err.message); }
           } })
-          : el('button', { class: 'btn ghost small', type: 'button', text: '3D', title: 'Crear el 3D (desde la foto o grabando)', onclick: () => renderScan(d) }),
+          : el('button', { class: 'btn ghost small', type: 'button', text: d.model ? 'Repetir 3D' : 'Escanear', title: 'Crear el 3D con la cámara', onclick: () => renderScan(d) }),
+        d.canRestore ? el('button', { class: 'btn ghost small', type: 'button', text: '3D anterior', title: 'Volver al modelo 3D que había antes', onclick: async () => {
+          if (!await confirmDialog('¿Volver al 3D anterior?', 'Se cambia el modelo de la carta por el que había antes. Puedes deshacerlo igual.', 'Volver')) return;
+          try { await api(`/api/admin/dishes/${encodeURIComponent(d.id)}/modelo/anterior`, { method: 'POST' }); view.lastElementChild.replaceWith(await renderDishes(notice('ok', `«${d.name}» vuelve a tener el 3D anterior.`))); }
+          catch (err) { alertInline(err.message); }
+        } }) : null,
         el('button', {
           class: 'btn ghost small', type: 'button', text: d.published ? 'Ocultar' : 'Mostrar',
           onclick: async () => {
@@ -359,6 +381,9 @@ function openForm(dish) {
 
   const allergens = el('div', { class: 'checks' }, Object.entries(allergenNames).map(([key, label]) =>
     el('label', { class: 'check' }, el('input', { type: 'checkbox', name: 'allergens', value: key, checked: dish?.allergens?.includes(key) }), label)));
+  const noAllergens = el('input', { type: 'checkbox', name: 'noAllergens', value: 'true', checked: dish?.allergensKnown && !dish.allergens?.length });
+  noAllergens.addEventListener('change', () => { if (noAllergens.checked) for (const c of allergens.querySelectorAll('input')) c.checked = false; });
+  allergens.addEventListener('change', (e) => { if (e.target.checked) noAllergens.checked = false; });
 
   // --- Más detalles ---
   const desc = el('textarea', { name: 'description', maxlength: 600 }); desc.value = v(dish?.description);
@@ -440,28 +465,29 @@ function openForm(dish) {
           editing && dish.poster ? el('label', { class: 'check' }, removePhoto, 'Quitar foto') : null)),
       field('Nombre del plato', name),
       catList,
-      el('div', { class: 'cols' }, field('Precio (€)', price), field('Categoría', category, 'Elige una o escribe una nueva')),
+      el('div', { class: 'cols' }, field(`Precio (${CURRENCY_SIGN[state.data.currency] || state.data.currency})`, price, state.data.currency === 'PEN' ? 'Precio final, con IGV incluido' : null), field('Categoría', category, 'Elige una o escribe una nueva')),
       published,
     ),
-    el('details', { class: 'card', open: editing && dish.allergens?.length ? true : null },
-      el('summary', { text: 'Alérgenos' }),
-      el('p', { class: 'hint', text: 'Marca los que contiene. La carta los muestra tal cual: revísalos siempre.' }),
-      allergens),
+    el('div', { class: 'card grid' },
+      el('h2', { text: 'Alérgenos' }),
+      el('p', { class: 'hint', text: 'Hacen falta para mostrar el plato. Marca todos los que contiene, incluidas salsas y aceites. Si dudas, pregunta en cocina.' }),
+      allergens,
+      el('label', { class: 'check big' }, noAllergens, 'No contiene ninguno de esta lista')),
     el('details', { class: 'card', open: editing && (dish.description || dish.ingredients?.length) ? true : null },
       el('summary', { text: 'Más detalles (descripción, ingredientes, ración)' }),
       el('div', { class: 'grid' }, field('Descripción', desc), field('Ingredientes', ingredients, 'Separados por comas'), field('Ración', portion), featured)),
-    el('details', { class: 'card', open: editing && dish.model ? true : null },
-      el('summary', { text: 'Modelo 3D (opcional)' }),
+    editing ? el('div', { class: 'card row' }, el('div', {}, el('strong', { text: dish.model ? 'Este plato ya tiene 3D' : 'Todavía no tiene 3D' }), el('p', { class: 'hint', text: 'Se crea escaneando el plato con el móvil sobre el tapete.' })), el('button', { class: 'btn', type: 'button', text: dish.model ? 'Repetir el escaneo' : 'Escanear', onclick: () => renderScan(dish) })) : null,
+    el('details', { class: 'card' },
+      el('summary', { text: 'Avanzado: medidas o modelo 3D propio' }),
       el('div', { class: 'grid' },
-        el('p', { class: 'hint', text: 'Escanea el plato con Scaniverse o KIRI Engine y exporta un .glb (ver guía). Las medidas hacen que en la mesa salga a su tamaño real.' }),
+        el('p', { class: 'hint', text: 'Solo si ya tienes un archivo .glb hecho por un profesional o con otra aplicación. Las medidas hacen que en la mesa salga a su tamaño real.' }),
         el('div', { class: 'cols' }, field('Diámetro o lado mayor (cm)', width), field('Fondo (cm)', depth, 'Solo si es rectangular'), field('Alto (cm)', height)),
         field('Texto del tamaño en la carta', sizeLabel),
         currentModel,
         field('Subir modelo 3D (.glb)', model, 'Hasta 30 MB. Se ajusta a la medida y se optimiza para móvil.'),
         field('Origen del modelo', status),
         el('div', { class: 'row' }, up, flip),
-        editing ? el('button', { class: 'btn', type: 'button', text: '📹 Escanear en 3D con la cámara (KIRI)', onclick: () => renderScan(dish) }) : el('p', { class: 'hint', text: 'Para escanearlo con la cámara, guarda primero el plato y pulsa «3D» en la lista.' }),
-        el('a', { href: '/guia.html', target: '_blank', rel: 'noopener', text: 'Cómo escanear un plato' }))),
+        el('a', { href: '/guia.html', target: '_blank', rel: 'noopener', text: 'Guía para escanear platos' }))),
     translations,
     msg, progress, progressText,
     el('div', { class: 'row end sticky-save' }, submit),
@@ -480,8 +506,14 @@ function openForm(dish) {
       width.focus();
       return;
     }
+    const visible = form.querySelector('[name="published"]').checked;
+    if (visible && !noAllergens.checked && !allergens.querySelector('input:checked')) {
+      msg.append(notice('error', 'Indica los alérgenos o marca «No contiene ninguno de esta lista». Si aún no lo sabes, desmarca «Visible en la carta» y guárdalo.'));
+      noAllergens.closest('.card').scrollIntoView({ block: 'center' });
+      return;
+    }
     const data = new FormData(form);
-    if (!form.querySelector('[name="published"]').checked) data.set('published', 'false');
+    if (!visible) data.set('published', 'false');
     data.delete('photo');
     if (photoFile) data.set('photo', photoFile, photoFile.name || 'foto.jpg');
     if (!model.files.length) data.delete('model');
@@ -629,10 +661,14 @@ async function renderSettings() {
   const name = el('input', { type: 'text', value: s.name, maxlength: 80 });
   const tagline = el('input', { type: 'text', value: s.tagline, maxlength: 140 });
   const demo = el('input', { type: 'checkbox', checked: s.demo });
+  const currency = el('select', {}, Object.entries(CURRENCY_NAMES).map(([value, text]) => el('option', { value, text, selected: s.currency === value })));
+  const priceNote = el('input', { type: 'text', value: s.priceNote, maxlength: 160, placeholder: 'Precios con IGV. Recargo al consumo del 10 % incluido.' });
   const msg = el('div');
   const form = el('form', { class: 'card grid' },
     el('h2', { text: 'Restaurante' }),
     field('Nombre', name), field('Subtítulo', tagline),
+    field('Moneda de los precios', currency, 'Cambiarla no convierte los precios: revísalos después.'),
+    field('Nota sobre los precios (opcional)', priceNote, 'En Perú el precio de la carta debe ser el final. Si cobras recargo al consumo, dilo aquí.'),
     el('label', { class: 'check' }, demo, 'Mostrar aviso «carta de demostración»'),
     msg,
     el('div', { class: 'row end' }, el('button', { class: 'btn', type: 'submit', text: 'Guardar' })),
@@ -641,7 +677,7 @@ async function renderSettings() {
     e.preventDefault();
     msg.replaceChildren();
     try {
-      await api('/api/admin/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: name.value, tagline: tagline.value, demo: demo.checked }) });
+      await api('/api/admin/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: name.value, tagline: tagline.value, demo: demo.checked, currency: currency.value, priceNote: priceNote.value }) });
       msg.append(notice('ok', 'Guardado.'));
     } catch (err) { msg.append(notice('error', err.message)); }
   });
@@ -691,28 +727,27 @@ async function renderSettings() {
   });
 
   const teamCard = await renderTeam();
+  const ctx = { el, api, notice, field, confirmDialog };
+  const [twoFactor, activity, plates] = await Promise.all([twoFactorCard(ctx), state.me?.isOwner ? activityCard(ctx) : null, platesCard(ctx)]);
   const langCard = canDesign() && await renderLanguageSettings();
-  const kiriForm = !siteRoot && state.me?.isOwner && await renderKiriSettings();
+  const kiriForm = !siteRoot && state.me?.superadmin && (await kiriStatus())?.configured && await renderKiriSettings();
   const workerCard = state.me?.isOwner && await renderWorkerSettings();
   return el('section', { class: 'stack' },
     el('h1', { text: 'Ajustes y QR' }),
+    el('div', { class: 'card grid qr' },
+      el('h2', { text: 'QR de la carta' }),
+      field('Mesa', mesa, 'Cada mesa puede tener su QR; así ves desde qué mesa se abre la carta.'),
+      el('p',{class:'hint',text:'Puedes cambiar platos, precios y diseño sin volver a imprimir el QR.'}),
+      img, urlText, el('div', { class: 'row' }, link,svg,copy)),
     canDesign() && form,
     teamCard,
     langCard,
+    plates,
+    twoFactor,
+    pwForm,
+    activity,
     workerCard,
     kiriForm,
-    el('div', { class: 'card grid qr' },
-      el('h2', { text: 'QR permanente' }),
-      field('Mesa', mesa, 'Cada mesa puede tener su QR; así ves desde qué mesa se abre la carta.'),
-      el('p',{class:'hint',text:'Puedes cambiar el nombre, los precios y el diseño sin volver a imprimir el QR. Conserva el dominio del enlace.'}),
-      img, urlText, el('div', { class: 'row' }, link,svg,copy)),
-    el('div', { class: 'card grid' },
-      el('h2', { text: 'Enlaces útiles' }),
-      el('a', { href: '/guia.html', target: '_blank', rel: 'noopener', text: 'Guía para escanear platos' }),
-      el('a', { href: '/restaurantes.html', target: '_blank', rel: 'noopener', text: 'Página y cuestionario para restaurantes' }),
-      el('a', { href: 'https://colab.research.google.com/github/sebastianbouronclem-design/gastro-iq/blob/main/notebooks/triposr_colab.ipynb', target: '_blank', rel: 'noopener', text: 'Generar un modelo 3D desde una foto (TripoSR en Google Colab)' }),
-    ),
-    pwForm,
   );
 }
 
@@ -1665,7 +1700,7 @@ async function renderTeam() {
 
     box.replaceChildren(...[
       el('h2', { text: 'Equipo' }),
-      el('p', { class: 'hint', text: 'Cada persona entra con su correo y su propia contraseña, y su sesión queda abierta 90 días en su móvil. El equipo puede gestionar platos y escaneos. Los propietarios también gestionan accesos y la clave del motor. La clave del ordenador (escaneo 3D) es una sola para todo el restaurante.' }),
+      el('p', { class: 'hint', text: 'Cada persona entra con su correo y su propia contraseña, y su sesión queda abierta 90 días en su móvil. El equipo puede gestionar platos y escaneos. Los propietarios también gestionan accesos y ajustes.' }),
       flash || null,
       el('div', { class: 'stack' }, rows),
       el('h3', { text: 'Invitar a alguien' }),
@@ -1941,7 +1976,7 @@ async function renderLanguageSettings() {
 async function renderWorkerSettings() {
   const w = await workerStatus();
   if(!w && siteRoot)return notice('warn','No se pudo consultar el motor 3D. Recarga la página.');
-  if(w?.central)return el('div',{class:'card grid'},el('h2',{text:'Motor 3D central'}),
+  if(w?.central)return el('div',{class:'card grid'},el('h2',{text:'Motor 3D'}),
     el('p',{text:w.paired?workerLine(w):'Solicita al administrador que vuelva a vincular el motor.'}),
     el('p',{class:'muted',text:w.waiting+' en cola · '+w.processing+' en proceso'}));
   const msg = el('div');
@@ -2033,6 +2068,7 @@ function readHash() {
 
 async function start() {
   const s = await localFetch('/api/admin/session', { cache: 'no-store' }).then((r) => r.json()).catch(() => null);
+  state.signup = s?.signup === true;
   if (!s) { view.replaceChildren(notice('error', 'No se puede conectar con el servidor. Si acaba de arrancar, espera un minuto y recarga.')); return; }
   if (!s.enabled) { view.replaceChildren(notice('error', 'El panel no está configurado en el servidor.')); return; }
   if(!siteRoot && location.search==='?registro'){renderSignup();return;}
@@ -2082,9 +2118,9 @@ async function restaurantsView() {
   });
   const list = el('div', { class: 'stack' });
   const message = el('div', { 'aria-live': 'polite' });
-  const name = el('input', { required: true, maxlength: 80, placeholder: 'La Terraza' });
+  const name = el('input', { type: 'text', required: true, maxlength: 80, placeholder: 'La Terraza' });
   const email = el('input', { required: true, type: 'email', autocomplete: 'off' });
-  const slug = el('input', { required: true, minlength: 2, maxlength: 48, pattern: '[a-z0-9]+(?:-[a-z0-9]+)*', placeholder: 'la-terraza' });
+  const slug = el('input', { type: 'text', required: true, minlength: 2, maxlength: 48, pattern: '[a-z0-9]+(?:-[a-z0-9]+)*', placeholder: 'la-terraza' });
   const create = el('button', { type: 'submit', class: 'btn', text: 'Crear e invitar' });
   const form = el('form', { class: 'card grid' },
     el('h2', { text: 'Nuevo restaurante' }), field('Nombre comercial', name),
@@ -2150,8 +2186,13 @@ async function restaurantsView() {
         if (!await confirmDialog('¿Renovar invitación?', 'El enlace anterior de '+owner.email+' quedará anulado.', 'Renovar')) return;
         run(renew, async () => inviteBox(owner, (await write('/'+site.slug+'/invite','POST',{id:owner.id})).link));
       };
+      const reset = el('button', {class:'btn ghost small', text:'Restablecer acceso'});
+      reset.onclick = async () => {
+        if (!await confirmDialog('¿Restablecer el acceso?', owner.email+' dejará de poder entrar con su contraseña actual (y con su verificación en dos pasos) y tendrá que crear otra con el enlace nuevo. Hazlo solo si te lo ha pedido esa persona.', 'Restablecer')) return;
+        run(reset, async () => inviteBox(owner, (await write('/'+site.slug+'/invite','POST',{id:owner.id,reset:true})).link));
+      };
       return el('div',{class:'row'}, el('span',{text:owner.email + (owner.activated ? ' · Propietario' : ' · Pendiente')}),
-        !owner.activated && site.active && renew);
+        site.active && (owner.activated ? reset : renew));
     });
     return el('article', {class:'card grid'},
       el('div',{class:'row'},el('h2',{text:site.name}),el('span',{class:site.active?'badge on':'badge',text:site.active?'Activo':'Suspendido'})),
@@ -2167,7 +2208,7 @@ async function restaurantsView() {
   }
   await refresh();
   return el('section',{class:'stack'}, el('h1',{text:'Restaurantes'}),
-    el('div',{class:'card stack'},el('h2',{text:'Registro abierto'}),
+    state.signup && el('div',{class:'card stack'},el('h2',{text:'Registro abierto'}),
       el('p',{class:'muted',text:'Comparte este enlace. Cada restaurante crea su carta y se conecta al motor central.'}),
       el('a',{href:'/registro',target:'_blank',rel:'noopener',text:location.origin+'/registro'}),
       el('button',{class:'btn accent',type:'button',text:'Copiar enlace de registro',onclick:async e=>{
@@ -2175,7 +2216,7 @@ async function restaurantsView() {
         try{await navigator.clipboard.writeText(location.origin+'/registro');btn.textContent='Enlace copiado';}
         catch{message.replaceChildren(notice('info',location.origin+'/registro'));}
       }})),
-    el('details',{},el('summary',{text:'Crear un restaurante por invitación'}),form), message, list);
+    el('details',{class:'card',open:!state.signup||null},el('summary',{text:'Dar de alta un restaurante'}),form), message, list, await legalCard({el,api,notice,field}));
 }
 
 const usageLabels={models:'Modelos',mb:'Archivos (MB)',minutes:'Minutos',repeats:'Regeneraciones',watts:'Potencia media (W)',tariff:'Precio por kWh'};

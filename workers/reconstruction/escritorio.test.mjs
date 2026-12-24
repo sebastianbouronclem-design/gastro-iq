@@ -62,6 +62,11 @@ test('control de calidad y muestras tomadas solo durante el procesamiento',()=>{
  assert.equal(record.gpu,null);
  assert.equal(record.ram,8);
  assert.equal(canPublish({score:40,likeness:60}),true);
+ // Un local que revisa recibe también los que llevan avisos, nunca los que no se parecen.
+ assert.equal(canPublish({likeness:70,warning:true},true),true);
+ assert.equal(canPublish({likeness:null},true),true);
+ assert.equal(canPublish({likeness:59},true),false);
+ assert.equal(canPublish({failed:true},true),false);
  // La nota técnica no basta: sin parecido medido decide una persona.
  for(const x of [{score:100},{score:99,likeness:59},{likeness:92,warning:true},{likeness:99,failed:true},{likeness:null}])assert.equal(canPublish(x),false);
 });

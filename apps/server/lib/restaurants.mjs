@@ -4,7 +4,7 @@ import {stats} from './insights.mjs';
 import {configureMotor} from './fleet.mjs';
 import {one,q,tx,inRestaurant,provision,restaurant} from './db.mjs';
 import {AuthError,normalizeEmail,checkNewPassword,hashPassword} from './auth.mjs';
-import {getSettings,saveSettings} from './dishes.mjs';
+import {getSettings,saveSettings,legalInfo,saveLegal} from './dishes.mjs';
 
 const slugPattern=/^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 export const prefix=()=>restaurant()?'/r/'+restaurant().slug:'';
@@ -26,6 +26,8 @@ export function platformRoutes(admin,{env,auth,wrap,json,publicBase}){
     const menu=publicBase(req)+'/r/'+site.slug+'/';
     return {menu,panel:menu+'panel/'};
   };
+  admin.get(path+'/legal',wrap(async(_req,res)=>res.json(await legalInfo())));
+  admin.put(path+'/legal',json,wrap(async(req,res)=>res.json(await saveLegal(req.body||{}))));
   admin.get(path+'/:slug/stats',wrap(async(req,res)=>{
     const site=await resolveSite(req.params.slug);
     if(!site)throw new AuthError('Establecimiento desconocido.',404);

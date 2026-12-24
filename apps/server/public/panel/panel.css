@@ -335,3 +335,13 @@ body.guide-open { overflow: hidden; }
 .steps .row { margin-top:8px; }
 @media (orientation:landscape) and (max-height:560px) { .mat-panel { left:auto; right:0; width:46vw; border-radius:24px 0 0 0; } .mat-dome { right:auto; left:12px; } }
 @media (prefers-reduced-motion:reduce) { .mat-dome g { transition:none; } }
+
+/* Revisión del 3D, actividad y vajilla */
+.review3d model-viewer { width:100%; height:min(62vh,460px); border-radius:16px; background:radial-gradient(#fff,#ecebe7); --progress-bar-color:#0f6b4f; }
+.to-review { border:2px solid #0f6b4f; }
+.to-review .row { justify-content:space-between; align-items:center; }
+.activity { list-style:none; margin:0; padding:0; display:grid; gap:10px; }
+.activity li { border-bottom:1px solid #e6e3dc; padding-bottom:10px; }
+.activity small { display:block; color:#6a675f; }
+.activity li.row input { flex:1 1 180px; }
+.activity li.row small { flex:1 1 140px; }

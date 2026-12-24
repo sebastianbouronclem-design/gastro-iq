@@ -52,10 +52,13 @@ let fx = null; // { currency, rate }
 async function loadFx(menu) {
   if (!menu.api || menu.showFx === false) return;
   const cur = visitorCurrency();
-  if (!cur || cur === (menu.restaurant.currency || 'EUR')) return;
+  const base = menu.restaurant.currency || 'EUR';
+  if (!cur || cur === base) return;
   try {
     const r = await fetch('api/rates', { signal: AbortSignal.timeout(2500) }).then((x) => x.json());
-    if (r.rates?.[cur]) fx = { currency: cur, rate: r.rates[cur] };
+    // Los tipos del BCE son por euro: con otra moneda en la carta hay que cruzarlos. No publica el sol peruano.
+    const from = base === 'EUR' ? 1 : r.rates?.[base];
+    if (from && r.rates?.[cur]) fx = { currency: cur, rate: r.rates[cur] / from };
   } catch { /* sin tipo de cambio: solo precio oficial */ }
 }
 
@@ -190,7 +193,7 @@ function track(type, dishId) {
 }
 
 function priceFormatter(menu) {
-  const locale = T.locale || menu.restaurant.locale || 'es-ES';
+  const locale = (lang === 'es' && menu.restaurant.locale) || T.locale || 'es-ES';
   const fmt = new Intl.NumberFormat(locale, { style: 'currency', currency: menu.restaurant.currency || 'EUR' });
   const fxFmt = fx ? new Intl.NumberFormat(locale, { style: 'currency', currency: fx.currency, maximumFractionDigits: fx.rate > 50 ? 0 : 2 }) : null;
   const main = (cents) => fmt.format(cents / 100);
@@ -206,6 +209,14 @@ function priceNode(price, cents, cls = 'price') {
 function demoBanner(menu) {
   if (!menu.restaurant.demo) return null;
   return el('div', { class: 'demo-banner', role: 'note', text: t('demo') });
+}
+
+/** Nota de precios (IGV, recargo al consumo) y enlace de privacidad, en todas las páginas. */
+function footer(menu) {
+  const note = menu.restaurant.priceNote;
+  if (!note && !menu.privacy) return null;
+  return el('footer', { class: 'menu-foot' }, note ? el('p', { text: note }) : null,
+    menu.privacy ? el('a', { href: '/privacidad.html', text: t('privacy') }) : null);
 }
 
 /* ---------- Diseño y movimiento ---------- */
@@ -362,7 +373,7 @@ function renderMenu(menu, root) {
     if (!sections.children.length) sections.append(el('p', { class: 'empty', text: t('empty') }));
   }
 
-  root.append(chips, sections);
+  root.append(...[chips, sections, footer(menu)].filter(Boolean));
   draw();
   track('menu_open');
 }
@@ -408,7 +419,7 @@ function renderDish(menu, root) {
 
   const names = menu.allergenNames || {};
   const facts = el('dl', { class: 'facts' },
-    el('div', { class: 'fact' }, el('dt', { text: t('portion') }), el('dd', { text: dish.portion || '—' })),
+    dish.portion ? el('div', { class: 'fact' }, el('dt', { text: t('portion') }), el('dd', { text: dish.portion })) : null,
     el('div', { class: 'fact' }, el('dt', { text: t('size') }),
       el('dd', { text: dish.sizeLabel || '—' })),
   );
@@ -428,7 +439,9 @@ function renderDish(menu, root) {
       el('h2', { text: t('allergens') }),
       dish.allergens?.length
         ? el('ul', { class: 'tags allergens' }, dish.allergens.map((a) => el('li', { text: names[a] || a })))
-        : el('p', { class: 'small', text: t('noAllergens') }),
+        : dish.allergensKnown === false
+          ? el('p', { class: 'allergen-warn', text: t('allergensUnknown') })
+          : el('p', { class: 'small', text: t('noAllergens') }),
       el('p', { class: 'small', text: t('allergenNote') }),
     ), 4),
     dish.ingredients?.length
@@ -437,6 +450,7 @@ function renderDish(menu, root) {
           el('ul', { class: 'tags' }, dish.ingredients.map((i) => el('li', { text: i }))),
         ), 5)
       : null,
+    footer(menu),
   ].filter(Boolean));
 }
 

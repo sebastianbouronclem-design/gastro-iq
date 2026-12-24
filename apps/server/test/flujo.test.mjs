@@ -184,3 +184,26 @@ test('el registro de actividad dice quién hizo qué, sin contenido sensible y p
   assert.ok(top.some((r) => r.action === 'Generó un enlace de acceso' && r.target === 'miraflores'));
   assert.ok(!top.some((r) => r.actor === 'chef@giq.pe'));
 });
+
+test('página de privacidad: solo se enlaza con responsable, y solo la administración lo cambia', async () => {
+  assert.equal((await (await call(`${site}/menu.json`)).json()).privacy, false);
+  assert.equal((await call('/api/admin/restaurants/legal', owner, 'PUT', { name: 'X', contact: 'x@y.pe' })).status, 401, 'la sesión de un local no sirve en la raíz');
+  assert.equal((await call(`${site}/api/admin/restaurants/legal`, owner, 'PUT', { name: 'X', contact: 'x@y.pe' })).status, 403);
+  assert.equal((await call('/api/admin/restaurants/legal', root, 'PUT', { name: 'Gastro IQ', contact: 'no-es-correo' })).status, 400);
+  assert.equal((await call('/api/admin/restaurants/legal', root, 'PUT', { name: 'Gastro IQ', contact: 'hola@giq.pe' })).status, 200);
+  assert.equal((await (await call(`${site}/menu.json`)).json()).privacy, true);
+  assert.equal((await (await call('/api/legal')).json()).contact, 'hola@giq.pe');
+  assert.match(await (await call('/privacidad.html')).text(), /privacidad\.js/);
+});
+
+test('ninguna página pública lleva código incrustado: la política de seguridad lo bloquearía', async () => {
+  for (const page of ['index.html', 'plato.html', 'restaurantes.html', 'guia.html', 'privacidad.html', 'panel/index.html']) {
+    const r = await call(`/${page}`);
+    assert.equal(r.status, 200, page);
+    const html = await r.text();
+    assert.doesNotMatch(html, /<script(?![^>]*\bsrc=)[^>]*>/i, page);
+    assert.doesNotMatch(html, /\son[a-z]+=/i, page);
+    for (const [, src] of html.matchAll(/<script[^>]*src="([^"]+)"/g)) assert.equal((await call(new URL(src, `${base}/${page}`).pathname)).status, 200, src);
+  }
+  for (const f of ['tapete-A2', 'tapete-A2-en-dos-hojas-A3', 'tapete-A3']) assert.match((await call(`/tapete/${f}.pdf`)).headers.get('content-type'), /pdf/);
+});

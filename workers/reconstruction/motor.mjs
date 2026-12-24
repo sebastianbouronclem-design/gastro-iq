@@ -530,7 +530,8 @@ async function processNext() {
     const out=await buildResult(scan,dir);
     usage=finish(scan,out);
     await sendUsage(scan,usage);
-    if(!FAKE && !canPublish(usage)){
+    if(scan.mat && Number.isInteger(out.likeness) && out.likeness<60)throw new Error(`El 3D no salió fiel al plato (parecido ${out.likeness}/100). Repite el escaneo con más luz, sin reflejos y despacio.`);
+    if(!FAKE && !canPublish(usage,scan.review)){
       await api('/api/worker/scans/'+scan.id+'/release',{method:'POST'});
       log('Se requiere revisión. Abre el Motor 3D en modo gráfico.');
       stop=true;

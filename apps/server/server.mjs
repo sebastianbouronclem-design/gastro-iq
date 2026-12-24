@@ -25,7 +25,7 @@ import { recordEvent, stats, saveFeedback, listFeedback } from './lib/insights.m
 import {usageRoutes,overview,recordRun} from './lib/usage.mjs';
 import {fleetClaim,fleetQueue,bindJob,queueChanged} from './lib/fleet.mjs';
 import { createWorkerToken, revokeWorkerToken, workerInfo, requireWorker, heartbeat, framesZip, frameBytes, submitResult, failScan, cancelScan, keepScan, releaseScan, startPhotoScan, startCapture, addCaptureFrames, finishCapture, cancelCapture } from './lib/worker.mjs';
-import { reorientDish } from './lib/dishes.mjs';
+import { reorientDish, legalInfo } from './lib/dishes.mjs';
 import { configureI18n, languageSettings, saveLanguageSettings, translateMissing, saveCategoryTranslations, exchangeRates } from './lib/i18n.mjs';
 import { designInfo, saveTheme, saveLogo, deleteLogo, currentThemeCss } from './lib/design.mjs';
 import { configureKiri, kiriInfo, saveKiriSettings, startScan, syncScans, listScans, startScanWatcher, MAX_FRAMES } from './lib/kiri.mjs';
@@ -126,6 +126,8 @@ export async function createApp(env = process.env) {
   }));
   // Los restaurantes entran por invitación. El alta libre dejaba enviar trabajos al motor a cualquiera.
   const signupOpen=env.REGISTRO_ABIERTO==='1';
+  app.get('/api/legal',wrap(async(_req,res)=>res.set('Cache-Control','public, max-age=300').json(await legalInfo())));
+  app.get('/privacidad',(_req,res)=>res.redirect(302,'/privacidad.html'));
   app.get('/registro',(_req,res)=>res.redirect(302,signupOpen?'/panel/?registro':'/restaurantes.html'));
   app.get('/entrar',(_req,res)=>res.redirect(302,'/panel/?entrar'));
   app.use(site);
