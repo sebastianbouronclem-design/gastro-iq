@@ -14,9 +14,12 @@ apps/carta-lab/        Carta (HTML + JS sin build); en el servidor lee los plato
   restaurantes.html    Página para restaurantes con cuestionario (validación comercial)
   menu.json            Datos de demostración (en el servidor, /menu.json sale de la base de datos)
   models/*.glb         Modelos 3D en metros, base en el suelo (y = 0)
+  tapete/              Tapete de escaneo en PDF (A2, dos A3, A3) y sus datos
+  privacidad.html      Página de privacidad
   posters/*.webp       Imagen de cada plato (miniatura y respaldo si falla el 3D)
   vendor/              Model Viewer (Google, open source), servido desde el propio sitio
 tools/
+  make-tapete.py       Genera el tapete de escaneo con marcadores
   prepare-model.mjs    Prepara un escaneo: escala real, centrado, optimización para móvil
   make-posters.mjs     Genera las imágenes de los platos a partir de los modelos
   make-placeholders.py Genera los 5 modelos provisionales
@@ -34,7 +37,7 @@ notebooks/
 docs/
   PROJECT_STATUS.md    Estado de la fase y próximos pasos
   3D_ENGINE.md         Vías de captura, guía de escaneo y tabla comparativa
-.github/workflows/     Publicación automática en GitHub Pages
+.github/workflows/     Pruebas en cada cambio y publicación en GitHub Pages
 ```
 
 ## Probar en local

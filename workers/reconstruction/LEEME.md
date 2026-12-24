@@ -3,14 +3,15 @@
 Crea, **gratis y en tu ordenador**, el 3D de los platos de tu carta.
 
 ```
-Panel (móvil u ordenador): pulsas «3D» en un plato → «Grabar vídeo» o «Subir vídeo o fotos»
-        │  (las fotos se sacan del vídeo y se suben mientras tanto)
+Panel del restaurante (móvil): «Escanear» → plato sobre el tapete → 64 fotos solas
+        │  (se suben mientras se hacen)
         ▼
 Tu ordenador (este programa):
-   · vídeo o 20+ fotos → 3D real con COLMAP (fotogrametría) → quita la mesa → modelo ligero
-   · una foto (o si lo anterior falla) → IA TripoSR → modelo aproximado
+   · RealityScan (o COLMAP) → tapete: tamaño y mesa exactos → borde del plato medido y limpio
+     → textura de las fotos → nota de parecido con las fotos → modelo ligero
+   · una sola foto → IA TripoSR → modelo aproximado
         ▼
-Gastro IQ: lo ajusta al tamaño del plato y lo pone en la carta («3D creado con IA» solo si es de IA).
+Gastro IQ: llega como borrador y el restaurante lo aprueba en su panel («3D creado con IA» solo si es de IA).
 ```
 
 - **3D real: COLMAP 4** (licencia BSD). Reconstruye el plato tal como es a partir de 20-60 imágenes de una vuelta alrededor. Con la RTX 3070: unos 14 minutos con 40 imágenes (medido).
@@ -37,7 +38,9 @@ Gastro IQ: lo ajusta al tamaño del plato y lo pone en la carta («3D creado con
   - **En proceso**: barra de progreso, paso actual y **Registro** completo.
   - **Para revisar**: el modelo en 3D (gíralo con el ratón) y **Publicar en la carta**, **Repetir con IA**, **Devolver a la cola** o **Descartar** (el panel pedirá escanear de nuevo).
   - **Historial** de los últimos 7 días.
-  - Interruptores **Procesar la cola solo** y **Publicar sin revisar** (apagados por defecto: tú decides).
+  - Interruptores **Procesar la cola solo** y **Entregar sin revisar** (apagados por defecto). Con los dos encendidos trabaja sin nadie delante: entrega al restaurante lo que se parece a las fotos (60 o más) y devuelve con el motivo lo que no.
+  - **Horario**: de 7 a 24 h de Lima consulta la cola; fuera, cada 30 minutos. Se cambia en `.env` con `HORARIO=7-24` y `ZONA_HORARIA=America/Lima` (`HORARIO=0-24` lo quita).
+  - Guarda las fotos de los últimos 60 trabajos (`HISTORIAL=60`), unos 4 GB, para rehacerlos cuando el motor mejore.
   - Cerrar la ventana no detiene el motor: sigue trabajando en segundo plano. Para pararlo, **Apagar motor**. Volver a abrir el acceso directo muestra la misma ventana. El registro técnico queda en `app.log`.
   - La app solo escucha en este ordenador (127.0.0.1:4545). Un trabajo pendiente de revisar sigue reservado mientras la app está abierta; si pasan 3 horas sin ella, vuelve a la cola.
 - Alternativa sin ventana de control: **doble clic en `iniciar.bat`** (procesa y publica todo sin revisión) y deja la ventana abierta.
