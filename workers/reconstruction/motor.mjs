@@ -30,7 +30,7 @@ import obj2gltf from 'obj2gltf';
 import { optimizar, controlCalidad } from './movil.mjs';
 import { seleccionar, prepararFotos, generarIA } from './seleccion-fotos.mjs';
 
-const VERSION = '0.15.0';
+const VERSION = '0.18.0';
 const here = dirname(fileURLToPath(import.meta.url));
 const args = new Set(process.argv.slice(2));
 const RECALC = args.has('--revisar-botella');
@@ -65,8 +65,13 @@ const cfg = {
   up: process.env.MODEL_UP === 'z' ? 'z' : 'y',
   keepFiles: process.env.KEEP_FILES === '1',
   pollSeconds: Number(process.env.POLL_SECONDS) || 5,
+  // Hora del local (24 h) en la que se atienden escaneos. Fuera de ella se consulta cada media hora para no
+  // mantener despiertos todo el mes los servicios gratuitos. HORARIO=0-24 lo desactiva.
+  horario: process.env.HORARIO || '7-24', zona: process.env.ZONA_HORARIA || 'America/Lima',
   // Fotogrametría: COLMAP 4 (instalar.bat lo deja en la carpeta colmap)
   colmap: process.env.COLMAP || join(here, 'colmap', 'bin', process.platform === 'win32' ? 'colmap.exe' : 'colmap'),
+  // Reducción de las fotos al calcular la forma en RealityScan: 1 tardaba de 19 a 73 min sin mejora visible.
+  rsReduccion: [1, 2, 4].includes(Number(process.env.RS_REDUCCION)) ? Number(process.env.RS_REDUCCION) : 2,
   rsSceneFaces: Number(process.env.RS_CARAS_ESCENA) || 2_000_000, // superficie de la escena antes de recortar
   rsDishFaces: Number(process.env.RS_CARAS_PLATO) || 400_000,     // superficie del plato para la textura
   denseSize: Number(process.env.DENSO_MAX) || 4096,      // profundidad (GPU): más grande = más lento
@@ -215,7 +220,30 @@ async function plyFaceCount(path) {
  *   3) RealityScan pone la textura de las fotos solo al plato,
  *   4) se endereza y se exporta en GLB.
  */
-async function realityScan(imagesDir, dir, bottle = null) {
+/** Opciones del tapete y de la vajilla conocida para limpiar_escena.py. */
+async function matArgs(scan, dir) {
+  if (!scan?.mat) return [];
+  const out = ['--escala-tapete', String(Number(scan.matScale) || 1)];
+  if (Array.isArray(scan.plates) && scan.plates.length) {
+    const file = join(dir, 'vajilla.json');
+    await writeFile(file, JSON.stringify(scan.plates));
+    out.push('--platos', file);
+  }
+  return out;
+}
+
+/** Lo que midió la limpieza: tamaño real, vajilla y parecido con las fotos. */
+async function lectura(file) {
+  try {
+    const a = JSON.parse(await readFile(file, 'utf8'));
+    const r = a.resultado || {};
+    return { likeness: Number.isInteger(r.parecido) ? r.parecido : undefined, views: r.vistas, measured: r.medido === true,
+      matErrorMm: Number.isFinite(r.tapeteErrorMm) ? r.tapeteErrorMm : undefined, plate: a.vajilla || undefined,
+      size: r.medido ? { widthCm: r.anchoCm, depthCm: r.fondoCm, heightCm: r.altoCm } : undefined };
+  } catch { return {}; }
+}
+
+async function realityScan(imagesDir, dir, bottle = null, scan = null) {
   const rs = join(dir, 'rs');
   await mkdir(rs, { recursive: true });
   const proj = join(rs, 'proyecto.rsproj');
@@ -234,7 +262,7 @@ async function realityScan(imagesDir, dir, bottle = null) {
   const analysis = join(rs, 'analisis.json');
 
   await step('1/3 situando las fotos y creando la superficie (RealityScan)', [
-    '-newScene', '-set', 'sfmImageDownscaleFactor=1', '-set', 'mvsNormalDownscaleFactor=1', '-addFolder', imagesDir, '-align', '-selectMaximalComponent', '-exportXMPForSelectedComponent',
+    '-newScene', '-set', 'sfmImageDownscaleFactor=1', '-set', `mvsNormalDownscaleFactor=${cfg.rsReduccion}`, '-addFolder', imagesDir, '-align', '-selectMaximalComponent', '-exportXMPForSelectedComponent',
     '-setReconstructionRegionAuto', '-calculateNormalModel',
     // (los triángulos de relleno que cierran el volumen los quita limpiar_escena.py;
     // quitarlos aquí con -removeSelectedTriangles hacía fallar el paso de textura)
@@ -244,19 +272,19 @@ async function realityScan(imagesDir, dir, bottle = null) {
     '-exportSelectedModel', escena, '-save', proj,
   ]);
   if (!existsSync(escena)) throw new Error('RealityScan no generó la superficie (¿se situaron las fotos?). Repite el escaneo con más luz y despacio.');
-  await py(bottle ? 'ajustando el perfil de la botella' : 'dejando solo el plato', ['--modo', 'rs-malla', '--entrada', escena, '--salida', plato, '--camaras', imagesDir, '--analisis', analysis, ...(bottle ? ['--botella', String(bottle)] : [])]);
+  await py(bottle ? 'ajustando el perfil de la botella' : 'dejando solo el plato', ['--modo', 'rs-malla', '--entrada', escena, '--salida', plato, '--camaras', imagesDir, '--analisis', analysis, ...(bottle ? ['--botella', String(bottle)] : await matArgs(scan, rs))]);
   await step('2/3 textura con los colores reales (RealityScan)', [
     '-load', proj, '-set', 'txtImageDownscaleTexture=1', '-set', 'unwrapMaxTexResolution=4096', '-importModel', plato, ...(bottle ? [] : ['-simplify', String(cfg.rsDishFaces)]), '-unwrap', '-calculateTexture',
     '-exportSelectedModel', texturado,
   ]);
   if (!existsSync(texturado)) throw new Error('RealityScan no pudo poner la textura al plato.');
   const glbPath = join(dir, 'plato-real.glb');
-  await py('3/3 enderezando el plato', ['--modo', 'final', '--entrada', texturado, '--salida', glbPath, '--analisis', analysis]);
+  await py('3/3 enderezando el plato', ['--modo', 'final', '--entrada', texturado, '--salida', glbPath, '--analisis', analysis, '--camaras', imagesDir]);
   log(`  RealityScan completo en ${Math.round((Date.now() - started) / 60000)} min`);
-  return optimize(new Uint8Array(await readFile(glbPath)), { unlit: false });
+  return { glb: await optimize(new Uint8Array(await readFile(glbPath)), { unlit: false }), ...await lectura(analysis) };
 }
 
-async function photogrammetry(imagesDir, dir, bottle = null) {
+async function photogrammetry(imagesDir, dir, bottle = null, scan = null) {
   const ws = join(dir, 'colmap');
   const db = join(ws, 'database.db');
   const sparse = join(ws, 'sparse');
@@ -306,9 +334,10 @@ async function photogrammetry(imagesDir, dir, bottle = null) {
       '--entrada', join(dense, 'fused.ply'), '--salida', join(dense, 'plato.ply'),
       '--camaras', join(ws, 'images.txt'), '--analisis', analysis]);
   } else {
-    await py('buscando el plato en la escena', ['--modo', 'puntos', '--entrada', join(dense, 'fused.ply'), '--salida', join(dense, 'fused-plato.ply'), '--camaras', join(ws, 'images.txt'), '--analisis', analysis]);
+    const extra = ['--fotos', imagesDir, ...await matArgs(scan, ws)];
+    await py('buscando el plato en la escena', ['--modo', 'puntos', '--entrada', join(dense, 'fused.ply'), '--salida', join(dense, 'fused-plato.ply'), '--camaras', join(ws, 'images.txt'), '--analisis', analysis, ...extra]);
     await colmap('7/8 superficie del plato', ['poisson_mesher', '--input_path', join(dense, 'fused-plato.ply'), '--output_path', join(dense, 'meshed.ply'), '--PoissonMeshing.depth', String(cfg.poissonDepth), '--PoissonMeshing.trim', '5']);
-    await py('quitando la mesa', ['--modo', 'malla', '--entrada', join(dense, 'meshed.ply'), '--salida', join(dense, 'plato.ply'), '--analisis', analysis]);
+    await py('quitando la mesa', ['--modo', 'malla', '--entrada', join(dense, 'meshed.ply'), '--salida', join(dense, 'plato.ply'), '--analisis', analysis, '--camaras', join(ws, 'images.txt'), ...extra]);
   }
   const faces = await plyFaceCount(join(dense, 'plato.ply'));
   let toTexture = join(dense, 'plato.ply');
@@ -321,9 +350,51 @@ async function photogrammetry(imagesDir, dir, bottle = null) {
   const mesh = existsSync(join(textured, 'mesh.ply')) ? join(textured, 'mesh.ply') : await findFile(textured, /\.(obj|ply)$/i);
   if (!mesh) throw new Error(`COLMAP no generó la malla con textura (contenido de ${textured}: ${(await readdir(textured)).join(', ') || 'vacío'})`);
   const glbPath = join(dir, 'plato-real.glb');
-  await py('enderezando el plato', ['--modo', 'final', '--entrada', mesh, '--salida', glbPath, '--analisis', analysis]);
+  await py('enderezando el plato', ['--modo', 'final', '--entrada', mesh, '--salida', glbPath, '--analisis', analysis, '--camaras', join(ws, 'images.txt'), '--fotos', imagesDir]);
   log(`  fotogrametría completa en ${Math.round((Date.now() - started) / 60000)} min`);
-  return optimize(new Uint8Array(await readFile(glbPath)), { unlit: false });
+  return { glb: await optimize(new Uint8Array(await readFile(glbPath)), { unlit: false }), ...await lectura(analysis) };
+}
+
+/** De una en una: el servidor gratuito no aguanta preparar un ZIP de cientos de MB. Con uno antiguo, el ZIP. */
+async function descargarFotos(scan, imagesDir) {
+  const names = [];
+  for (let i = 0; i < scan.frames; i++) {
+    const res = await api(`/api/worker/scans/${scan.id}/frames/${i}`);
+    if (i === 0 && res.status === 404) return descargarZip(scan, imagesDir);
+    if (res.status === 404) continue; // foto quitada
+    if (!res.ok) throw new Error(`No se pudieron descargar las fotos (${res.status})`);
+    const type = res.headers.get('content-type') || '';
+    const name = `foto-${String(i + 1).padStart(3, '0')}.${type.includes('png') ? 'png' : type.includes('webp') ? 'webp' : 'jpg'}`;
+    await writeFile(join(imagesDir, name), new Uint8Array(await res.arrayBuffer()));
+    names.push(name);
+  }
+  if (!names.length) throw new Error('El escaneo no tiene fotos.');
+}
+async function descargarZip(scan, imagesDir) {
+  const res = await api(`/api/worker/scans/${scan.id}/frames.zip`);
+  if (!res.ok) throw new Error(`No se pudieron descargar las fotos (${res.status})`);
+  const files = unzipSync(new Uint8Array(await res.arrayBuffer()));
+  for (const [name, bytes] of Object.entries(files)) if (/^[\w.-]+$/.test(name)) await writeFile(join(imagesDir, name), bytes);
+}
+
+const PARECIDO_MINIMO = 60;
+/** 3D real con reintento: si un motor falla o el resultado no se parece a las fotos, se prueba con el otro. */
+async function reconstruirReal(scan, selected, dir, bottle) {
+  const motores = [rsOk && ['RealityScan', realityScan], colmapOk && ['COLMAP', photogrammetry]].filter(Boolean);
+  let mejor = null; let motivo = null;
+  for (const [note, build] of motores) {
+    try {
+      const out = { ...await build(selected, dir, bottle, scan), note };
+      if (!mejor || (out.likeness ?? 0) > (mejor.likeness ?? 0)) mejor = out;
+      if (out.likeness === undefined || out.likeness >= PARECIDO_MINIMO) return mejor;
+      log(`⚠ ${note}: parecido ${out.likeness}/100, por debajo de ${PARECIDO_MINIMO}.`);
+    } catch (err) {
+      motivo = err;
+      log(`⚠ ${note} no salió (${err.message.split('\n')[0]}).`);
+    }
+  }
+  if (mejor) return mejor;
+  throw motivo || new Error('No hay motor de 3D real instalado.');
 }
 
 async function reconstruct(scan, dir) {
@@ -334,10 +405,7 @@ async function reconstruct(scan, dir) {
   await mkdir(outDir, { recursive: true });
 
   log(scan.frames === 1 ? '⬇ descargando la foto del plato…' : `⬇ descargando ${scan.frames} fotos…`);
-  const res = await api(`/api/worker/scans/${scan.id}/frames.zip`);
-  if (!res.ok) throw new Error(`No se pudieron descargar las fotos (${res.status})`);
-  const files = unzipSync(new Uint8Array(await res.arrayBuffer()));
-  for (const [name, bytes] of Object.entries(files)) await writeFile(join(imagesDir, name), bytes);
+  await descargarFotos(scan, imagesDir);
 
   if (FAKE) {
     log('🧪 modo prueba: no se ejecuta la IA ni Meshroom, se devuelve un modelo de ejemplo');
@@ -352,17 +420,10 @@ async function reconstruct(scan, dir) {
     const selected = await prepararFotos(selection, dir);
     log(`Fotos para reconstruir: ${selection.real.length}/${selection.total} · preparación en ${((Date.now()-prepStart)/1000).toFixed(1)} s`);
     try {
-      if (rsOk) {
-        try {
-          return { glb: await realityScan(selected, dir, bottle), engineUsed: 'real', selected:selection.real.length,note: 'RealityScan' };
-        } catch (err) {
-          if (!colmapOk) throw err;
-          log(`⚠ RealityScan no salió (${err.message.split('\n')[0]}). Se prueba con COLMAP.`);
-        }
-      }
-      return { glb: await photogrammetry(selected, dir, bottle), engineUsed: 'real', selected:selection.real.length,note: 'COLMAP' };
+      return { ...await reconstruirReal(scan, selected, dir, bottle), engineUsed: 'real', selected: selection.real.length };
     } catch (err) {
-      if (bottle) throw err;
+      // Con tapete lo escaneó el restaurante para tener su plato real: mejor pedir otra toma que inventarlo con IA.
+      if (bottle || scan.mat) throw err;
       log(`⚠ la fotogrametría no salió (${err.message.split('\n')[0]}). Se usa la IA con la mejor foto.`);
       return { ...await generarIA(selection, outDir, aiFromPhotos), note: 'fotogrametría fallida' };
     }
@@ -404,7 +465,7 @@ async function buildResult(scan, dir) {
   const out = await reconstruct(scan, dir);
   const result=out instanceof Uint8Array ? { glb: out } : out;
   log('🔬 Control de calidad');
-  result.quality=await controlCalidad(result.glb,scan,result.engineUsed||scan.engine);
+  result.quality=await controlCalidad(result.glb,scan,result.engineUsed||scan.engine,result);
   log('Control 3D · '+result.quality.triangles+' triángulos · '+(result.quality.warnings.join(' ')||'Sin alertas'));
   return result;
 }
@@ -433,11 +494,13 @@ async function publish(scan, out) {
   form.set('up', scan.engine === 'local' ? cfg.up : 'y'); // la IA y la fotogrametría ya entregan +Y arriba
   if (Number.isInteger(out.bestFrame)) form.set('bestFrame', String(out.bestFrame)); // la foto que usó la IA
   if (out.engineUsed) form.set('engineUsed', out.engineUsed); // «real» o «ia» (respaldo)
+  if (out.measured) form.set('measured', 'true'); // tamaño real medido con el tapete: el servidor no lo reescala
+  if (out.measured && out.plate) form.set('plate', JSON.stringify(out.plate));
   log(`⬆ subiendo modelo (${(out.glb.length / 1048576).toFixed(1)} MB)…`);
   const up = await api(`/api/worker/scans/${scan.id}/result`, { method: 'POST', body: form });
   const body = await up.json().catch(() => ({}));
   if (!up.ok) throw new Error(body.error || `Gastro IQ rechazó el modelo (${up.status})`);
-  log(`✅ «${scan.dishName}» ya tiene su modelo 3D en la carta`);
+  log(body.pending ? `✅ «${scan.dishName}» entregado: el restaurante lo revisa y lo publica desde su panel` : `✅ «${scan.dishName}» ya tiene su modelo 3D en la carta`);
   return body;
 }
 
@@ -446,6 +509,16 @@ async function failRemote(scan, message, { discarded = false } = {}) {
 }
 
 /** Modo clásico (iniciar.bat): procesa el siguiente y lo publica sin revisión. */
+/** Horario del local: fuera de él se consulta poco. */
+export function enHorario(now = new Date(), { horario, zona } = cfg) {
+  const m = /^(\d{1,2})-(\d{1,2})$/.exec(horario);
+  if (!m) return true;
+  const [a, b] = [Number(m[1]), Number(m[2])];
+  let h;
+  try { h = Number(new Intl.DateTimeFormat('en-GB', { timeZone: zona, hour: '2-digit', hourCycle: 'h23' }).format(now)); } catch { return true; }
+  return a === b || (a < b ? h >= a && h < b : h >= a || h < b);
+}
+
 async function processNext() {
   const scan = await claim();
   if (!scan) return false;
@@ -488,14 +561,14 @@ if (RECALC) {
   try {
     const out = await reprocesar(cfg.workDir, params[0], params[1], params[2], async (fotos,dir,ratio)=>{
       if (rsOk && !args.has('--colmap')) {
-        try { return await realityScan(fotos,dir,ratio); }
+        try { return (await realityScan(fotos,dir,ratio)).glb; }
         catch (err) {
           if (!colmapOk) throw err;
           log('RealityScan falló. Se probará con COLMAP. '+err.message);
         }
       }
       if (!colmapOk) throw Error('COLMAP no está instalado.');
-      return photogrammetry(fotos,dir,ratio);
+      return (await photogrammetry(fotos,dir,ratio)).glb;
     });
     log('Modelo local para revisar, sin publicar: '+out);
     process.exit(0);
@@ -516,7 +589,10 @@ if (REAL_TEST) {
   const t0 = Date.now();
   try {
     const selected = await prepararFotos(await seleccionar(fotos), work);
-    const glb = useRs ? await realityScan(selected, work) : await photogrammetry(selected, work);
+    const scan = { mat: 'A2', matScale: Number(process.env.ESCALA_TAPETE) || 1 }; // si no hay tapete en las fotos, se ignora
+    const { glb, likeness, size, plate } = useRs ? await realityScan(selected, work, null, scan) : await photogrammetry(selected, work, null, scan);
+    if (size) log(`Medidas: ${size.widthCm} x ${size.depthCm} x ${size.heightCm} cm${plate ? ` · vajilla de ${plate.widthCm} cm` : ''}`);
+    if (likeness !== undefined) log(`Parecido con las fotos: ${likeness}/100`);
     const name = `resultado-${useRs ? 'realityscan' : 'colmap'}.glb`;
     await writeFile(join(base, name), glb);
     log(`✅ 3D real (${useRs ? 'RealityScan' : 'COLMAP'}) listo en ${Math.round((Date.now() - t0) / 1000)} s: ${carpeta}\\${name} (${(glb.length / 1e6).toFixed(1)} MB)`);
@@ -553,13 +629,13 @@ if (APP) {
   const { startApp } = await import('./app/servidor.mjs');
   await startApp({
     cfg, api, heartbeat, engines, engineLabel, version: VERSION, here, iaOk, colmapOk,
-    claim, buildResult, aiFromJob, sendUsage, publish, failRemote, log, onLog: (fn) => { logListeners.add(fn); return () => logListeners.delete(fn); },
+    claim, buildResult, aiFromJob, sendUsage, publish, failRemote, enHorario, log, onLog: (fn) => { logListeners.add(fn); return () => logListeners.delete(fn); },
     problem: () => problem, openWindow: !args.has('--sin-ventana'), port: Number(process.env.APP_PUERTO) || 4545,
   });
 } else {
 await heartbeat();
 log('✓ conectado con Gastro IQ. Esperando platos (fotos o grabaciones) desde el panel…');
-const beat = setInterval(heartbeat, 60_000);
+const beat = setInterval(() => { if (enHorario()) heartbeat(); }, 60_000);
 
 let stop = false;
 process.on('SIGINT', () => { stop = true; log('saliendo…'); clearInterval(beat); process.exit(0); });
@@ -575,7 +651,7 @@ while (!stop) {
     if (!worked) log('No hay trabajos en cola. En el panel, pulsa «3D» en un plato y elige «Desde la foto».');
     break;
   }
-  if (!worked) await new Promise((r) => setTimeout(r, cfg.pollSeconds * 1000));
+  if (!worked) await new Promise((r) => setTimeout(r, enHorario() ? Math.max(cfg.pollSeconds, 20) * 1000 : 30 * 60_000));
 }
 clearInterval(beat);
 if (ONCE) log('Terminado.');

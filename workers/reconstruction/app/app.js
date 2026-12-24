@@ -110,10 +110,13 @@ function progreso(cur,st){
 function scorecard(job){
   const r=job.rating;
   if(!r)return el('p',{class:'muted',text:'Sin mediciones suficientes para puntuar.'});
+  const like=job.result.likeness;
   return el('details',{class:'rating'+(job.result.quality.review?' warn':'')},
-    el('summary',{},'Calidad técnica · ',el('b',{text:r.score+' / 100'})),
+    el('summary',{},'Parecido con las fotos · ',el('b',{text:like==null?'sin medir':like+' / 100'})),
+    el('div',{class:'row'},'Archivo (peso, malla y textura)',el('strong',{text:r.score+' / 100'})),
     r.parts.map(([title,n,max])=>el('div',{class:'row'},title,el('strong',{text:n+' / '+max}))),
-    el('p',{text:'Estimación técnica del archivo. Comprueba la semejanza y la escala antes de publicar.'}));
+    job.result.matErrorMm!=null?el('div',{class:'row'},'Error del tapete',el('strong',{text:job.result.matErrorMm+' mm'})):null,
+    el('p',{text:'El parecido compara el modelo con las fotos reales. La nota del archivo no dice si se parece al plato.'}));
 }
 
 function renderStatus(st) {
@@ -182,10 +185,10 @@ function renderReview(st) {
         el('dl', { class: 'facts' },
           el('dt', { text: 'Tipo' }), el('dd', { text: fallback ? 'IA (la fotogrametría no salió)' : KIND[j.result?.engineUsed || j.scan.engine] }),
           el('dt', { text: 'Fotos' }), el('dd', { text: String(j.scan.frames) }),
-          el('dt', { text: 'Tamaño' }), el('dd', { text: `${j.scan.widthCm} cm de ancho${j.result ? ` · ${j.result.sizeMB} MB` : ''}` }),
+          el('dt', { text: 'Tamaño' }), el('dd', { text: j.result?.size ? `${j.result.size.widthCm} x ${j.result.size.depthCm} x ${j.result.size.heightCm} cm, medido con el tapete · ${j.result.sizeMB} MB` : `${j.scan.widthCm} cm de ancho${j.result ? ` · ${j.result.sizeMB} MB` : ''}` }),
           el('dt', { text: 'Tiempo' }), el('dd', { text: mins(j.seconds) || '—' })),
         ready ? scorecard(j) : null,
-        ready && j.rating?.score<80 ? el('p',{class:'note bad',text:j.rating.score<65?'Nueva captura recomendada.':'Revisión manual por puntuación.'}):null,
+        ready && j.result?.likeness<60 ? el('p',{class:'note bad',text:'Se parece poco a las fotos. Nueva captura recomendada.'}):null,
         ready && quality ? el('p',{class:quality.review?'note bad':'note', text:
           'Control 3D · '+quality.triangles+' triángulos · '+(quality.review?'Revisión manual. '+quality.warnings.join(' '):'Sin alertas automáticas.')}) : null,
         fallback ? el('p', { class: 'note', text: 'Con estas fotos no salió el 3D real; este modelo es de IA y la carta lo indicará. Si no te convence, descártalo y vuelve a escanear.' }) : null,
@@ -286,4 +289,4 @@ document.querySelector('a[href="#usage"]').onclick=showUsage;
 setTimeout(showUsage,3000);
 setInterval(()=>{
   if(!document.hidden && $('usage').getBoundingClientRect().top<innerHeight)showUsage();
-},60000);
+},600000); // cada consulta despierta la base de datos gratuita

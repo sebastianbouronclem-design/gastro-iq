@@ -151,14 +151,18 @@ export function meter(hardware={},start=Date.now()){
     const rating=q?puntuar(q,scan,engine,out.glb.length/1048576):null;
     return {id,seconds:Math.max(0,now-start)/1000,failed:!out,
       cpu:n?Math.round(cpu/n):null,gpu:g?Math.round(gpu/g):null,ram:used,
-      texture:q?.texture,score:rating?.score??null,warning:q?.review===true,
+      texture:q?.texture,score:rating?.score??null,likeness:out?.likeness,matErrorMm:out?.matErrorMm,warning:q?.review===true,
       selected:out?.selected??(out&&engine==='ia'?1:null),
       engine:out?.note==='Ejemplo'?'Ejemplo':engine==='ia'?'TripoSR':engine==='local'?'Meshroom':out?.note};
   };
 }
+// Decide el parecido con las fotos, no la nota técnica: una esfera de ruido sacaba 100 en la técnica.
 export function canPublish(usage){
-  return !!usage && Number.isInteger(usage.score) && usage.score>=80 && usage.score<=100 && !usage.warning && !usage.failed;
+  return !!usage && Number.isInteger(usage.likeness) && usage.likeness>=60 && usage.likeness<=100 && !usage.warning && !usage.failed;
 }
+
+/** ¿El fallo se arregla repitiendo la toma? Un problema del ordenador no debe gastar escaneos del restaurante. */
+export const deCaptura = (msg) => /situ(ar|aron)|no se ve|no se distingue|quedó muy poco|repite|sin fotos utilizables/i.test(String(msg || ''));
 
 export async function startApp(ctx) {
   const { cfg, api, log } = ctx;
@@ -272,6 +276,8 @@ export async function startApp(ctx) {
         log(`❌ ${err.message}`);
         Object.assign(job, { state: 'error', error: err.message.split('\n')[0], seconds: Math.round((Date.now() - t0) / 1000) });
         await save(job);
+        // En automático el restaurante debe enterarse ya, no cuando alguien abra esta ventana. Las fotos quedan en el historial.
+        if (settings.auto && settings.autoPublish && job.scan.mat && deCaptura(err.message)) await drop(id, 'fallido').catch(() => {});
       }
     } catch (err) {
       lastError = err.message;
@@ -287,15 +293,22 @@ export async function startApp(ctx) {
     job.result = {
       sizeMB: +(out.glb.length / 1048576).toFixed(2), bestFrame: out.bestFrame, engineUsed: out.engineUsed || job.scan.engine,
       note: out.note || null, quality, usage:out.usage,
+      likeness: out.likeness, measured: out.measured === true, plate: out.plate, size: out.size, matErrorMm: out.matErrorMm,
     };
     Object.assign(job, { state: 'revision', step: 'Listo para revisar', pct: 1, seconds: Math.round((Date.now() - t0) / 1000), keptAt: Date.now() });
     log(`👀 «${job.scan.dishName}» listo para revisar (${job.result.sizeMB} MB, ${Math.round(job.seconds / 60)} min)`);
     await save(job);
+    // Sin nadie delante: lo que se parece a las fotos se entrega; lo que no, se devuelve con el motivo.
     if (settings.autoPublish && canPublish(out.usage)) await publishJob(job.scan.id,true);
+    else if (settings.autoPublish && settings.auto && job.scan.mat && Number.isInteger(out.likeness) && out.likeness < 60) {
+      job.error = `El 3D no salió fiel al plato (parecido ${out.likeness}/100). Repite el escaneo con más luz, sin reflejos y despacio.`;
+      await drop(job.scan.id, 'fallido');
+    }
   }
 
   // Copia de los últimos trabajos (fotos y modelo) para poder revisarlos o mejorar el proceso.
-  const HISTORY = 8;
+  // Guardar las fotos de los trabajos permite rehacerlos cuando el motor mejore, sin volver a cocinar el plato.
+  const HISTORY = Math.max(8, Number(process.env.HISTORIAL) || 60);
   async function keepCopy(job, result) {
     try {
       const slug = job.scan.dishName.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-zA-Z0-9]+/g, '-').replace(/^-|-$/g, '').toLowerCase() || 'plato';
@@ -321,7 +334,8 @@ export async function startApp(ctx) {
     job.state = 'publicando';
     try {
       const glb = await readFile(glbFile(id));
-      await ctx.publish(job.scan, { glb, bestFrame: job.result.bestFrame, engineUsed: job.result.engineUsed, usage:job.result.usage, automatic });
+      await ctx.publish(job.scan, { glb, bestFrame: job.result.bestFrame, engineUsed: job.result.engineUsed, usage:job.result.usage, automatic,
+        measured: job.result.measured, plate: job.result.plate });
       remember(job);
       await keepCopy(job, 'publicado');
       jobs.delete(id);
@@ -384,14 +398,17 @@ export async function startApp(ctx) {
     }
   });
   // ---------- Bucle de fondo ----------
-  let lastBeat = 0;
+  let lastBeat = 0, viewed = Date.now(), quiet = 0;
   async function loop() {
     for (;;) {
       try {
         if (restarting) return;
         if (pendingVersion && settings.updates && idle()) {
           notify({idle:pendingVersion});
+        } else if (!ctx.problem() && !current && !wanted.length && Date.now() - viewed > 60_000 && !(ctx.enHorario?.() ?? true) && Date.now() - quiet < 30 * 60_000) {
+          // Fuera de horario y sin nadie mirando la ventana: una consulta cada media hora.
         } else if (!ctx.problem()) {
+          quiet = Date.now();
           if (Date.now() - lastBeat > 60_000) { await ctx.heartbeat(); lastBeat = Date.now(); }
           await refreshQueue();
           // Mantener reservados los que esperan revisión
@@ -412,7 +429,7 @@ export async function startApp(ctx) {
       } catch (err) {
         lastError = err.message;
       }
-      await sleep(current ? 1000 : 4000);
+      await sleep(current ? 1000 : Date.now() - viewed < 60_000 || wanted.length ? 4000 : 20_000);
     }
   }
 
@@ -449,7 +466,7 @@ export async function startApp(ctx) {
           if(!upstream.ok)return send(res,upstream.status,{error:'No se pudo consultar el consumo.'});
           return send(res,200,await upstream.json());
         }
-        if (path === '/api/estado') return send(res, 200, state());
+        if (path === '/api/estado') { viewed = Date.now(); return send(res, 200, state()); }
         let m = /^\/api\/trabajos\/(\d+)\/registro$/.exec(path);
         if (m) return send(res, 200, { lines: jobs.get(Number(m[1]))?.log || [] });
         m = /^\/api\/trabajos\/(\d+)\/modelo\.glb$/.exec(path);

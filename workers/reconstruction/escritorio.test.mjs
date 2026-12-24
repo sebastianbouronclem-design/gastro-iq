@@ -52,7 +52,7 @@ test('puntuación desglosada sin modificar las advertencias',()=>{
  assert.equal(q.review,true);
 });
 
-import {meter,canPublish} from './app/servidor.mjs';
+import {meter,canPublish,deCaptura} from './app/servidor.mjs';
 test('control de calidad y muestras tomadas solo durante el procesamiento',()=>{
  const hw={at:10,gpuAt:5,cpu:40,gpu:77,used:8};
  const finish=meter(hw,6);
@@ -61,6 +61,11 @@ test('control de calidad y muestras tomadas solo durante el procesamiento',()=>{
  assert.equal(record.cpu,40);
  assert.equal(record.gpu,null);
  assert.equal(record.ram,8);
- assert.equal(canPublish({score:80}),true);
- for(const x of [{score:79},{score:92,warning:true},{score:99,failed:true},{score:null}])assert.equal(canPublish(x),false);
+ assert.equal(canPublish({score:40,likeness:60}),true);
+ // La nota técnica no basta: sin parecido medido decide una persona.
+ for(const x of [{score:100},{score:99,likeness:59},{likeness:92,warning:true},{likeness:99,failed:true},{likeness:null}])assert.equal(canPublish(x),false);
+});
+test('solo se devuelve al restaurante lo que se arregla repitiendo la toma',()=>{
+ for(const m of ['No se pudo situar la cámara en las fotos','No se ve ningún plato sobre el tapete. Colócalo','Quedó muy poco del plato'])assert.equal(deCaptura(m),true);
+ for(const m of ['spawn RealityScan.exe ENOENT','out of memory','No se puede conectar con https://x',undefined])assert.equal(deCaptura(m),false);
 });

@@ -1,19 +1,19 @@
 {
   "format": 1,
-  "version": "0.15.0",
+  "version": "0.18.0",
   "files": {
-    "motor.mjs": "561eb80df578073124bec2259a6f1cbec7d26a7e03e99b143d8deb504923fb1c",
+    "motor.mjs": "618f66b4ce63cd3d4caee1c8f7cba06b9a6a710f213cd6b90ce7d19838753a48",
     "historial-botella.mjs": "49ad4c33808b9274f8b42f8ce3c300998d0eedbceae8f0b1b9992c787d89037c",
     "revisar-botella.bat": "81a982abb9ed85b54c5d5a33df9fc7a630b4b65bb33b98f4a21ef1ed07c3ad5e",
     "ia/botella.py": "f895b7b92f672f2af27ea935f7176ac743f2c6ca6e845db9cbb450afa147f8cb",
-    "ia/limpiar_escena.py": "cfff9e35c776711c246bb9499dded890002a8e59cd3e255e8a2457229182127c",
-    "ia/perfil.py": "1eefecf04e070c423e8a6f02d1473ff47b615bc4fc9b91d5c05795cdddaf63b4",
-    "ia/calidad_3d.py": "0708c643706889d305591440587631c8c3a9bf506aa9683a9d7498f8ebfc6fc9",
-    "ia/reparar_plato.py": "1f1c73e5c283bcefde55d1380a79779c40dbee4acaab7e238b39c4775433b0ca",
-    "movil.mjs": "1ffdac590f4d2c35f067afb3a6dd52fc2b0f956178a3303208e4a180372e589f",
+    "ia/limpiar_escena.py": "8528fafa2b60272f5359527b69e05c9e2ad129dce17372570256ec9c17331dc5",
+    "ia/perfil.py": "49e274555790dfa93606b7f86e299e0ebc29d6939a3ea2d117471ce3bf4ca8e9",
+    "ia/calidad_3d.py": "d416d2e601173eed0426d2045f9b9803ec7e4644aef19e3b3d1234af1b819400",
+    "ia/reparar_plato.py": "3523e3793b4a78421df9e5222bb4c189153d44f52274a832979895d9e435263e",
+    "movil.mjs": "b6c709804274189987c8aa317deee584b79719bf7e1bd387cec13869d7d45920",
     "seleccion-fotos.mjs": "49557f45c70603e353a2e7b41aa7b0c1e572333f30114890ecf01cfedd7f70cf",
-    "app/app.js": "3c8146d83ebb1195ac6beb81e368047517c49fb20e4b9a9e0f90abf560c03d11",
-    "app/index.html": "e74c0451adb48ea7c4d95da1870bf31128cd60ae94f0735ffd721884a7a7593f",
-    "app/servidor.mjs": "591e3af561934860da14088cbc89830b0fced6aabaa1ee9a8ba7d653b42d35e8"
+    "app/app.js": "400c10b498f68735c03dc3a3d4809dc870be23aaa2317864c6de7c8fdbe02a73",
+    "app/index.html": "0268221fa4977b7723fc66132396d6a263c04238178aebe803a2eb131ff75c3c",
+    "app/servidor.mjs": "79269752a4a065eb7d9787f553124121c53a1ebf7dbefa4877c4cd59fb9eb867"
   }
 }
