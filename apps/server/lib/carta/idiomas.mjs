@@ -1,10 +1,8 @@
-// Idiomas de la carta y moneda del visitante.
+// Idiomas de la carta.
 //
 // - Textos fijos (interfaz y alérgenos): apps/carta-lab/i18n.json, traducidos a mano.
 // - Textos del restaurante (platos, categorías, subtítulo): columna i18n (jsonb) por idioma.
 //   El propietario los escribe o pide una traducción automática gratuita (MyMemory) y la revisa.
-// - Precios: el oficial es siempre el del restaurante. Quien mira la carta puede verlos en soles o euros,
-//   al cambio del día (gratis, sin clave).
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { q, getSetting, setSetting } from '../base/db.mjs';
@@ -22,9 +20,9 @@ export async function dictionary() {
 export const BASE_LANG = 'es';
 export const TEXT_FIELDS = ['name', 'description', 'portion', 'sizeLabel'];
 
-let cfg = { translateUrl: 'https://api.mymemory.translated.net/get', translateEmail: '', ratesUrl: 'https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml', solUrl: 'https://api.frankfurter.dev/v2/rate/EUR/PEN' };
-export function configureI18n({ translateUrl, translateEmail, ratesUrl, solUrl } = {}) {
-  cfg = { ...cfg, ...(translateUrl && { translateUrl }), ...(translateEmail && { translateEmail }), ...(ratesUrl && { ratesUrl }), ...(solUrl && { solUrl }) };
+let cfg = { translateUrl: 'https://api.mymemory.translated.net/get', translateEmail: '' };
+export function configureI18n({ translateUrl, translateEmail } = {}) {
+  cfg = { ...cfg, ...(translateUrl && { translateUrl }), ...(translateEmail && { translateEmail }) };
 }
 
 export async function supportedLanguages() {
@@ -44,7 +42,6 @@ export async function languageSettings() {
   return {
     languages: await enabledLanguages(),
     supported: await supportedLanguages(),
-    showFx: (await getSetting('show_fx')) !== 'false',
     taglineI18n: parseJson(raw, {}),
   };
 }
@@ -55,7 +52,6 @@ export async function saveLanguageSettings(body) {
     const list = [...new Set(body.languages.map(String).filter((c) => supported.has(c) && c !== BASE_LANG))];
     await setSetting('languages', [BASE_LANG, ...list].join(','));
   }
-  if (body?.showFx !== undefined) await setSetting('show_fx', body.showFx ? 'true' : 'false');
   if (body?.taglineI18n && typeof body.taglineI18n === 'object') {
     const clean = {};
     for (const [lang, v] of Object.entries(body.taglineI18n)) {
@@ -203,47 +199,6 @@ export async function saveCategoryTranslations(body) {
     }
     await q('UPDATE categories SET i18n = $2 WHERE id = $1', [c.id, JSON.stringify(i18n)]);
   }
-}
-
-/* ---------- Tipos de cambio ----------
- * El BCE no publica el sol peruano: ese lo da Frankfurter (gratis, sin clave, reúne los de los bancos centrales).
- * Son dos fuentes independientes: si una falla, la otra sigue y se conserva el último valor conocido. */
-const RATES_MS = 12 * 3600_000; const RETRY_MS = 5 * 60_000;
-const sources = {
-  ecb: { until: 0, date: null, values: {}, read(body) {
-    const values = {};
-    for (const m of body.matchAll(/currency=['"]([A-Z]{3})['"]\s+rate=['"]([\d.]+)['"]/g)) values[m[1]] = Number(m[2]);
-    if (Object.keys(values).length < 5) throw new Error('respuesta no válida');
-    return { values, date: /time=['"](\d{4}-\d{2}-\d{2})['"]/.exec(body)?.[1] || null };
-  } },
-  sol: { until: 0, date: null, values: {}, read(body) {
-    const r = JSON.parse(body);
-    // Un tipo disparatado estropearía toda la carta: se descarta.
-    if (r.base !== 'EUR' || r.quote !== 'PEN' || !(r.rate > 1 && r.rate < 20)) throw new Error('respuesta no válida');
-    return { values: { PEN: r.rate }, date: String(r.date || '') || null };
-  } },
-};
-const asking = new Map();
-async function refresh(name, url) {
-  const s = sources[name];
-  if (Date.now() < s.until) return;
-  if (!asking.has(name)) {
-    asking.set(name, (async () => {
-      try {
-        const res = await fetch(url, { signal: AbortSignal.timeout(8_000) });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        Object.assign(s, s.read(await res.text()), { until: Date.now() + RATES_MS });
-      } catch (err) { s.until = Date.now() + RETRY_MS; console.warn('[cambio]', name, err.message); } finally { asking.delete(name); }
-    })());
-  }
-  await asking.get(name);
-}
-
-/** Cuánto vale un euro en cada moneda. `complete` es falso si falta alguna fuente. */
-export async function exchangeRates() {
-  await Promise.all([refresh('ecb', cfg.ratesUrl), refresh('sol', cfg.solUrl)]);
-  return { date: sources.ecb.date || sources.sol.date, values: { EUR: 1, ...sources.ecb.values, ...sources.sol.values },
-    complete: Boolean(sources.ecb.date && sources.sol.values.PEN) };
 }
 
 /** Subtítulo de la carta en un idioma, con el español como respaldo. */

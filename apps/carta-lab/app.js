@@ -10,7 +10,7 @@ const preview = params.get('vista') === '1' && window.parent !== window;
 
 /* ---------- Idioma y moneda ---------- */
 // Idioma: el elegido en la carta (?lang= o guardado) o, si no, el del móvil del visitante.
-// Moneda: el precio oficial es el del restaurante; si el visitante usa otra moneda, se añade un aproximado.
+// Moneda: la que elige el restaurante. No se convierte nunca.
 let dict = null;      // i18n.json
 let lang = 'es';
 let T = {};           // textos del idioma actual
@@ -33,83 +33,54 @@ function pickLang(available) {
   return codes[0] || 'es';
 }
 
-// Moneda habitual según la región del idioma del navegador (es-MX → MXN, en-US → USD…).
-const REGION_CURRENCY = {
-  US: 'USD', GB: 'GBP', CH: 'CHF', MX: 'MXN', BR: 'BRL', JP: 'JPY', CN: 'CNY', KR: 'KRW', IN: 'INR', CA: 'CAD',
-  AU: 'AUD', NZ: 'NZD', SE: 'SEK', NO: 'NOK', DK: 'DKK', PL: 'PLN', CZ: 'CZK', HU: 'HUF', RO: 'RON', TR: 'TRY',
-  ZA: 'ZAR', IL: 'ILS', SG: 'SGD', HK: 'HKD', TH: 'THB', ID: 'IDR', MY: 'MYR', PH: 'PHP', IS: 'ISK', PE: 'PEN',
-};
-for (const c of 'AT BE BG CY DE EE ES FI FR GR HR IE IT LT LU LV MT NL PT SI SK'.split(' ')) REGION_CURRENCY[c] = 'EUR';
-function visitorCurrency() {
-  for (const l of navigator.languages || [navigator.language]) {
-    const region = /[-_]([A-Za-z]{2})$/.exec(l || '')?.[1]?.toUpperCase();
-    if (region && REGION_CURRENCY[region]) return REGION_CURRENCY[region];
-    if (region) return null; // región sin tipo: solo precio oficial
-  }
-  return null;
-}
-
-// Quien mira la carta puede elegir soles o euros: el elegido se ve primero y el oficial, al lado.
+// La moneda es la del restaurante y se cambia sin convertir: el número es siempre el que escribió el restaurante.
+// Puede elegirla el propietario (para todos) y, en la carta de demostración, cualquiera (solo en su móvil).
 const CURRENCY_SIGN = { PEN: 'S/', EUR: '€', USD: 'US$' };
 const CURRENCY_LABEL = { PEN: 'S/ Soles', EUR: '€ Euros', USD: 'US$' };
-const CURRENCY_NAME = { PEN: 'soles (S/)', EUR: 'euros (€)', USD: 'US$' };
 const currencyKey = () => 'giq_moneda' + (location.pathname.match(/^\/r\/[^/]+/)?.[0] || '');
-let rates = null;        // { EUR: 1, PEN: 3.73, … }: cuánto vale un euro en cada moneda
-let chosen = null;       // moneda elegida en la carta (?moneda= o guardada)
-let fx = null;           // { currency, rate, first }: conversión que se enseña; first = elegida a mano
-const official = (menu) => menu.restaurant.currency || 'EUR';
+let chosen = null; // solo en la demostración: moneda elegida en este móvil (?moneda= o guardada)
+const currencyOf = (menu) => chosen || menu.restaurant.currency || 'EUR';
 
-function currencyOptions(menu) {
-  const base = official(menu);
-  return [...new Set([base, 'PEN', 'EUR', visitorCurrency()])].filter((c) => c && (c === base || (rates?.[base] && rates[c])));
+function loadCurrency(menu) {
+  if (!menu.restaurant.demo) return;
+  let saved = null;
+  try { saved = localStorage.getItem(currencyKey()); } catch { /* sin almacenamiento */ }
+  chosen = [params.get('moneda')?.toUpperCase(), saved].find((c) => CURRENCY_LABEL[c]) || null;
 }
 
-function applyCurrency(menu) {
-  const base = official(menu); const options = currencyOptions(menu);
-  if (!options.includes(chosen)) chosen = null;
-  const cur = chosen || visitorCurrency();
-  fx = cur && cur !== base && options.includes(cur) ? { currency: cur, rate: rates[cur] / rates[base], first: Boolean(chosen) } : null;
+function keepCurrency(code) {
+  chosen = code;
+  try { if (code) localStorage.setItem(currencyKey(), code); else localStorage.removeItem(currencyKey()); } catch { /* sin almacenamiento */ }
+  if (!params.has('moneda')) return;
+  params.delete('moneda');
+  const u = new URL(location.href); u.searchParams.delete('moneda'); history.replaceState(history.state, '', u);
 }
 
-async function loadFx(menu) {
-  if (!menu.api || menu.showFx === false) return;
-  try { chosen = params.get('moneda')?.toUpperCase() || localStorage.getItem(currencyKey()); } catch { /* sin almacenamiento */ }
-  try {
-    rates = (await fetch('api/rates?v=2', { // el número evita la copia sin el sol que guardaba la 0.20
-      signal: AbortSignal.timeout(12_000) }).then((x) => x.json())).rates;
-  } catch { /* sin tipo de cambio: solo precio oficial */ }
-  applyCurrency(menu);
+/** El propietario cambia la moneda de la carta para todo el mundo. */
+async function saveCurrency(menu, currency) {
+  const url = 'api/admin/settings'; const opts = { credentials: 'same-origin', cache: 'no-store' };
+  const now = await fetch(url, opts); if (!now.ok) throw new Error();
+  const res = await fetch(url, { ...opts, method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...await now.json(), currency }) });
+  if (!res.ok) throw new Error();
+  const { locale } = await res.json();
+  Object.assign(menu.restaurant, { currency, locale });
 }
 
-/** Selector de soles o euros. Sin tipo de cambio no hay nada que elegir y no aparece. */
 function currencySwitcher(menu) {
-  const options = currencyOptions(menu);
-  if (menu.showFx === false || options.length < 2) return null;
+  if (!menu.restaurant.demo && !isOwner) return null;
+  const current = currencyOf(menu);
   const select = el('select', { class: 'lang-select currency-select', 'aria-label': t('currency') },
-    options.map((c) => el('option', { value: c, selected: c === (chosen || official(menu)), text: CURRENCY_LABEL[c] || c })));
-  select.addEventListener('change', () => {
-    chosen = select.value;
-    try { localStorage.setItem(currencyKey(), chosen); } catch { /* sin almacenamiento */ }
-    if (params.has('moneda')) {
-      const u = new URL(location.href); u.searchParams.delete('moneda'); params.delete('moneda'); history.replaceState(history.state, '', u);
-    }
-    applyCurrency(menu);
-    refreshPrices(menu);
+    [...new Set(['PEN', 'EUR', current])].map((c) => el('option', { value: c, selected: c === current, text: CURRENCY_LABEL[c] || c })));
+  select.addEventListener('change', async () => {
+    const before = currencyOf(menu);
+    if (isOwner) {
+      select.disabled = true;
+      try { await saveCurrency(menu, select.value); keepCurrency(null); } catch { select.value = before; window.alert('No se pudo cambiar la moneda. Inténtalo de nuevo.'); }
+      select.disabled = false;
+    } else keepCurrency(select.value);
+    for (const node of document.querySelectorAll('.price')) node.replaceWith(priceNode(menu, Number(node.dataset.cents)));
   });
   return select;
-}
-
-/** Cambia los precios ya pintados, sin recargar la carta ni perder el sitio. */
-function refreshPrices(menu) {
-  for (const node of document.querySelectorAll('.price')) node.replaceWith(priceNode(menu, Number(node.dataset.cents)));
-  const place = document.querySelector('.pickers');
-  if (place && !place.querySelector('.currency-select')) place.append(...[currencySwitcher(menu)].filter(Boolean));
-  document.querySelector('.fx-note')?.replaceWith(fxNote(menu));
-}
-
-/** Con una moneda elegida que no es la del restaurante, se dice cuál es el precio que vale. */
-function fxNote(menu) {
-  return el('p', { class: 'fx-note small', role: 'status', hidden: !fx?.first, text: fx?.first ? t('fxNote', { currency: CURRENCY_NAME[official(menu)] || official(menu) }) : '' });
 }
 
 async function loadDict() {
@@ -189,10 +160,12 @@ async function loadMenu() {
 let owner = false;
 
 let canDesign = false;
+let isOwner = false;
 async function checkOwner() {
   if (!apiAvailable || preview) return false;
   try {
     const s = await fetch('api/admin/session', { cache: 'no-store', credentials: 'same-origin' }).then((r) => r.json());
+    isOwner = s.loggedIn === true && s.user?.isOwner === true;
     canDesign = !location.pathname.startsWith('/r/') || s.user?.isOwner;
     return s.loggedIn === true;
   } catch {
@@ -262,14 +235,12 @@ function track(type, dishId) {
 }
 
 function priceNode(menu, cents) {
-  const locale = (lang === 'es' && menu.restaurant.locale) || T.locale || 'es-ES';
-  // El sol se escribe como en Perú (S/ 13.50) en cualquier idioma.
-  const write = (currency, value, digits) => new Intl.NumberFormat(currency === 'PEN' ? 'es-PE' : locale, { style: 'currency', currency, ...(digits === 0 && { minimumFractionDigits: 0, maximumFractionDigits: 0 }) })
-    .formatToParts(value).map((x) => (x.type === 'currency' ? CURRENCY_SIGN[currency] || x.value : x.value)).join('');
-  const main = write(official(menu), cents / 100);
-  const approx = fx && `≈ ${write(fx.currency, (cents / 100) * fx.rate, fx.rate > 50 ? 0 : undefined)}`;
-  const [first, second] = fx?.first ? [approx, main] : [main, approx];
-  return el('span', { class: 'price', 'data-cents': cents }, first, second ? el('small', { class: 'fx', title: fx.first ? null : t('approx'), text: ` ${second}` }) : null);
+  const currency = currencyOf(menu);
+  // El sol se escribe como en Perú (S/ 13.50) y el euro como en España (13,50 €) cuando la carta está en español.
+  const locale = currency === 'PEN' ? 'es-PE' : (lang === 'es' && (currency === 'EUR' ? 'es-ES' : menu.restaurant.locale)) || T.locale || 'es-ES';
+  const text = new Intl.NumberFormat(locale, { style: 'currency', currency }).formatToParts(cents / 100)
+    .map((x) => (x.type === 'currency' ? CURRENCY_SIGN[currency] || x.value : x.value)).join('');
+  return el('span', { class: 'price', 'data-cents': cents, text });
 }
 
 function demoBanner(menu) {
@@ -373,7 +344,6 @@ function renderMenu(menu, root) {
     menu.restaurant.logo ? el('img', { class: 'logo', src: menu.restaurant.logo, alt: '' }) : null,
     el('div', { class: 'hero-top' }, el('h1', { text: menu.restaurant.name }), pickers(menu)),
     el('p', { text: menu.restaurant.tagline }),
-    fxNote(menu),
     table ? el('span', { class: 'table-tag', text: t('table', { n: table }) }) : null,
   ), 0));
 
@@ -516,7 +486,6 @@ function renderDish(menu, root) {
     anim(el('div', { class: 'dish-head' },
       el('h1', { text: dish.name }),
       priceNode(menu, dish.priceCents),
-      fxNote(menu),
     ), 1),
     anim(el('p', { class: 'dish-desc', text: dish.description }), 2),
     dish.autoTranslated ? el('p', { class: 'small', text: t('autoTranslated') }) : null,
@@ -547,13 +516,10 @@ syncThemeColor();
 skeleton(root);
 loadMenu()
   .then(async (menu) => {
-    const money = loadFx(menu);
+    loadCurrency(menu);
     owner = await checkOwner();
     if (owner) await loadHidden(menu);
-    // El cambio de moneda no retrasa la carta: si tarda, los precios se completan después.
-    const onTime = await Promise.race([money.then(() => true), new Promise((ok) => { setTimeout(ok, 300, false); })]);
     (document.body.dataset.page === 'dish' ? renderDish : renderMenu)(menu, root);
-    if (!onTime) money.then(() => refreshPrices(menu));
   })
   .catch((err) => {
     console.error(err);

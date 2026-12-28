@@ -1,5 +1,5 @@
 // Ajustes de cada local (nombre, moneda, avisos de la carta) y datos del responsable del servicio.
-import { getSetting, q, setSetting } from '../base/db.mjs';
+import { q, setSetting } from '../base/db.mjs';
 import { text, truthy } from '../base/comun.mjs';
 import { AppError } from '../base/errores.mjs';
 
@@ -23,14 +23,7 @@ export async function getSettings(all) {
   };
 }
 
-/** Pasa todos los precios a otra moneda, redondeados a 10 céntimos. `rates`: cuánto vale un euro en cada moneda. */
-async function convertPrices(from, to, rates) {
-  if (!(rates?.[from] && rates[to])) throw new AppError('Ahora no se puede consultar el tipo de cambio. Inténtalo en unos minutos o cambia la moneda sin convertir los precios.', 503);
-  await q('UPDATE dishes SET price_cents = GREATEST(LEAST(round(price_cents * $1::numeric / 10) * 10, 2000000000), CASE WHEN price_cents > 0 THEN 10 ELSE 0 END)::int, updated_at = now()', [rates[to] / rates[from]]);
-}
-
-/** Con `convertir`, cambiar de moneda convierte también los precios (hay que llamarla dentro de una transacción). */
-export async function saveSettings(body, rates) {
+export async function saveSettings(body) {
   const entries = {
     name: text(body.name, 80) || 'Mi restaurante',
     tagline: text(body.tagline, 140),
@@ -41,10 +34,6 @@ export async function saveSettings(body, rates) {
     entries.currency = body.currency;
   }
   if (body.priceNote !== undefined) entries.price_note = text(body.priceNote, 160);
-  // El nombre se guarda primero: bloquea la fila, y dos guardados a la vez no convierten los precios dos veces.
-  await setSetting('name', entries.name);
-  const before = CURRENCIES[await getSetting('currency')] ? await getSetting('currency') : 'EUR';
-  if (truthy(body.convertir) && entries.currency && entries.currency !== before) await convertPrices(before, entries.currency, rates);
   for (const [key, value] of Object.entries(entries)) {
     await setSetting(key, value);
   }
