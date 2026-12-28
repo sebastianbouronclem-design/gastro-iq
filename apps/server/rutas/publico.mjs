@@ -46,7 +46,8 @@ export function publicRoutes(site, { auth, wrap, json, version }) {
   }));
   site.get('/api/rates', wrap(async (_req, res) => {
     const r = await exchangeRates();
-    res.set('Cache-Control', 'public, max-age=3600').json({ base: 'EUR', date: r.date, rates: r.values || {} });
+    // Incompletos no se guardan: el siguiente intento puede traer lo que falta.
+    res.set('Cache-Control', r.complete ? 'public, max-age=3600' : 'no-store').json({ base: 'EUR', date: r.date, rates: r.values });
   }));
   // Diseño elegido en el panel. no-cache + ETag: los cambios se ven en la siguiente visita.
   site.get('/theme.css', wrap(async (_req, res) => res.set('Cache-Control', 'no-cache').type('text/css').send(await themeCss())));

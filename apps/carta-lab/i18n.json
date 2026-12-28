@@ -39,6 +39,8 @@
       "model3dOf": "Modelo 3D de {name}",
       "approx": "aprox.",
       "language": "Idioma",
+      "currency": "Moneda",
+      "fxNote": "Precio aproximado al cambio del día. El que vale es el de la carta, en {currency}.",
       "autoTranslated": "Traducción automática",
       "allergenNames": {
         "gluten": "Gluten",
@@ -102,6 +104,8 @@
       "model3dOf": "3D model of {name}",
       "approx": "approx.",
       "language": "Language",
+      "currency": "Currency",
+      "fxNote": "Approximate price at today’s exchange rate. The price that applies is the menu price, in {currency}.",
       "autoTranslated": "Automatic translation",
       "allergenNames": {
         "gluten": "Gluten",
@@ -165,6 +169,8 @@
       "model3dOf": "Modèle 3D de {name}",
       "approx": "env.",
       "language": "Langue",
+      "currency": "Devise",
+      "fxNote": "Prix approximatif au taux du jour. Le prix applicable est celui de la carte, en {currency}.",
       "autoTranslated": "Traduction automatique",
       "allergenNames": {
         "gluten": "Gluten",
@@ -228,6 +234,8 @@
       "model3dOf": "3D-Modell von {name}",
       "approx": "ca.",
       "language": "Sprache",
+      "currency": "Währung",
+      "fxNote": "Ungefährer Preis zum Tageskurs. Es gilt der Preis der Karte, in {currency}.",
       "autoTranslated": "Automatische Übersetzung",
       "allergenNames": {
         "gluten": "Gluten",
@@ -291,6 +299,8 @@
       "model3dOf": "Modello 3D di {name}",
       "approx": "circa",
       "language": "Lingua",
+      "currency": "Valuta",
+      "fxNote": "Prezzo indicativo al cambio del giorno. Vale il prezzo del menù, in {currency}.",
       "autoTranslated": "Traduzione automatica",
       "allergenNames": {
         "gluten": "Glutine",
@@ -354,6 +364,8 @@
       "model3dOf": "Modelo 3D de {name}",
       "approx": "aprox.",
       "language": "Idioma",
+      "currency": "Moeda",
+      "fxNote": "Preço aproximado ao câmbio do dia. O preço válido é o da ementa, em {currency}.",
       "autoTranslated": "Tradução automática",
       "allergenNames": {
         "gluten": "Glúten",

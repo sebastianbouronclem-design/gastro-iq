@@ -2,11 +2,20 @@
 
 **Versión:** v0.03 (en curso, 24-12-2026) · **Fase actual:** 0 — Laboratorio 3D y AR · **Coste acumulado:** 0 €
 
+## Soles o euros en la carta, y ocultos en la propia carta · Web 0.21.0 · 28 de diciembre de 2026
+
+Pedido por el propietario.
+
+- **Selector de moneda** en la carta y en la ficha: soles, euros y, si es otra, la del país del móvil. La elegida se ve primero, como aproximada; la oficial del restaurante sigue siendo la que vale y se dice. Se recuerda en el móvil. `?moneda=PEN` o `?moneda=EUR` abre la carta en esa moneda.
+- **Tipo de cambio del sol:** Frankfurter (gratis, sin clave, uso comercial permitido). El resto sigue viniendo del BCE. Las consulta el servidor: no salen datos de los clientes. Si una fuente falla, la otra sigue.
+- **Moneda oficial** (Ajustes y QR): al cambiarla se pueden convertir todos los precios al cambio del día, redondeados a 10 céntimos.
+- **Ocultos:** con la sesión abierta, la carta enseña al final los platos ocultos con «Mostrar». Los clientes no los reciben.
+
+Probado: 160 pruebas automáticas y recorrido en Chromium a 390 px con móviles de Perú, España, EE. UU. y Alemania. Sin probar en un móvil físico.
+
 ## La entrada recuerda la sesión · Web 0.20.1 · 28 de diciembre de 2026
 
 Pedido por el propietario. `/entrar` enseñaba siempre el formulario, aunque la sesión de 90 días siguiera abierta. Ahora lleva directo al último panel usado en ese dispositivo (cookie `giq_ultimo`, que no da acceso a nada). Para cambiar de cuenta o de restaurante: «Salir». Prueba nueva en `test/google.test.mjs`.
-
-**Moneda, comprobado y pendiente de decidir:** el precio aproximado depende de la región del idioma del móvil, no de dónde está. Con móviles de Perú y de España no aparece nunca, ni con la carta en euros ni en soles: el BCE no publica el sol y la zona euro no está en la lista de `app.js`. Con un móvil de EE. UU. o México sí aparece si la carta está en euros.
 
 ## Inspección y reorganización del servidor · Web 0.20.0 · 28 de diciembre de 2026
 

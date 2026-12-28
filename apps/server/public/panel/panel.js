@@ -706,24 +706,41 @@ async function renderSettings() {
   const tagline = el('input', { type: 'text', value: s.tagline, maxlength: 140 });
   const demo = el('input', { type: 'checkbox', checked: s.demo });
   const currency = el('select', {}, Object.entries(CURRENCY_NAMES).map(([value, text]) => el('option', { value, text, selected: s.currency === value })));
+  // Al elegir otra moneda se ofrece convertir los precios; sin marcarlo, el número se queda como está.
+  const convertir = el('input', { type: 'checkbox', checked: true });
+  const convertText = el('span', { text: '' });
+  const convertRow = el('label', { class: 'check', hidden: true }, convertir, convertText);
+  const showConvert = async () => {
+    convertRow.hidden = currency.value === s.currency;
+    if (convertRow.hidden) return;
+    const r = await localFetch('/api/rates').then((x) => x.json()).catch(() => null);
+    const one = r?.rates?.[currency.value] / r?.rates?.[s.currency];
+    convertText.textContent = `Convertir también los precios de todos los platos al cambio de hoy${one ? ` (${CURRENCY_SIGN[s.currency]} 1 = ${CURRENCY_SIGN[currency.value]} ${one.toFixed(2)})` : ''}, redondeados a 10 céntimos.`;
+  };
+  currency.addEventListener('change', showConvert);
   const priceNote = el('input', { type: 'text', value: s.priceNote, maxlength: 160, placeholder: 'Precios con IGV. Recargo al consumo del 10 % incluido.' });
   const msg = el('div');
+  const save = el('button', { class: 'btn', type: 'submit', text: 'Guardar' });
   const form = el('form', { class: 'card grid' },
     el('h2', { text: 'Restaurante' }),
     field('Nombre', name), field('Subtítulo', tagline),
-    field('Moneda de los precios', currency, 'Cambiarla no convierte los precios: revísalos después.'),
+    field('Moneda de los precios', currency, 'La oficial de tu carta. Tus clientes pueden verla también en soles o euros con el selector de la carta.'), convertRow,
     field('Nota sobre los precios (opcional)', priceNote, 'En Perú el precio de la carta debe ser el final. Si cobras recargo al consumo, dilo aquí.'),
     el('label', { class: 'check' }, demo, 'Mostrar aviso «carta de demostración»'),
     msg,
-    el('div', { class: 'row end' }, el('button', { class: 'btn', type: 'submit', text: 'Guardar' })),
+    el('div', { class: 'row end' }, save),
   );
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     msg.replaceChildren();
+    save.disabled = true;
     try {
-      await api('/api/admin/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: name.value, tagline: tagline.value, demo: demo.checked, currency: currency.value, priceNote: priceNote.value }) });
-      msg.append(notice('ok', 'Guardado.'));
+      const other = currency.value !== s.currency;
+      await api('/api/admin/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: name.value, tagline: tagline.value, demo: demo.checked, currency: currency.value, convertir: other && convertir.checked, priceNote: priceNote.value }) });
+      msg.append(notice('ok', !other ? 'Guardado.' : convertir.checked ? 'Guardado. Los precios se han convertido: repásalos en Platos.' : 'Guardado. Los precios no se han convertido: revísalos en Platos.'));
+      s.currency = currency.value; showConvert();
     } catch (err) { msg.append(notice('error', err.message)); }
+    save.disabled = false;
   });
 
   const mesa = el('input', { type: 'text', placeholder: 'Ej.: 4 (vacío = carta general)', maxlength: 10, pattern: '[A-Za-z0-9_-]*' });
@@ -2085,7 +2102,7 @@ async function renderLanguageSettings() {
     el('h2', { text: 'Idiomas y moneda' }),
     el('p', { class: 'hint', text: 'La carta se abre en el idioma del móvil de cada cliente (si está activado aquí) y tiene un selector de idioma. Los textos de la interfaz y los alérgenos ya están traducidos; los de tus platos los escribes tú o usas la traducción automática gratuita y la revisas.' }),
     el('div', { class: 'checks' }, boxes),
-    el('label', { class: 'check' }, showFx, 'Mostrar precio aproximado en la moneda del cliente (p. ej. ≈ 14,60 US$). El precio que vale es el de tu carta. Si tus precios están en soles, todavía no hay conversión.'),
+    el('label', { class: 'check' }, showFx, 'Dejar que el cliente vea los precios también en soles o euros (o en la moneda de su país), al cambio del día. El precio que vale es el de tu carta.'),
     others.length ? el('details', {},
       el('summary', { text: 'Subtítulo y categorías traducidos' }),
       el('div', { class: 'grid' },

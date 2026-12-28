@@ -37,29 +37,78 @@ function pickLang(available) {
 const REGION_CURRENCY = {
   US: 'USD', GB: 'GBP', CH: 'CHF', MX: 'MXN', BR: 'BRL', JP: 'JPY', CN: 'CNY', KR: 'KRW', IN: 'INR', CA: 'CAD',
   AU: 'AUD', NZ: 'NZD', SE: 'SEK', NO: 'NOK', DK: 'DKK', PL: 'PLN', CZ: 'CZK', HU: 'HUF', RO: 'RON', TR: 'TRY',
-  ZA: 'ZAR', IL: 'ILS', SG: 'SGD', HK: 'HKD', TH: 'THB', ID: 'IDR', MY: 'MYR', PH: 'PHP', IS: 'ISK',
+  ZA: 'ZAR', IL: 'ILS', SG: 'SGD', HK: 'HKD', TH: 'THB', ID: 'IDR', MY: 'MYR', PH: 'PHP', IS: 'ISK', PE: 'PEN',
 };
+for (const c of 'AT BE BG CY DE EE ES FI FR GR HR IE IT LT LU LV MT NL PT SI SK'.split(' ')) REGION_CURRENCY[c] = 'EUR';
 function visitorCurrency() {
   for (const l of navigator.languages || [navigator.language]) {
     const region = /[-_]([A-Za-z]{2})$/.exec(l || '')?.[1]?.toUpperCase();
     if (region && REGION_CURRENCY[region]) return REGION_CURRENCY[region];
-    if (region) return null; // región de la zona euro u otra sin tipo: solo precio oficial
+    if (region) return null; // región sin tipo: solo precio oficial
   }
   return null;
 }
 
-let fx = null; // { currency, rate }
+// Quien mira la carta puede elegir soles o euros: el elegido se ve primero y el oficial, al lado.
+const CURRENCY_SIGN = { PEN: 'S/', EUR: '€', USD: 'US$' };
+const CURRENCY_LABEL = { PEN: 'S/ Soles', EUR: '€ Euros', USD: 'US$' };
+const CURRENCY_NAME = { PEN: 'soles (S/)', EUR: 'euros (€)', USD: 'US$' };
+const currencyKey = () => 'giq_moneda' + (location.pathname.match(/^\/r\/[^/]+/)?.[0] || '');
+let rates = null;        // { EUR: 1, PEN: 3.73, … }: cuánto vale un euro en cada moneda
+let chosen = null;       // moneda elegida en la carta (?moneda= o guardada)
+let fx = null;           // { currency, rate, first }: conversión que se enseña; first = elegida a mano
+const official = (menu) => menu.restaurant.currency || 'EUR';
+
+function currencyOptions(menu) {
+  const base = official(menu);
+  return [...new Set([base, 'PEN', 'EUR', visitorCurrency()])].filter((c) => c && (c === base || (rates?.[base] && rates[c])));
+}
+
+function applyCurrency(menu) {
+  const base = official(menu); const options = currencyOptions(menu);
+  if (!options.includes(chosen)) chosen = null;
+  const cur = chosen || visitorCurrency();
+  fx = cur && cur !== base && options.includes(cur) ? { currency: cur, rate: rates[cur] / rates[base], first: Boolean(chosen) } : null;
+}
+
 async function loadFx(menu) {
   if (!menu.api || menu.showFx === false) return;
-  const cur = visitorCurrency();
-  const base = menu.restaurant.currency || 'EUR';
-  if (!cur || cur === base) return;
+  try { chosen = params.get('moneda')?.toUpperCase() || localStorage.getItem(currencyKey()); } catch { /* sin almacenamiento */ }
   try {
-    const r = await fetch('api/rates', { signal: AbortSignal.timeout(2500) }).then((x) => x.json());
-    // Los tipos del BCE son por euro: con otra moneda en la carta hay que cruzarlos. No publica el sol peruano.
-    const from = base === 'EUR' ? 1 : r.rates?.[base];
-    if (from && r.rates?.[cur]) fx = { currency: cur, rate: r.rates[cur] / from };
+    rates = (await fetch('api/rates', { signal: AbortSignal.timeout(12_000) }).then((x) => x.json())).rates;
   } catch { /* sin tipo de cambio: solo precio oficial */ }
+  applyCurrency(menu);
+}
+
+/** Selector de soles o euros. Sin tipo de cambio no hay nada que elegir y no aparece. */
+function currencySwitcher(menu) {
+  const options = currencyOptions(menu);
+  if (menu.showFx === false || options.length < 2) return null;
+  const select = el('select', { class: 'lang-select currency-select', 'aria-label': t('currency') },
+    options.map((c) => el('option', { value: c, selected: c === (chosen || official(menu)), text: CURRENCY_LABEL[c] || c })));
+  select.addEventListener('change', () => {
+    chosen = select.value;
+    try { localStorage.setItem(currencyKey(), chosen); } catch { /* sin almacenamiento */ }
+    if (params.has('moneda')) {
+      const u = new URL(location.href); u.searchParams.delete('moneda'); params.delete('moneda'); history.replaceState(history.state, '', u);
+    }
+    applyCurrency(menu);
+    refreshPrices(menu);
+  });
+  return select;
+}
+
+/** Cambia los precios ya pintados, sin recargar la carta ni perder el sitio. */
+function refreshPrices(menu) {
+  for (const node of document.querySelectorAll('.price')) node.replaceWith(priceNode(menu, Number(node.dataset.cents)));
+  const place = document.querySelector('.pickers');
+  if (place && !place.querySelector('.currency-select')) place.append(...[currencySwitcher(menu)].filter(Boolean));
+  document.querySelector('.fx-note')?.replaceWith(fxNote(menu));
+}
+
+/** Con una moneda elegida que no es la del restaurante, se dice cuál es el precio que vale. */
+function fxNote(menu) {
+  return el('p', { class: 'fx-note small', role: 'status', hidden: !fx?.first, text: fx?.first ? t('fxNote', { currency: CURRENCY_NAME[official(menu)] || official(menu) }) : '' });
 }
 
 async function loadDict() {
@@ -102,6 +151,8 @@ function languageSwitcher(menu) {
   });
   return select;
 }
+
+const pickers = (menu) => el('div', { class: 'pickers' }, languageSwitcher(menu), currencySwitcher(menu));
 
 // En el servidor de Gastro IQ, menu.json sale de la base de datos y lleva "api": true.
 // En GitHub Pages es el archivo estático de demostración.
@@ -163,12 +214,29 @@ function ownerBar() {
   );
 }
 
-async function hideDish(dish, item) {
+/** Con sesión, la carta trae también los platos ocultos. El cliente nunca los recibe: vienen del panel. */
+async function loadHidden(menu) {
+  menu.hidden = [];
+  try {
+    const res = await fetch('api/admin/dishes', { cache: 'no-store', credentials: 'same-origin' });
+    if (!res.ok) return;
+    const { dishes } = await res.json();
+    menu.hidden = dishes.filter((d) => !d.published);
+    const order = new Map(dishes.map((d, i) => [d.id, i]));
+    for (const d of [...menu.dishes, ...menu.hidden]) d.order = order.get(d.id) ?? 1e6;
+  } catch { /* sin conexión: la carta funciona igual */ }
+}
+
+/** Oculta o muestra un plato y lo cambia de lista. */
+async function publish(menu, dish, published) {
   const res = await fetch(`api/admin/dishes/${encodeURIComponent(dish.id)}/published`, {
-    method: 'PATCH', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ published: false }),
-  });
-  if (!res.ok) throw new Error('No se pudo ocultar');
-  item.remove();
+    method: 'PATCH', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ published }),
+  }).catch(() => null);
+  if (!res?.ok) throw new Error((await res?.json().catch(() => null))?.error || 'No se pudo guardar. Revisa la conexión e inténtalo de nuevo.');
+  const [from, to] = published ? ['hidden', 'dishes'] : ['dishes', 'hidden'];
+  menu[from] = menu[from].filter((d) => d.id !== dish.id);
+  menu[to] = [...menu[to], dish].sort((x, y) => x.order - y.order);
+  if (published && !menu.categories.some((c) => c.id === dish.category)) menu.categories.push({ id: dish.category, name: dish.categoryName || dish.category });
 }
 
 // Medición anónima: solo el tipo de acción, el plato y la mesa. Sin cookies ni datos personales.
@@ -192,18 +260,15 @@ function track(type, dishId) {
   } catch { /* la medición nunca debe romper la carta */ }
 }
 
-function priceFormatter(menu) {
+function priceNode(menu, cents) {
   const locale = (lang === 'es' && menu.restaurant.locale) || T.locale || 'es-ES';
-  const fmt = new Intl.NumberFormat(locale, { style: 'currency', currency: menu.restaurant.currency || 'EUR' });
-  const fxFmt = fx ? new Intl.NumberFormat(locale, { style: 'currency', currency: fx.currency, maximumFractionDigits: fx.rate > 50 ? 0 : 2 }) : null;
-  const main = (cents) => fmt.format(cents / 100);
-  main.approx = (cents) => (fxFmt ? `≈ ${fxFmt.format((cents / 100) * fx.rate)}` : null);
-  return main;
-}
-
-function priceNode(price, cents, cls = 'price') {
-  const approx = price.approx(cents);
-  return el('span', { class: cls }, price(cents), approx ? el('small', { class: 'fx', title: t('approx'), text: ` ${approx}` }) : null);
+  // El sol se escribe como en Perú (S/ 13.50) en cualquier idioma.
+  const write = (currency, value, digits) => new Intl.NumberFormat(currency === 'PEN' ? 'es-PE' : locale, { style: 'currency', currency, ...(digits === 0 && { minimumFractionDigits: 0, maximumFractionDigits: 0 }) })
+    .formatToParts(value).map((x) => (x.type === 'currency' ? CURRENCY_SIGN[currency] || x.value : x.value)).join('');
+  const main = write(official(menu), cents / 100);
+  const approx = fx && `≈ ${write(fx.currency, (cents / 100) * fx.rate, fx.rate > 50 ? 0 : undefined)}`;
+  const [first, second] = fx?.first ? [approx, main] : [main, approx];
+  return el('span', { class: 'price', 'data-cents': cents }, first, second ? el('small', { class: 'fx', title: fx.first ? null : t('approx'), text: ` ${second}` }) : null);
 }
 
 function demoBanner(menu) {
@@ -295,7 +360,6 @@ function thumbNode(dish) {
 /* ---------- Página: carta ---------- */
 
 function renderMenu(menu, root) {
-  const price = priceFormatter(menu);
   document.title = `${menu.restaurant.name} · Carta`;
   root.classList.add('menu-gallery');
 
@@ -306,8 +370,9 @@ function renderMenu(menu, root) {
   root.replaceChildren();
   root.append(anim(el('header', { class: 'hero' },
     menu.restaurant.logo ? el('img', { class: 'logo', src: menu.restaurant.logo, alt: '' }) : null,
-    el('div', { class: 'hero-top' }, el('h1', { text: menu.restaurant.name }), languageSwitcher(menu)),
+    el('div', { class: 'hero-top' }, el('h1', { text: menu.restaurant.name }), pickers(menu)),
     el('p', { text: menu.restaurant.tagline }),
+    fxNote(menu),
     table ? el('span', { class: 'table-tag', text: t('table', { n: table }) }) : null,
   ), 0));
 
@@ -315,28 +380,39 @@ function renderMenu(menu, root) {
   const sections = el('div');
   let active = 'all';
 
-  const categories = [{ id: 'all', name: t('all') }, ...menu.categories];
-  const buttons = categories.map((cat) => {
-    const b = el('button', { class: 'chip', type: 'button', 'aria-pressed': String(cat.id === active), text: cat.name });
-    b.addEventListener('click', () => {
-      active = cat.id;
-      buttons.forEach((x, i) => x.setAttribute('aria-pressed', String(categories[i].id === active)));
-      draw();
-    });
-    return b;
-  });
-  chips.append(...buttons);
+  function drawChips() {
+    const used = menu.categories.filter((c) => menu.dishes.some((d) => d.category === c.id));
+    if (active !== 'all' && !used.some((c) => c.id === active)) active = 'all';
+    chips.replaceChildren(...[{ id: 'all', name: t('all') }, ...used].map((cat) => el('button', {
+      class: 'chip', type: 'button', 'data-id': cat.id, 'aria-pressed': String(cat.id === active), text: cat.name,
+      onclick: () => {
+        active = cat.id;
+        for (const b of chips.children) b.setAttribute('aria-pressed', String(b.dataset.id === active));
+        draw();
+      },
+    })));
+  }
 
-  function card(dish, i) {
+  /** «Ocultar» o «Mostrar»: al terminar, el plato pasa a la otra lista sin recargar. */
+  function toggle(dish, hidden) {
+    const msg = el('p', { class: 'owner-msg', role: 'alert', hidden: true });
+    const btn = el('button', { class: `btn btn-sm${hidden ? '' : ' ghost'}`, type: 'button', text: hidden ? 'Mostrar' : 'Ocultar', onclick: async () => {
+      btn.disabled = true; msg.hidden = true;
+      try { await publish(menu, dish, hidden); drawChips(); draw(); } catch (err) { btn.disabled = false; msg.textContent = err.message; msg.hidden = false; }
+    } });
+    return [btn, msg];
+  }
+
+  function card(dish, i, hidden = false) {
     const thumb = thumbNode(dish);
     if(dish.poster && i<=5)thumb.querySelector('img').loading='eager';
-    const item = anim(el('li', {},
+    return anim(el('li', { class: hidden ? 'is-hidden' : null },
       el('a', { class: 'card', href: withTable(`plato.html?id=${encodeURIComponent(dish.id)}`) },
         el('div', {},
           el('h3', { text: dish.name }),
           el('p', { class: 'desc', text: dish.description }),
           el('div', { class: 'meta' },
-            priceNode(price, dish.priceCents),
+            priceNode(menu, dish.priceCents),
             dish.model ? el('span', { class: 'badge-3d', text: t('badge3d') }) : null,
           ),
         ),
@@ -345,16 +421,8 @@ function renderMenu(menu, root) {
       owner ? el('div', { class: 'owner-row' },
         el('a', { class: 'btn btn-sm', href: editUrl(dish.id), text: 'Editar' }),
         el('a', { class: 'btn btn-sm ghost', href: scanUrl(dish.id), text: 'Escanear 3D' }),
-        el('button', {
-          class: 'btn btn-sm ghost', type: 'button', text: 'Ocultar',
-          onclick: async (e) => {
-            const btn = e.currentTarget;
-            btn.disabled = true;
-            try { await hideDish(dish, item); } catch { btn.disabled = false; btn.textContent = 'Reintentar'; }
-          },
-        })) : null,
+        toggle(dish, hidden)) : null,
     ), i);
-    return item;
   }
 
   function draw() {
@@ -370,10 +438,18 @@ function renderMenu(menu, root) {
         el('ul', { class: 'list' }, dishes.map((d) => card(d, order++))),
       );
     }
+    const hidden = (menu.hidden || []).filter((d) => active === 'all' || d.category === active);
+    if (hidden.length) {
+      sections.append(
+        el('h2', { class: 'section-title' }, 'Ocultos', el('span', { class: 'dish-count', text: String(hidden.length), 'aria-hidden': 'true' })),
+        el('p', { class: 'small', text: 'Tus clientes no ven estos platos. Pulsa «Mostrar» para ponerlos en la carta.' }),
+        el('ul', { class: 'list' }, hidden.map((d) => card(d, 6, true))));
+    }
     if (!sections.children.length) sections.append(el('p', { class: 'empty', text: t('empty') }));
   }
 
   root.append(...[chips, sections, footer(menu)].filter(Boolean));
+  drawChips();
   draw();
   track('menu_open');
 }
@@ -381,15 +457,15 @@ function renderMenu(menu, root) {
 /* ---------- Página: ficha del plato ---------- */
 
 function renderDish(menu, root) {
-  const price = priceFormatter(menu);
-  const dish = menu.dishes.find((d) => d.id === params.get('id'));
+  const hidden = menu.hidden?.find((d) => d.id === params.get('id'));
+  const dish = hidden || menu.dishes.find((d) => d.id === params.get('id'));
 
   if (owner) document.body.prepend(ownerBar());
   root.replaceChildren();
   root.append(el('div', { class: 'topbar' },
     el('a', { class: 'back', href: withTable('index.html'), text: t('back') }),
-    owner && params.get('id') ? el('a', { class: 'btn btn-sm', href: editUrl(params.get('id')), text: 'Editar este plato' }) : null,
-    languageSwitcher(menu),
+    owner && params.get('id') ? el('a', { class: 'btn btn-sm', href: editUrl(params.get('id')), text: 'Editar' }) : null,
+    pickers(menu),
     table ? el('span', { class: 'table-tag', text: t('table', { n: table }) }) : null,
   ));
 
@@ -402,6 +478,14 @@ function renderDish(menu, root) {
   track('dish_view', dish.id);
   const banner = demoBanner(menu);
   if (banner) document.body.prepend(banner);
+  if (hidden) {
+    const text = el('span', { text: 'Plato oculto: solo lo ves tú.' });
+    const note = el('div', { class: 'hidden-note', role: 'status' }, text, el('button', { class: 'btn btn-sm', type: 'button', text: 'Mostrar en la carta', onclick: async (e) => {
+      const btn = e.currentTarget; btn.disabled = true;
+      try { await publish(menu, dish, true); btn.remove(); text.textContent = 'Ya se ve en la carta.'; } catch (err) { btn.disabled = false; text.textContent = err.message; }
+    } }));
+    root.append(note);
+  }
 
   const box = el('div', { class: 'viewer-box' });
   const note = el('p', { class: 'ar-note', hidden: true });
@@ -430,7 +514,8 @@ function renderDish(menu, root) {
     note,
     anim(el('div', { class: 'dish-head' },
       el('h1', { text: dish.name }),
-      priceNode(price, dish.priceCents),
+      priceNode(menu, dish.priceCents),
+      fxNote(menu),
     ), 1),
     anim(el('p', { class: 'dish-desc', text: dish.description }), 2),
     dish.autoTranslated ? el('p', { class: 'small', text: t('autoTranslated') }) : null,
@@ -461,17 +546,13 @@ syncThemeColor();
 skeleton(root);
 loadMenu()
   .then(async (menu) => {
-    const rates = loadFx(menu);
+    const money = loadFx(menu);
     owner = await checkOwner();
-    if (document.body.dataset.page !== 'dish') {
-      await rates;
-      renderMenu(menu, root);
-      return;
-    }
-    renderDish(menu, root);
-    await rates;
-    const dish = menu.dishes.find(d => d.id === params.get('id'));
-    if (fx && dish) root.querySelector('.dish-head .price')?.replaceWith(priceNode(priceFormatter(menu), dish.priceCents));
+    if (owner) await loadHidden(menu);
+    // El cambio de moneda no retrasa la carta: si tarda, los precios se completan después.
+    const onTime = await Promise.race([money.then(() => true), new Promise((ok) => { setTimeout(ok, 300, false); })]);
+    (document.body.dataset.page === 'dish' ? renderDish : renderMenu)(menu, root);
+    if (!onTime) money.then(() => refreshPrices(menu));
   })
   .catch((err) => {
     console.error(err);

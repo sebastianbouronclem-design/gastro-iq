@@ -120,7 +120,7 @@ Técnicamente: `apps/carta-lab/theme.mjs` (sin dependencias) lo comparten carta,
 - **Qué idioma ve cada cliente:** el elegido en el selector de la carta (se recuerda en su móvil) o, si no, el idioma de su móvil, si está activado. Si no, español. No se usa la IP: el idioma del móvil acierta mejor con turistas y no hace falta enviar datos del cliente a terceros.
 - **Textos fijos** (botones, avisos, alérgenos): traducidos a mano en `apps/carta-lab/i18n.json`. Los alérgenos no se traducen nunca con traductor automático.
 - **Textos del restaurante** (platos, categorías, subtítulo): se escriben en *Editar → Traducciones* o con *Traducir automáticamente lo que falta* (MyMemory, gratis, con límite diario: unos 5.000 caracteres al día sin registro, o más con la variable `TRANSLATE_EMAIL`). Lo escrito a mano no se sobrescribe; si cambia el texto en español, las traducciones automáticas de ese plato se descartan para regenerarlas.
-- **Moneda:** el precio oficial es siempre el del restaurante (EUR). Si la región del móvil usa otra moneda (en-US → USD, en-GB → GBP, es-MX → MXN…), se añade un aproximado con los tipos de referencia diarios del Banco Central Europeo (`/api/rates`, caché de 12 h). Se puede desactivar en el panel.
+- **Moneda:** la oficial la elige el restaurante (soles, euros o dólares). El cliente puede ver la carta en soles o euros con un selector; si no elige, y su móvil es de otro país (en-US → USD, es-MX → MXN…), se añade un aproximado. Tipos diarios del Banco Central Europeo y, para el sol, de Frankfurter (`/api/rates`, caché de 12 h). Se puede desactivar en el panel.
 
 ## 3D gratis con tu ordenador (IA desde una foto)
 
