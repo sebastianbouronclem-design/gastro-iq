@@ -49,7 +49,7 @@ Pedido por el propietario el 28-12-2026: revisar todo el código, ordenarlo, opt
 
 Pedido y autorizado por el propietario el 28-12-2026. Detalle y pasos en [`ACCESO.md`](ACCESO.md).
 
-- **Acceso con Google**, solo por invitación, con contraseña de reserva y una entrada común para todos los locales. Queda apagado hasta poner `GOOGLE_CLIENT_ID` en Render.
+- **Acceso con Google**, solo por invitación, con contraseña de reserva y una entrada común para todos los locales. Activado en producción el 28-12-2026: aplicación publicada en Google, `GOOGLE_CLIENT_ID` en Render y botón visible en `/entrar`. Falta la primera entrada con una cuenta real.
 - **Envío de los escaneos**: continúa tras cerrar el panel, perder la red o reiniciarse el servidor. Mientras tanto se puede usar el resto del panel. Una llamada durante el escaneo ya no lo tira si hay vistas suficientes.
 - **Avisos en el móvil** para el restaurante (3D listo, repetir, fotos sin enviar) y para la administración (escaneo esperando con la laptop apagada).
 - **Copia de seguridad diaria** en la laptop, con programa de restauración.
