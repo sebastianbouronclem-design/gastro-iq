@@ -142,7 +142,7 @@ test('una cookie manipulada o de otro servidor no sirve', async () => {
   const otro = Buffer.from(JSON.stringify({ u: 1, v: 1, exp: 9e9 })).toString('base64url');
   falso.cookie = `giq_session=${otro}.${sig}`;
   assert.equal((await falso.call('/api/admin/dishes')).status, 401);
-  falso.cookie = `giq_session=${payload}.x${sig.slice(1)}`;
+  falso.cookie = `giq_session=${payload}.${sig[0] === 'x' ? 'y' : 'x'}${sig.slice(1)}`; // siempre otra letra
   assert.equal((await falso.call('/api/admin/dishes')).status, 401);
 });
 
