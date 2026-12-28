@@ -2,6 +2,28 @@
 
 **Versión:** v0.03 (en curso, 24-12-2026) · **Fase actual:** 0 — Laboratorio 3D y AR · **Coste acumulado:** 0 €
 
+## Platos que no son redondos · Motor 0.20.0 y Web 0.23.1 · 28 de diciembre de 2026
+
+Pedido por el propietario: los platos no siempre son círculos perfectos y algunos son rectangulares. Se midió el motor con platos calculados por ordenador (redondo, hecho a mano, óvalo, cuadrado, rectangular, bandeja y triangular).
+
+Mismos platos con las dos versiones (error en el percentil 95):
+
+| Plato | Contorno, con tapete | Altura, con tapete | Superficie conservada, sin tapete |
+|---|---|---|---|
+| Redondo | 0,9 → 0,9 mm | 1,1 → 1,1 mm | 98 → 98 % |
+| Hecho a mano | no lo medía → 1,2 mm | → 1,2 mm | 100 → 100 % |
+| Óvalo 32 × 22 | 2,2 → 1,0 mm | 1,4 → 1,0 mm | 88 → 100 % |
+| Cuadrado 24 | 2,6 → 0,9 mm | 1,7 → 1,2 mm | 93 → 100 % |
+| Rectangular 32 × 18 | 3,1 → 1,0 mm | 6,9 → 1,0 mm | 78 → 100 % |
+| Bandeja 36 × 13 | 3,7 → 1,1 mm | 13,3 → 1,1 mm | 50 → 100 % |
+| Triangular | no lo medía → 1,3 mm | → 1,3 mm | 95 → 100 % |
+
+- **Con tapete:** el borde se mide siguiendo la forma encontrada; si no es un círculo, un óvalo ni un rectángulo, se sigue su contorno real. El ala mantiene su ancho por los cuatro lados. Se aprovecha toda la hoja, y si el plato se sale del papel se dice y se pide repetir.
+- **Sin tapete:** se recorta por su silueta. Si hay un vaso o un cubierto pegado, se vuelve al círculo de siempre.
+- La vajilla guardada ya no confunde un plato cuadrado con uno redondo del mismo tamaño.
+
+Probado: `ia/test_formas.py` y el resto de pruebas del motor. **Sin probar con un plato real no redondo ni con un escaneo de verdad sobre el tapete.**
+
 ## Comerciales con sus platos, venta para Perú y datos del responsable · Web 0.23.0 · 28 de diciembre de 2026
 
 Pedido por el propietario.

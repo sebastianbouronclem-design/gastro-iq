@@ -535,10 +535,17 @@ def analizar(pts, camaras=None, colores=None, botella=None):
     if llano:
         log(f"plato llano bajo la comida: borde de {radio / diag:.3f} a {llano / diag:.3f} de la escena")
         radio = llano
+    silueta = contorno_escena(p, centro, umbral, radio, es_plato, bool(llano))
+    if silueta:
+        centro, bordes = silueta
+        radio = float(bordes.max())
+        log(f"plato no redondo: proporción {bordes.max() / bordes.min():.2f}, se recorta por su silueta")
     log(f"plato de radio {radio / diag:.3f} de la escena")
     T = np.eye(4)
     T[:3, 3] = [-centro[0], -y0, -centro[1]]
     out = {"M": (T @ R).tolist(), "umbral": umbral, "radio": radio, "diag": diag, "llano": bool(llano)}
+    if silueta:
+        out["contorno"] = [float(x) for x in bordes]
     if color:
         out["colores"] = color[0].tolist()
         out["color_plato"] = color[1]
@@ -583,6 +590,63 @@ def borde_plato_llano(p, centro, umbral, diag, desde):
     return None
 
 
+def contorno_escena(p, centro, umbral, radio, es_plato=None, llano=False, sectores=72):
+    """Sin tapete: silueta del plato vista desde arriba cuando no es redonda. Devuelve (centro, radio por sector) o None
+    si es casi redonda o no se distingue bien, y entonces vale el círculo de siempre."""
+    from scipy import ndimage
+    celda, tope = radio / 45, 3.2 * radio
+    q = p[:, [0, 2]] - centro
+    cerca = (np.abs(q) < tope).all(1)
+    n = int(2 * tope / celda) + 1
+    ij = ((q[cerca] + tope) / celda).astype(int)
+    k, y = ij[:, 0] * n + ij[:, 1], p[cerca, 1]
+    cuenta = np.bincount(k, minlength=n * n)
+    if es_plato is None or llano:
+        nivel = .35 * umbral if llano else 1.7 * umbral
+        # Media por celda sin puntos disparados: con pocos puntos basta para separar mesa y plato.
+        alto = np.bincount(k, weights=np.clip(y, -2 * umbral, 12 * umbral), minlength=n * n) / np.maximum(cuenta, 1)
+        ocupa = alto > nivel
+    else:
+        ocupa = np.bincount(k, weights=es_plato[cerca], minlength=n * n) > .5 * cuenta
+    vista = cuenta.reshape(n, n) > 0
+    m = ocupa.reshape(n, n) & vista
+    # Celdas sin puntos (zonas blancas): cuentan si quedan rodeadas de plato.
+    m = ndimage.binary_opening(ndimage.binary_fill_holes(ndimage.binary_closing(m, iterations=2)), iterations=3)
+    grupos, total = ndimage.label(m)
+    if not total:
+        return None
+    ejes = (np.arange(n) + .5) * celda - tope
+    gx, gz = np.meshgrid(ejes, ejes, indexing="ij")
+    dentro = grupos[(np.hypot(gx, gz) < .5 * radio) & (grupos > 0)]
+    if not len(dentro):
+        return None
+    g = grupos == np.bincount(dentro).argmax()
+    if g[[0, -1]].any() or g[:, [0, -1]].any():
+        return None  # se pierde en la mesa: no hay silueta clara
+    x, z = gx[g], gz[g]
+    from scipy.spatial import ConvexHull
+    hull = ConvexHull(np.vstack([np.c_[x + i, z + j] for i in (-celda / 2, celda / 2) for j in (-celda / 2, celda / 2)]))
+    if len(x) * celda ** 2 < .93 * hull.volume:
+        return None  # un vaso o un cubierto pegado al plato no es su forma
+    c = np.array([x.min() + x.max(), z.min() + z.max()]) / 2
+    r, s = np.hypot(x - c[0], z - c[1]), (np.mod(np.arctan2(z - c[1], x - c[0]), 2 * np.pi) * sectores / (2 * np.pi)).astype(int) % sectores
+    ext = np.array([r[s == i].max() if (s == i).any() else np.nan for i in range(sectores)])
+    if np.isnan(ext).any():
+        return None
+    ext = ndimage.median_filter(ext, 3, mode="wrap")
+    if ext.max() < 1.15 * ext.min():
+        return None
+    return centro + c, 1.03 * np.maximum(ext, ndimage.maximum_filter1d(ext, 3, mode="wrap") * .985) + 1.5 * celda
+
+
+def como_redondo(a, xz):
+    """Factor que lleva la silueta del plato a un círculo de radio a["radio"]. 1 si ya es redondo."""
+    if "contorno" not in a:
+        return np.ones(len(xz))
+    from reparar_plato import por_angulo
+    return a["radio"] / por_angulo(np.asarray(a["contorno"]), np.arctan2(xz[:, 1], xz[:, 0]))
+
+
 def en_marco(a, v):
     M = np.array(a["M"])
     return v @ M[:3, :3].T + M[:3, 3]
@@ -592,10 +656,11 @@ def caras_del_plato(mesh, a, minimo=0.03, colores=None):
     """Máscara de caras del plato: dentro del círculo, por encima de la mesa y sin restos sueltos."""
     v = en_marco(a, mesh.vertices)
     caras = mesh.faces
-    horiz = np.linalg.norm(v[:, [0, 2]], axis=1)
+    k = como_redondo(a, v[:, [0, 2]])
+    horiz = np.linalg.norm(v[:, [0, 2]], axis=1) * k
     y = v[:, 1]
     u = a["umbral"]
-    radio = radio_sin_mesa(v, a["radio"], u)
+    radio = radio_sin_mesa(v * np.c_[k, np.ones(len(k)), k], a["radio"], u)
     if radio < a["radio"]:
         log(f"franja de mesa descartada: {1-radio/a['radio']:.1%} del radio")
     dentro = (horiz[caras] <= radio).all(axis=1)
@@ -639,13 +704,13 @@ def resumen(mesh):
 
 
 def completar_plato(p, a, n_anillos=32, n_sectores=72):
-    """El plato es redondo: en cada anillo alrededor del centro tiene casi la misma altura. Donde la
+    """En cada anillo paralelo a su borde el plato tiene casi la misma altura. Donde la
     fotogrametría no sacó puntos (zonas blancas o brillantes del plato, o sin fotos), se añaden puntos
     a la altura de ese anillo para que la superficie salga completa. Devuelve (puntos nuevos en el
     marco del plato, índices de los puntos vecinos de los que copiar color)."""
     R = a["radio"] * 0.97
     u = a["umbral"]
-    r = np.linalg.norm(p[:, [0, 2]], axis=1)
+    r = np.linalg.norm(p[:, [0, 2]], axis=1) * como_redondo(a, p[:, [0, 2]])
     th = np.arctan2(p[:, 2], p[:, 0])
     sel = (r < R) & (p[:, 1] > u * 0.5) & (p[:, 1] < a["radio"])
     ri = np.minimum((r[sel] / R * n_anillos).astype(int), n_anillos - 1)
@@ -673,7 +738,9 @@ def completar_plato(p, a, n_anillos=32, n_sectores=72):
             nuevos.append(np.c_[rr * np.cos(tt), np.full(densidad, altura), rr * np.sin(tt)])
     if not nuevos:
         return np.empty((0, 3))
-    return np.vstack(nuevos)
+    nuevos = np.vstack(nuevos)
+    nuevos[:, [0, 2]] /= como_redondo(a, nuevos[:, [0, 2]])[:, None]
+    return nuevos
 
 
 def malla_botella(a):
@@ -692,7 +759,7 @@ def modo_puntos(entrada, salida, camaras, ruta_analisis, botella=None, fotos=Non
     a = buscar_tapete(camaras, fotos, escala)[0] if botella is None else None
     if a:
         p = en_marco(a, xyz)
-        quedan = (np.hypot(p[:, 0], p[:, 2]) <= a["radio"] * 1.02) & (p[:, 1] > -.006) & (p[:, 1] < .45)
+        quedan = (np.abs(p[:, 0]) <= a["diag"] / 2 * 1.02) & (np.abs(p[:, 2]) <= a["radio"] * 1.02) & (p[:, 1] > -.006) & (p[:, 1] < .45)
         escribir_ply_puntos(salida, props, vert[quedan])
         Path(ruta_analisis).write_text(json.dumps(a), encoding="utf-8")
         return
@@ -703,7 +770,7 @@ def modo_puntos(entrada, salida, camaras, ruta_analisis, botella=None, fotos=Non
         Path(ruta_analisis).write_text(json.dumps(a), encoding="utf-8")
         return
     p = en_marco(a, xyz)
-    horiz = np.linalg.norm(p[:, [0, 2]], axis=1)
+    horiz = np.linalg.norm(p[:, [0, 2]], axis=1) * como_redondo(a, p[:, [0, 2]])
     # El plato y un anillo de mesa alrededor (para que la base de la superficie quede bien asentada).
     quedan = (horiz <= a["radio"] * 1.25) & (p[:, 1] > -4 * a["umbral"]) & (p[:, 1] < a["radio"] * 2.5)
     plato = vert[quedan]
@@ -791,36 +858,55 @@ def buscar_tapete(camaras, fotos, escala):
     return a, cams
 
 
+def piezas_del_plato(v, f, a):
+    """Lo que hay sobre el papel. Se busca en el círculo central y, si el plato es más largo, en toda la hoja."""
+    # Mínimo sobre el papel: 2 mm bastan (el papel queda en 0 con décimas de error).
+    f = f[(v[f, 1].max(1) > .002) & (v[f, 1].min(1) > -.003) & (v[f, 1].max(1) < .45)]
+    centro = (np.hypot(v[:, 0], v[:, 2])[f] < a["radio"]).all(1)
+    margen = np.minimum(a["diag"] / 2 - np.abs(v[:, 0]), a["radio"] - np.abs(v[:, 2]))[f].min(1)
+    hoja = f[margen > .002]
+
+    def piezas(caras):
+        sub = trimesh.Trimesh(v, caras, process=False)
+        return trimesh.graph.connected_components(sub.face_adjacency, nodes=np.arange(len(caras)), min_len=1), sub.area_faces
+
+    if (~centro[margen > .002]).any():
+        grupos, areas = piezas(hoja)
+        plato = max(grupos, key=lambda p: areas[p].sum(), default=[])
+        if len(plato) and areas[plato][~centro[margen > .002][plato]].sum() > .01 * areas[plato].sum():
+            m = margen[margen > .002][plato] < .006
+            if m.any() and np.ptp(v[hoja[plato][m]].reshape(-1, 3)[:, [0, 2]], axis=0).max() > .03:
+                raise RuntimeError("El plato se sale del tapete. Céntralo con el lado largo a lo largo del papel o usa el tapete A2, y repite el escaneo.")
+            return hoja[plato]
+    f = f[centro]
+    grupos, areas = piezas(f)
+    total = float(areas.sum())
+    if len(f) < 500 or total < .002:
+        raise RuntimeError("No se ve ningún plato sobre el tapete. Colócalo en el centro y repite el escaneo.")
+    return f[np.concatenate([p for p in grupos if areas[p].sum() >= .02 * total])]
+
+
 def plato_medido(mesh, a, cams, biblioteca=None, ruta_oculto=None):
     """Con la mesa exacta en y = 0: recorta sin adivinar, mide la vajilla y rehace su borde.
     Trabaja en metros y devuelve la malla en las coordenadas de la escena, lista para texturizar."""
-    from reparar_plato import contorno_exacto, rehacer_vajilla
+    from reparar_plato import contorno_exacto, medidas, rehacer_vajilla
     M = np.array(a["M"])
     Minv = np.linalg.inv(M)
     v = en_marco(a, mesh.vertices)
     f = np.asarray(mesh.faces)
-    r = np.hypot(v[:, 0], v[:, 2])
-    # Mínimo sobre el papel: 2 mm bastan (el papel queda en 0 con décimas de error).
-    f = f[(r[f] < a["radio"]).all(1) & (v[f, 1].max(1) > .002) & (v[f, 1].min(1) > -.003) & (v[f, 1].max(1) < .45)]
-    sub = trimesh.Trimesh(v, f, process=False)
-    piezas = trimesh.graph.connected_components(sub.face_adjacency, nodes=np.arange(len(f)), min_len=1)
-    areas = sub.area_faces
-    total = float(areas.sum())
-    if len(f) < 500 or total < .002:
-        raise RuntimeError("No se ve ningún plato sobre el tapete. Colócalo en el centro y repite el escaneo.")
-    piezas = [p for p in piezas if areas[p].sum() >= .02 * total]
-    f = f[np.concatenate(piezas)]
+    f = piezas_del_plato(v, f, a)
     pts, _ = trimesh.sample.sample_surface(trimesh.Trimesh(v, f, process=False), 400000, seed=5)
-    vajilla = contorno_exacto(np.asarray(pts), a["radio"])
+    vajilla = contorno_exacto(np.asarray(pts), float(np.hypot(a["diag"] / 2, a["radio"])))
     direcciones = None
     if cams:
         C = np.array([c["C"] for c in cams]) @ M[:3, :3].T + M[:3, 3]
         direcciones = C / np.linalg.norm(C, axis=1, keepdims=True)
     hecho = None
     if vajilla:
-        ancho = 200 * vajilla["ajuste"][2:4]
+        ancho = 100 * np.array(medidas(vajilla["ajuste"]))
         conocida = next((p for p in (biblioteca or []) if p.get("widthCm") and abs(p["widthCm"] - ancho.max()) < .5
-                         and abs(p["depthCm"] - ancho.min()) < .5 and abs(p["heightCm"] - 100 * vajilla["alto"]) < .5), None)
+                         and abs(p["depthCm"] - ancho.min()) < .5 and abs(p["heightCm"] - 100 * vajilla["alto"]) < .5
+                         and abs((p.get("n") or 2.) - vajilla["ajuste"][5]) < 1.2), None)
         if conocida:
             log(f"vajilla conocida: {conocida.get('name') or 'sin nombre'}")
         hecho = rehacer_vajilla(v, f, vajilla, direcciones, conocida)
@@ -854,7 +940,7 @@ def final_medido(mesh, uv, textura, salida, a, camaras, fotos):
     """Con tapete: tamaño real sin ajustes posteriores, base en la mesa y parte no vista del tono de la vajilla."""
     from PIL import Image
     from calidad_3d import ceramica
-    from reparar_plato import coordenadas_borde
+    from reparar_plato import coordenadas_anillo
     M = np.array(a["M"])
     T = np.eye(4)
     T[[0, 2], 3] = -np.array(a["centro"])
@@ -865,7 +951,7 @@ def final_medido(mesh, uv, textura, salida, a, camaras, fotos):
         o = np.load(a["oculto"])
         q = np.array(a["ajuste"])
         q[:2] = 0
-        rad = coordenadas_borde(np.asarray(mesh.vertices)[:, [0, 2]], q)[mesh.faces]
+        rad = coordenadas_anillo(np.asarray(mesh.vertices)[:, [0, 2]], q)[mesh.faces]
         tono = ceramica(img, uv.reshape(-1, 2), rad.reshape(-1))
         tono = np.array([225, 222, 216], np.uint8) if tono is None else tono
         soporte = (o["v"] + [T[0, 3], 0, T[2, 3]], o["f"], tono)

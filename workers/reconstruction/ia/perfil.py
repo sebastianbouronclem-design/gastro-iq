@@ -8,6 +8,11 @@ def contorno(v, borde, radio):
     for k, (i, j) in enumerate(borde):
         grupos.setdefault(i, []).append(k)
         grupos.setdefault(j, []).append(k)
+    # Hasta dónde llega la malla en cada dirección: en un plato alargado el borde queda cerca del centro por dos lados.
+    giro = lambda x, z: (np.mod(np.arctan2(z, x), 2*np.pi) * 24 / (2*np.pi)).astype(int) % 24
+    alcance = np.zeros(24)
+    np.maximum.at(alcance, giro(v[:, 0], v[:, 2]), np.hypot(v[:, 0], v[:, 2]))
+    alcance = np.minimum(np.where(alcance > 0, alcance, radio), radio)
     vistos = set()
     candidatos = []
     for inicio in grupos:
@@ -29,8 +34,9 @@ def contorno(v, borde, radio):
         r = np.hypot(x, z)
         ang = np.sort(np.arctan2(z, x))
         gap = np.diff(np.r_[ang, ang[0] + 2*np.pi]).max()
-        if gap < np.pi/4 and np.median(r) >= .72*radio and r.min() > .58*radio:
-            candidatos.append((np.median(r), sorted(aristas)))
+        q = r / alcance[giro(x, z)]
+        if gap < np.pi/4 and np.median(q) >= .72 and q.min() > .58:
+            candidatos.append((np.median(q), sorted(aristas)))
     if not candidatos:
         return borde[:0]
     return borde[max(candidatos, key=lambda a: a[0])[1]]
