@@ -4,8 +4,8 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import sharp from 'sharp';
 import { createApp } from '../server.mjs';
-import { closeDb, q } from '../lib/db.mjs';
-import { codeAt, checkCode, base32 } from '../lib/totp.mjs';
+import { closeDb, q } from '../lib/base/db.mjs';
+import { codeAt, checkCode, base32 } from '../lib/acceso/dos-pasos.mjs';
 
 const glb = await readFile(new URL('../../carta-lab/models/postre.glb', import.meta.url));
 const J = { 'Content-Type': 'application/json' };

@@ -25,8 +25,9 @@ tools/
   make-placeholders.py Genera los 5 modelos provisionales
   qr.mjs               Genera el QR de la carta o de una mesa
 apps/server/           Servidor de laboratorio (Node + Express + PostgreSQL)
-  server.mjs           Carta pública, panel, API y archivos (/media)
-  lib/                 Base de datos, subida de fotos y modelos, sesión, medición
+  app.mjs, server.mjs  Montaje de la aplicación, arranque y apagado
+  rutas/               Qué se puede pedir y con qué permiso
+  lib/                 Las reglas, por áreas: base, acceso, carta, modelos3d, servicio
   public/panel/        Panel del restaurante: platos, fotos, modelos 3D, estadísticas, QR
   test/                Pruebas de la API (PGlite en memoria)
 workers/reconstruction/ Motor 3D local (Node + Meshroom) para el ordenador del propietario
@@ -36,6 +37,7 @@ notebooks/
   triposr_colab.ipynb  Modelo 3D desde una foto con TripoSR en Google Colab (gratis)
 docs/
   PROJECT_STATUS.md    Estado de la fase y próximos pasos
+  ARQUITECTURA.md      Mapa del servidor, permisos, datos guardados y límites
   ACCESO.md            Acceso con Google, envíos, avisos y copias de seguridad (y cómo restaurarlas)
   3D_ENGINE.md         Vías de captura, guía de escaneo y tabla comparativa
 .github/workflows/     Pruebas en cada cambio y publicación en GitHub Pages
@@ -43,7 +45,7 @@ docs/
 
 ## Probar en local
 
-Necesitas Node 20+ y Python 3.
+Necesitas Node 22+ y Python 3.
 
 ```bash
 cd apps/carta-lab
@@ -77,7 +79,7 @@ cd apps/server && DATABASE_URL="postgres://…" PUBLIC_URL=https://gastro-iq.onr
 
 Después se puede cambiar en *Panel → Ajustes y QR*. Alternativa: fijarla con la variable `ADMIN_PASSWORD` en el servidor (tiene prioridad).
 
-Variables de entorno: `DATABASE_URL` (Neon), `SESSION_SECRET` (secreto aleatorio), `PUBLIC_URL` (opcional, para los QR), `ADMIN_PASSWORD` (opcional), `GOOGLE_CLIENT_ID` (opcional: activa el acceso con Google; ver [`docs/ACCESO.md`](docs/ACCESO.md)).
+Variables de entorno: `DATABASE_URL` (Neon), `SESSION_SECRET` (secreto aleatorio), `PUBLIC_URL` (opcional, para los QR), `ADMIN_PASSWORD` (opcional), `GOOGLE_CLIENT_ID` (opcional: activa el acceso con Google; ver [`docs/ACCESO.md`](docs/ACCESO.md)), `DB_MAX_MB` (opcional: tamaño máximo de la base de datos si no es Neon).
 
 Al subir un modelo se exige la medida real (diámetro o lado mayor, en cm): el servidor lo orienta, lo escala a tamaño real, lo apoya en el suelo y lo optimiza (texturas WebP, máximo 8 MB). Las fotos se reducen a 1200 px en WebP y se les quitan los metadatos (GPS incluido).
 

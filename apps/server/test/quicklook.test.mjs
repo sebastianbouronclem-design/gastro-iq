@@ -4,7 +4,8 @@ import { Document, NodeIO } from '@gltf-transform/core';
 import { unzipSync } from 'fflate';
 import express from 'express';
 import sharp from 'sharp';
-import {quickLook, quickRoute} from '../lib/quicklook.mjs';
+import { quickLook } from '../lib/modelos3d/usdz.mjs';
+import { quickRoute } from '../lib/carta/entrega.mjs';
 
 async function fixture(){
   const d=new Document(),b=d.createBuffer();
@@ -39,7 +40,7 @@ test('USDZ sin compresión, alineación, escala, textura y rugosidad',async()=>{
 test('Quick Look admite HEAD y lecturas parciales sin reconstruir el modelo',async t=>{
   let hits=0;
   const bytes=await fixture();
-  const server=express().get('/quick/:id.usdz',quickRoute(async()=>{hits++;return {bytes}})).listen(0);
+  const server=express().get('/quick/:id.usdz',quickRoute(async()=>{hits++;return {bytes}},quickLook)).listen(0);
   t.after(()=>server.close());
   const url='http://127.0.0.1:'+server.address().port+'/quick/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa.usdz';
   const r=await fetch(url,{method:'HEAD'});

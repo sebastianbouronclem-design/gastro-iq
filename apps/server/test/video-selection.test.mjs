@@ -49,8 +49,9 @@ test('sin brújula selecciona por tiempo y rechaza duplicados incluso con cambio
 
 test('72 fotogramas por tandas llegan ordenados a la cola de fotogrametría', async () => {
   const { createApp } = await import('../server.mjs');
-  const { closeDb, q } = await import('../lib/db.mjs');
-  const { createWorkerToken, heartbeat, startCapture, addCaptureFrames, finishCapture } = await import('../lib/worker.mjs');
+  const { closeDb, q } = await import('../lib/base/db.mjs');
+  const { createWorkerToken, heartbeat } = await import('../lib/modelos3d/motor.mjs');
+  const { startCapture, addCaptureFrames, finishCapture } = await import('../lib/modelos3d/captura.mjs');
   const { default: sharp } = await import('sharp');
   await createApp({ DATABASE_URL:'pglite:memory', ADMIN_PASSWORD:'test', SESSION_SECRET:'test' });
   try {
@@ -89,8 +90,8 @@ test('72 fotogramas por tandas llegan ordenados a la cola de fotogrametría', as
 
 test('botella exige medidas y motor compatible y entrega altura y diámetro sin heredar el plato', async () => {
   const {createApp} = await import('../server.mjs');
-  const {closeDb,q} = await import('../lib/db.mjs');
-  const w = await import('../lib/worker.mjs');
+  const {closeDb,q} = await import('../lib/base/db.mjs');
+  const w = { ...await import('../lib/modelos3d/motor.mjs'), ...await import('../lib/modelos3d/captura.mjs'), ...await import('../lib/modelos3d/trabajos.mjs') };
   const {default:sharp} = await import('sharp');
   await createApp({DATABASE_URL:'pglite:memory', ADMIN_PASSWORD:'test', SESSION_SECRET:'test'});
   try {
@@ -129,8 +130,8 @@ test('negocia el máximo sin perder la resolución original y descarta candidata
 
 test('la cola y el ZIP conservan 4K, orientación, orden y tamaño de fuentes pequeñas',async()=>{
   const {createApp}=await import('../server.mjs');
-  const {closeDb,q}=await import('../lib/db.mjs');
-  const w=await import('../lib/worker.mjs');
+  const {closeDb,q}=await import('../lib/base/db.mjs');
+  const w = { ...await import('../lib/modelos3d/motor.mjs'), ...await import('../lib/modelos3d/captura.mjs'), ...await import('../lib/modelos3d/trabajos.mjs') };
   const {unzipSync}=await import('fflate');
   const {default:sharp}=await import('sharp');
   await createApp({DATABASE_URL:'pglite:memory', ADMIN_PASSWORD:'test', SESSION_SECRET:'test'});
@@ -155,7 +156,7 @@ test('la cola y el ZIP conservan 4K, orientación, orden y tamaño de fuentes pe
   }finally{await closeDb();}
 });
 
-import {diagnostico,regionGuia,suficiente} from '../public/panel/video-selection.mjs';
+import { diagnostico, regionGuia, suficiente } from '../public/panel/video-selection.mjs';
 test('retículo dentro del vídeo en ambas orientaciones',()=>{
   for(const [w,h] of [[3840,2160],[1080,1920]])for(const [vw,vh] of [[390,844],[844,390]])for(const bottle of [true,false]){
     const [x,y,a,b]=regionGuia(w,h,vw,vh,bottle);
@@ -182,7 +183,7 @@ test('la vía rápida exige una vista distinta, nítida y sin alertas',()=>{
   f[1].alert='Evita reflejos';
   assert.ok(!suficiente(f,h));
 });
-import {rumbo} from '../public/panel/video-selection.mjs';
+import { rumbo } from '../public/panel/video-selection.mjs';
 test('ruta más corta, cruce por cero y ausencia de brújula',()=>{
   assert.deepEqual(rumbo([1,1,1,0],0),{destino:3,grados:90,sentido:'antihorario'});
   assert.equal(rumbo([0,1,1,1],3).destino,0);

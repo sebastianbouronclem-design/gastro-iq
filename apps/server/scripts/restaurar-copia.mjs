@@ -4,8 +4,8 @@
 // Con el mismo SESSION_SECRET de Render se conservan las contraseñas. Con otro, cada persona entra con Google o con un enlace nuevo.
 import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { closeDb } from '../lib/db.mjs';
-import { restoreInto } from '../lib/copia.mjs';
+import { closeDb } from '../lib/base/db.mjs';
+import { restoreInto } from '../lib/servicio/copia.mjs';
 
 const [dir, day] = process.argv.slice(2);
 if (!dir || !process.env.DATABASE_URL) { console.error('Uso: DATABASE_URL=… SESSION_SECRET=… node scripts/restaurar-copia.mjs <carpeta de copias> [AAAA-MM-DD]'); process.exit(1); }

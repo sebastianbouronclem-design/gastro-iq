@@ -8,8 +8,8 @@ import { tmpdir } from 'node:os';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import sharp from 'sharp';
 import { createApp } from '../server.mjs';
-import { closeDb, q } from '../lib/db.mjs';
-import { restoreInto } from '../lib/copia.mjs';
+import { closeDb, q } from '../lib/base/db.mjs';
+import { restoreInto } from '../lib/servicio/copia.mjs';
 
 const SECRET = 'solo-pruebas'; const S = '/r/sol';
 // En GitHub Actions y en local se repite contra PostgreSQL real: PG_TEST_URL apunta a un servidor de usar y tirar.
@@ -83,10 +83,10 @@ test('no restaura sobre una base con datos ni una copia cortada', async () => {
   await assert.rejects(restoreInto(url, { source: gzipSync(short.map((l) => JSON.stringify(l)).join('\n')), secret: SECRET, load: () => null }), /incompleta en/);
   assert.equal((await q('SELECT count(*)::int n FROM public.dishes'))[0].n, 0, 'sigue vacía');
 });
-const restoreIntoHere = async (source) => { const { restoreBackup } = await import('../lib/copia.mjs'); return restoreBackup({ source, secret: SECRET, load: () => null }); };
+const restoreIntoHere = async (source) => { const { restoreBackup } = await import('../lib/servicio/copia.mjs'); return restoreBackup({ source, secret: SECRET, load: () => null }); };
 
 test('restaurada en otra base: mismas cartas, fotos, cuentas y estadísticas, y se puede seguir trabajando', async () => {
-  const r = await (await import('../lib/copia.mjs')).restoreBackup({ source: copy, secret: SECRET, load: (s) => files.get(s) });
+  const r = await (await import('../lib/servicio/copia.mjs')).restoreBackup({ source: copy, secret: SECRET, load: (s) => files.get(s) });
   assert.deepEqual([r.locales, r.archivos, r.faltan.length, r.accesos], [2, files.size, 0, true]);
   await closeDb(); await start(second); // como un servidor nuevo que arranca con la base restaurada
   const again = await Promise.all(['', '/r/sol', '/r/luna'].map(async (p) => (await ok(call(`${p}/menu.json`))).json()));

@@ -8,7 +8,7 @@ const falla = (status, message = `HTTP ${status}`) => Object.assign(new Error(me
 const hasta = async (fn, ms = 3000) => { const t = Date.now(); while (!fn()) { if (Date.now() - t > ms) assert.fail('no llegó: ' + fn); await new Promise((r) => setTimeout(r, 3)); } };
 /** Móvil: el disco sobrevive a cerrar la pestaña. */
 const disco = () => ({ ...almacenMemoria(), dura: true });
-/** Servidor con las mismas reglas que lib/worker.mjs. */
+/** Servidor con las mismas reglas que lib/modelos3d/captura.mjs. */
 function servidor() {
   const s = { capturas: new Map(), n: 0, red: true, pedidas: 0, terminadas: [], antes: null };
   const pasa = (op) => { if (!s.red) throw falla(0, 'offline'); s.antes?.(op); };

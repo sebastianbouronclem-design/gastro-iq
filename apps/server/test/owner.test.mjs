@@ -3,8 +3,8 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createApp } from '../server.mjs';
-import { closeDb, setSetting, getSetting } from '../lib/db.mjs';
-import { createSetupCode, hashPassword } from '../lib/auth.mjs';
+import { closeDb, setSetting, getSetting } from '../lib/base/db.mjs';
+import { createSetupCode, hashPassword } from '../lib/acceso/cuentas.mjs';
 
 let server; let base;
 before(async () => {
@@ -76,7 +76,7 @@ test('el propietario invita a alguien del equipo con un enlace que esa persona u
   assert.match(anaLink, /^https:\/\/carta\.example\/panel\/#invitacion=[\w-]{20,}$/);
   assert.equal((await owner.call('/api/admin/users', { method: 'POST', body: { email: 'ANA@casa.es' } })).status, 409, 'correo repetido');
   const code = anaLink.split('=')[1];
-  assert.deepEqual(await json(await ana.call(`/api/admin/invite?code=${code}`)), { email: 'ana@casa.es', name: 'Ana' });
+  assert.deepEqual(await json(await ana.call('/api/admin/invite/ver', { method: 'POST', body: { code } })), { email: 'ana@casa.es', name: 'Ana' });
   assert.equal((await ana.call('/api/admin/login', { method: 'POST', body: { email: 'ana@casa.es', password: 'cualquiera1' } })).status, 401, 'sin activar no entra');
   const ok = await ana.call('/api/admin/invite', { method: 'POST', body: { code, password: 'ana-clave-123' } });
   assert.equal(ok.status, 200);

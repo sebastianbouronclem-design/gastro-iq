@@ -16,7 +16,7 @@ after(() => closeAll());
 test('fotos, modelos y capturas llegan byte a byte desde PostgreSQL, en la raíz y en un local', { skip: !url && 'sin PG_TEST_URL' }, async () => {
   await rm(join(tmpdir(), 'giq-archivos'), { recursive: true, force: true });
   const { createApp } = await import('../server.mjs');
-  const { closeDb, q, inRestaurant } = await import('../lib/db.mjs');
+  const { closeDb, q, inRestaurant } = await import('../lib/base/db.mjs');
   const server = (await createApp({ DATABASE_URL: url, SESSION_SECRET: 'x', ADMIN_PASSWORD: 'clave-raiz-1', SUPERADMIN_USER_ID: '1' })).listen(0);
   closeAll = async () => { server.close(); server.closeAllConnections(); await closeDb(); };
   const base = `http://127.0.0.1:${server.address().port}`;

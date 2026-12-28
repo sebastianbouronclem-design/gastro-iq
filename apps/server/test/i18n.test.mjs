@@ -3,7 +3,7 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { createApp } from '../server.mjs';
-import { closeDb } from '../lib/db.mjs';
+import { closeDb } from '../lib/base/db.mjs';
 
 let mock; let mockBase; let server; let base; let cookie = ''; let quota = false; let calls = 0;
 before(async () => {

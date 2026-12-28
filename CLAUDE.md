@@ -4,7 +4,7 @@ Lee esto antes de tocar el repositorio.
 
 1. El plan maestro es *Gastro IQ — Master Development Plan v2.1*. El estado real está en `docs/PROJECT_STATUS.md`: léelo al empezar y actualízalo al terminar cada bloque.
 2. Fase actual: **0 — Laboratorio 3D y AR**. El propietario autorizó el 23-12-2026 el piloto multirrestaurante en apps/server con superadministración, cuentas por invitación, permisos y diseño independiente. Conserva el restaurante original en la raíz. Cada local nuevo usa /r/<slug>/ y un esquema PostgreSQL independiente. Prueba el aislamiento con dos locales antes de integrar cambios de acceso.
-3. Presupuesto de servicios: 0 €. No actives nada que pueda generar cargos. KIRI Engine (escaneo 3D, `apps/server/lib/kiri.mjs`) está integrado con los créditos gratuitos de alta y un límite mensual; comprar créditos (mínimo 500 créditos = 500 USD según su web) requiere autorización expresa del propietario.
+3. Presupuesto de servicios: 0 €. No actives nada que pueda generar cargos. KIRI Engine (escaneo 3D, `apps/server/lib/modelos3d/kiri.mjs`) está integrado con los créditos gratuitos de alta y un límite mensual; comprar créditos (mínimo 500 créditos = 500 USD según su web) requiere autorización expresa del propietario.
 4. Antes de añadir una herramienta, revisa su licencia y la de sus dependencias. Las fuentes de la carta se alojan en `apps/carta-lab/fonts` (licencia OFL); no cargues fuentes ni recursos desde Google u otros terceros. Excluidas para uso comercial: TRELLIS / TRELLIS.2 (dependencias NVIDIA no comerciales) y Hunyuan3D (licencia excluye la UE).
 5. Modelos 3D: GLB en metros, +Y arriba, base en y = 0, centrados en planta, < 5 MB. Prepáralos siempre con `tools/prepare-model.mjs` y la medida real.
 6. La carta (`apps/carta-lab`) no tiene build: HTML, CSS y JS de módulos. Inserta texto con `textContent`, nunca `innerHTML`.
@@ -18,5 +18,7 @@ Lee esto antes de tocar el repositorio.
 14. El código nuevo del motor va dentro de los 13 archivos de `actualizaciones.mjs`: los ordenadores ya instalados rechazan un paquete con otros archivos. Tras cambiarlo: subir `VERSION`, `node generar-version.mjs` y llevar el commit a la rama `motor-estable`, que actualiza la laptop del propietario.
 15. Ningún HTML público puede llevar JavaScript incrustado: la política de seguridad (CSP) lo bloquea.
 16. Acceso (28-12-2026): Google y contraseña, **solo por invitación** y sin cargar código de Google en nuestras páginas. No hay secretos de Google. El comensal nunca se registra. Ver `docs/ACCESO.md`.
-17. Toda tabla nueva entra sola en la copia de seguridad (`lib/copia.mjs`). Si guarda secretos o archivos temporales, decláralo allí. `test/copia.test.mjs` tiene que seguir restaurando todo.
+17. Toda tabla nueva entra sola en la copia de seguridad (`lib/servicio/copia.mjs`). Si guarda secretos o archivos temporales, decláralo allí. `test/copia.test.mjs` tiene que seguir restaurando todo.
 18. Un aviso o una copia nunca pueden hacer fallar ni retrasar la operación principal.
+19. Servidor: el mapa está en `docs/ARQUITECTURA.md`. `rutas/` decide quién puede; `lib/` contiene las reglas. Lo que escriba en la base de datos fuera del panel o del motor llama a `changed()`, o la carta tardará en enterarse. Preparar modelos 3D va siempre en `lib/modelos3d/taller.mjs`, nunca en el hilo que atiende a los clientes.
+20. Toda ruta nueva de `/api/admin` tiene que pasar `test/seguridad.test.mjs`. Un dato personal nuevo se añade a la tabla de `docs/ARQUITECTURA.md`, a `privacidad.html` y, si caduca, a `lib/servicio/limpieza.mjs`.

@@ -31,6 +31,8 @@ jobs:
         working-directory: apps/server
         env:
           PG_TEST_URL: postgres://postgres@127.0.0.1:5432/postgres
+      - name: Dependencias sin fallos de seguridad conocidos
+        run: npm audit --omit=dev --audit-level=high --prefix apps/server && npm audit --omit=dev --audit-level=high --prefix workers/reconstruction
       - name: Motor y visor
         run: npm ci && node --test *.test.mjs ../../apps/carta-lab/visor.test.mjs
         working-directory: workers/reconstruction
