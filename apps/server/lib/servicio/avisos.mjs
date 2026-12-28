@@ -90,7 +90,9 @@ function later(site, fn) {
 }
 export const settled = async () => { while (pending.size) await Promise.all(pending); };
 const panel = (site) => (site ? `/r/${site.slug}/panel/` : '/panel/');
-const everyone = (message) => { const site = restaurant() || null; later(site, async () => deliver(await q('SELECT * FROM push_subs'), { url: `${panel(site)}#platos`, ...message })); };
+// En la carta principal cada comercial recibe solo lo de sus platos.
+const everyone = (message, dishId = null) => { const site = restaurant() || null; later(site, async () => deliver(await q(`SELECT s.* FROM push_subs s JOIN users u ON u.id=s.user_id
+  WHERE $1 OR u.is_owner OR u.id=(SELECT created_by FROM dishes WHERE id=$2)`, [Boolean(site), dishId]), { url: `${panel(site)}#platos`, ...message })); };
 const administrator = (message) => { if (conf.admin) later(null, async () => deliver(await q('SELECT * FROM push_subs WHERE user_id=$1', [conf.admin]), { url: '/panel/', ...message })); };
 export const testNotice = async (user, endpoint) => {
   const n = await deliver(await q('SELECT * FROM push_subs WHERE user_id=$1 AND endpoint=$2', [user.id, String(endpoint || '')]), { title: 'Avisos activados', body: 'Te avisaremos aquí cuando un 3D esté listo o haya que repetirlo.', url: panel(restaurant()), tag: 'prueba' });

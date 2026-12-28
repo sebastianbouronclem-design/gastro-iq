@@ -79,7 +79,7 @@ export async function stats(days = 30) {
 }
 
 const FEEDBACK_FIELDS = {
-  local: 120, tipo: 40, platos: 40, interes: 2, platos_3d: 400, precio: 40, piloto: 10, comentarios: 1000, contacto: 160,
+  nombre: 80, local: 120, ciudad: 80, tipo: 40, platos: 40, interes: 2, platos_3d: 400, precio: 40, piloto: 10, comentarios: 1000, contacto: 160,
 };
 
 export async function saveFeedback(body) {

@@ -90,7 +90,7 @@ async function processFiles(files, f) {
   return out;
 }
 
-export async function createDish(body, files) {
+export async function createDish(body, files, author = null) {
   const f = parseDishFields(body);
   requireAllergens(f.published, f.allergensKnown);
   const i18n = parseTranslations(body, await enabledLanguages());
@@ -102,12 +102,12 @@ export async function createDish(body, files) {
       const { max } = await one('SELECT COALESCE(MAX(sort), 0) AS max FROM dishes WHERE category_id = $1', [categoryId]);
       await q(
         `INSERT INTO dishes (id, category_id, name, description, price_cents, ingredients, allergens, portion,
-           size_label, width_cm, depth_cm, height_cm, photo_id, model_id, model_status, published, featured, sort, allergens_known, i18n)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)`,
+           size_label, width_cm, depth_cm, height_cm, photo_id, model_id, model_status, published, featured, sort, allergens_known, i18n, created_by)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)`,
         [id, categoryId, f.name, f.description, f.priceCents, f.ingredients, f.allergens, f.portion,
           autoSizeLabel(f, up.model), f.widthCm ?? up.model?.widthCm ?? null, f.depthCm ?? up.model?.depthCm ?? null,
           f.heightCm ?? up.model?.heightCm ?? null, up.photoId ?? null, up.model?.id ?? null, f.modelStatus,
-          f.published, f.featured, Number(max) + 1, f.allergensKnown, JSON.stringify(i18n)],
+          f.published, f.featured, Number(max) + 1, f.allergensKnown, JSON.stringify(i18n), author],
       );
       await recordVersion(id,up.model);
       return { id, model: up.model ? summarizeModel(up.model) : null };
@@ -219,26 +219,33 @@ export function dishOut(d) {
   };
 }
 
-/** Lista para el panel: incluye ocultos y datos de los archivos. */
-export async function adminDishes() {
+/** Lista para el panel: incluye ocultos y datos de los archivos. Con `seller`, solo los platos de ese comercial. */
+export async function adminDishes(seller = null) {
   const rows = await q(
     `SELECT d.*, c.name AS category_name, pm.size_bytes AS photo_bytes, mm.size_bytes AS model_bytes,
-            s.status AS scan_status, s.error AS scan_error, s.engine AS scan_engine, s.id AS scan_id
+            s.status AS scan_status, s.error AS scan_error, s.engine AS scan_engine, s.id AS scan_id,
+            CASE WHEN u.is_owner THEN NULL ELSE COALESCE(NULLIF(u.name, ''), u.email) END AS author
        FROM dishes d
        JOIN categories c ON c.id = d.category_id
        LEFT JOIN media pm ON pm.id = d.photo_id
        LEFT JOIN media mm ON mm.id = d.model_id
+       LEFT JOIN users u ON u.id = d.created_by
        LEFT JOIN LATERAL (SELECT id, status, error, engine FROM scans WHERE dish_id = d.id ORDER BY id DESC LIMIT 1) s ON true
+      WHERE $1::bigint IS NULL OR d.created_by = $1
       ORDER BY c.sort, d.sort, d.name`,
+    [seller],
   );
   const categories = await q('SELECT id, name, i18n FROM categories ORDER BY sort, name');
   const { currency, locale } = await getSettings();
   return {
     categories, currency, locale,
+    // Un comercial enseña la demostración con sus platos, sin los de otros comerciales.
+    ...(seller && { demo: (await q('SELECT d.id FROM dishes d LEFT JOIN users u ON u.id = d.created_by WHERE d.published AND (u.id IS NULL OR u.is_owner)')).map((d) => d.id) }),
     allergenNames: ALLERGENS,
     dishes: rows.map((d) => ({
       ...dishOut(d),
       categoryName: d.category_name,
+      author: d.author,
       published: d.published,
       photoBytes: d.photo_bytes,
       modelBytes: d.model_bytes,

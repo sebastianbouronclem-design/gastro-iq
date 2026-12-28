@@ -190,7 +190,10 @@ test('página de privacidad: solo se enlaza con responsable, y solo la administr
   assert.equal((await call('/api/admin/restaurants/legal', owner, 'PUT', { name: 'X', contact: 'x@y.pe' })).status, 401, 'la sesión de un local no sirve en la raíz');
   assert.equal((await call(`${site}/api/admin/restaurants/legal`, owner, 'PUT', { name: 'X', contact: 'x@y.pe' })).status, 403);
   assert.equal((await call('/api/admin/restaurants/legal', root, 'PUT', { name: 'Gastro IQ', contact: 'no-es-correo' })).status, 400);
-  assert.equal((await call('/api/admin/restaurants/legal', root, 'PUT', { name: 'Gastro IQ', contact: 'hola@giq.pe' })).status, 200);
+  assert.equal((await call('/api/admin/restaurants/legal', root, 'PUT', { name: 'Gastro IQ', contact: 'hola@giq.pe' })).status, 400, 'sin domicilio no se publica');
+  assert.equal((await call('/api/admin/restaurants/legal', root, 'PUT', { name: 'Gastro IQ', contact: 'hola@giq.pe', address: 'Lima', whatsapp: '999' })).status, 400);
+  assert.equal((await call('/api/admin/restaurants/legal', root, 'PUT', { name: 'Gastro IQ', contact: 'hola@giq.pe', address: 'Lima', whatsapp: '+51 999 888-777', doc: '20123456789' })).status, 200);
+  assert.equal((await (await call('/api/legal')).json()).whatsapp, '51999888777');
   assert.equal((await (await call(`${site}/menu.json`)).json()).privacy, true);
   assert.equal((await (await call('/api/legal')).json()).contact, 'hola@giq.pe');
   assert.match(await (await call('/privacidad.html')).text(), /privacidad\.js/);

@@ -1,86 +1,88 @@
 <!DOCTYPE html>
-<html lang="es">
+<html lang="es-PE">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#ffffff">
-  <title>Gastro IQ para restaurantes</title>
+  <title>Gastro IQ · Carta digital en 3D para restaurantes en Perú</title>
+  <meta name="description" content="Tus clientes escanean el QR, ven tus platos en 3D y los ponen sobre su mesa antes de pedir. Sin descargar apps.">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Ccircle cx=%2216%22 cy=%2216%22 r=%2214%22 fill=%22%23a8482a%22/%3E%3C/svg%3E">
   <link rel="stylesheet" href="styles.css">
-  <style>
-    .lead { font-size: 18px; color: var(--muted); margin: 8px 0 18px; }
-    .cta-row { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 26px; }
-    .btn.ghost { background: transparent; color: var(--ink); border: 1px solid var(--line); }
-    .how { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; margin-bottom: 26px; }
-    .how .block b { display: block; font-size: 15px; margin-bottom: 4px; }
-    .how .block p { margin: 0; color: var(--muted); font-size: 15px; }
-    form { display: grid; gap: 14px; }
-    label.q { display: grid; gap: 6px; font-weight: 600; }
-    label.q small { font-weight: 400; color: var(--muted); }
-    input[type="text"], input[type="email"], select, textarea { font: inherit; font-size: 16px; padding: 10px 12px; border: 1px solid #cfcbc3; border-radius: 10px; width: 100%; background: #fff; color: var(--ink); }
-    textarea { min-height: 80px; }
-    .scale { display: flex; gap: 6px; flex-wrap: wrap; }
-    .scale label { flex: 1 1 48px; border: 1px solid var(--line); border-radius: 10px; text-align: center; padding: 10px 0; cursor: pointer; font-weight: 700; }
-    .scale input { position: absolute; opacity: 0; }
-    .scale label:has(input:checked) { background: var(--ink); color: #fff; border-color: var(--ink); }
-    .scale label:has(input:focus-visible) { outline: 3px solid var(--accent); outline-offset: 2px; }
-    .consent { display: flex; gap: 10px; align-items: flex-start; font-size: 14px; color: var(--muted); }
-    .consent input { width: 20px; height: 20px; margin-top: 2px; accent-color: var(--accent); }
-    .msg { padding: 12px 14px; border-radius: 12px; }
-    .msg.ok { background: #dff3e4; color: #145c2a; }
-    .msg.err { background: #fdecef; color: #8c0b20; }
-  </style>
+  <link rel="stylesheet" href="restaurantes.css">
 </head>
-<body>
-  <main class="wrap">
-    <header class="hero">
-      <h1>Que tus clientes vean el plato antes de pedirlo</h1>
-      <p class="lead">Gastro IQ convierte tu carta en una carta digital por QR donde cada plato se ve en 3D y, con el móvil, sobre la propia mesa a tamaño real. Sin app y sin registro para el cliente.</p>
-      <div class="cta-row">
-        <a class="btn" href="index.html">Ver la carta de demostración</a>
-        <a class="btn ghost" href="#cuestionario">Darnos tu opinión (2 min)</a>
+<body data-page="venta">
+  <header class="venta-top"><a class="marca" href="restaurantes.html">Gastro IQ</a><a class="btn btn-sm" href="#contacto">Lo quiero en mi local</a></header>
+  <main class="venta">
+    <section class="portada">
+      <div>
+        <h1>Tu cliente ve el plato antes de pedirlo</h1>
+        <p class="lead">Una carta digital con QR donde tus platos se ven en 3D y, desde el celular, sobre la propia mesa y a tamaño real. Sin descargar apps y sin registrarse.</p>
+        <div class="cta-row">
+          <a class="btn" href="#contacto">Lo quiero en mi local</a>
+          <a class="btn ghost" href="index.html?moneda=PEN">Ver la carta de ejemplo</a>
+        </div>
       </div>
-    </header>
-
-    <section class="how" aria-label="Cómo funciona">
-      <div class="block"><b>1. Escaneas el plato</b><p>Con el móvil y una app gratuita, o te lo hacemos nosotros en el piloto.</p></div>
-      <div class="block"><b>2. Lo subes a tu panel</b><p>Foto, precio, alérgenos y el modelo 3D. Se ajusta solo a su tamaño real.</p></div>
-      <div class="block"><b>3. El cliente escanea el QR</b><p>Abre la carta, gira el plato y lo ve en su mesa antes de pedir.</p></div>
-      <div class="block"><b>Y tú ves qué interesa</b><p>Qué platos se miran más y cuáles se quieren ver en la mesa.</p></div>
+      <figure class="muestra">
+        <div id="muestra" class="viewer-box"></div>
+        <figcaption id="muestra-pie" class="small">Gíralo con el dedo.</figcaption>
+      </figure>
     </section>
 
-    <section id="cuestionario" class="block">
-      <h2>Cuestionario para restaurantes</h2>
-      <p class="small">Estamos preparando un piloto gratuito en Madrid. Tus respuestas nos ayudan a decidir qué construir.</p>
+    <section aria-labelledby="como">
+      <h2 id="como">Lo haces tú, con tu celular</h2>
+      <ol class="pasos">
+        <li><b>Imprime el tapete</b><p>Es una lámina con marcas que da el tamaño exacto del plato. La descargas desde tu panel.</p></li>
+        <li><b>Escanea el plato</b><p>Lo pones encima y das la vuelta con el celular. Las fotos se hacen solas y la pantalla te guía.</p></li>
+        <li><b>Revisa el 3D</b><p>Te avisamos cuando está listo. Si te gusta, lo apruebas y aparece en tu carta. Si no, lo repites.</p></li>
+        <li><b>Pon el QR en la mesa</b><p>Cambia platos y precios cuando quieras, sin volver a imprimirlo.</p></li>
+      </ol>
+    </section>
+
+    <section aria-labelledby="incluye">
+      <h2 id="incluye">Pensado para tu carta</h2>
+      <ul class="incluye">
+        <li><b>Precios en soles</b> con tu nota de IGV y recargo al consumo.</li>
+        <li><b>Turistas:</b> la carta se abre en el idioma de su celular, con hasta seis idiomas.</li>
+        <li><b>Alérgenos</b> a la vista, confirmados por ti antes de publicar cada plato.</li>
+        <li><b>Tus colores, tu letra y tu logo,</b> no los nuestros.</li>
+        <li><b>Qué interesa más:</b> cuántas veces se abre la carta, qué platos se miran y desde qué mesa.</li>
+        <li><b>Tu equipo</b> entra con su propia cuenta y tú decides quién puede cambiar los ajustes.</li>
+      </ul>
+    </section>
+
+    <section aria-labelledby="dudas">
+      <h2 id="dudas">Preguntas frecuentes</h2>
+      <details><summary>¿Cuánto cuesta?</summary><p>Estamos sumando a los primeros restaurantes en Perú. Cuéntanos cuántos platos tienes y te decimos el precio antes de empezar, sin compromiso.</p></details>
+      <details><summary>¿Necesito algún equipo especial?</summary><p>No. Un celular con buena cámara y el tapete impreso en papel, en tamaño A2 o A3.</p></details>
+      <details><summary>¿Cuánto demora cada plato?</summary><p>El escaneo toma unos minutos. El modelo 3D no es instantáneo: se procesa aparte y puede tardar varias horas. Te avisamos cuando está listo.</p></details>
+      <details><summary>¿Funciona en todos los celulares?</summary><p>La carta y el 3D se abren en el navegador. Para ver el plato sobre la mesa hace falta un celular compatible con realidad aumentada. En los demás, el cliente ve la foto y el 3D en pantalla.</p></details>
+      <details><summary>¿Todos los platos salen bien en 3D?</summary><p>No todos. Van mejor los platos con forma y textura. Los líquidos transparentes, el vidrio y lo muy brillante son difíciles, y en esos casos te recomendamos dejar la foto.</p></details>
+    </section>
+
+    <section id="contacto" class="block contacto" aria-labelledby="contacto-titulo">
+      <h2 id="contacto-titulo">Cuéntanos de tu local</h2>
+      <p class="small">Te escribimos para enseñarte cómo quedaría tu carta.</p>
+      <p id="whatsapp" hidden></p>
       <form id="form" novalidate>
-        <label class="q">Nombre del local <small>(opcional)</small><input type="text" name="local" maxlength="120"></label>
-        <label class="q">Tipo de negocio
-          <select name="tipo"><option value="">Elige una opción</option><option>Restaurante</option><option>Cafetería</option><option>Bar / tapas</option><option>Pastelería</option><option>Hotel</option><option>Otro</option></select></label>
-        <label class="q">¿Cuántos platos tiene tu carta?
-          <select name="platos"><option value="">Elige una opción</option><option>Menos de 20</option><option>20–50</option><option>50–100</option><option>Más de 100</option></select></label>
-        <fieldset class="q" style="border:0;padding:0;margin:0">
-          <legend style="font-weight:600;margin-bottom:6px">¿Te ayudaría que los clientes vean los platos en 3D antes de pedir? <small style="font-weight:400;color:var(--muted)">1 = nada · 5 = mucho</small></legend>
-          <div class="scale">
-            <label><input type="radio" name="interes" value="1">1</label><label><input type="radio" name="interes" value="2">2</label>
-            <label><input type="radio" name="interes" value="3">3</label><label><input type="radio" name="interes" value="4">4</label>
-            <label><input type="radio" name="interes" value="5">5</label>
-          </div>
-        </fieldset>
-        <label class="q">¿Qué platos te gustaría mostrar en 3D?<textarea name="platos_3d" maxlength="400" placeholder="Tus platos estrella, postres, raciones para compartir…"></textarea></label>
-        <label class="q">Si te convence, ¿cuánto pagarías al mes?
-          <select name="precio"><option value="">Elige una opción</option><option>Nada, solo gratis</option><option>Menos de 20 €</option><option>20–49 €</option><option>50–99 €</option><option>100 € o más</option></select></label>
-        <label class="q">¿Te interesa participar en el piloto gratuito?
-          <select name="piloto"><option value="">Elige una opción</option><option>Sí</option><option>Quizá</option><option>No</option></select></label>
-        <label class="q">Comentarios <small>(opcional)</small><textarea name="comentarios" maxlength="1000"></textarea></label>
-        <label class="q">Email o teléfono para contactarte <small>(opcional)</small><input type="text" name="contacto" maxlength="160" autocomplete="email"></label>
+        <label class="q">Tu nombre<input type="text" name="nombre" maxlength="80" autocomplete="name" required></label>
+        <label class="q">Nombre del local<input type="text" name="local" maxlength="120" autocomplete="organization" required></label>
+        <label class="q">WhatsApp o correo<input type="text" name="contacto" maxlength="160" required></label>
+        <label class="q"><span>Distrito o ciudad <small>(opcional)</small></span><input type="text" name="ciudad" maxlength="80" placeholder="Miraflores, Arequipa, Trujillo…"></label>
+        <label class="q"><span>Tipo de local <small>(opcional)</small></span>
+          <select name="tipo"><option value="">Elige una opción</option><option>Restaurante</option><option>Cevichería</option><option>Pollería</option><option>Chifa</option><option>Cafetería o pastelería</option><option>Bar</option><option>Hotel</option><option>Otro</option></select></label>
+        <label class="q"><span>¿Cuántos platos tiene tu carta? <small>(opcional)</small></span>
+          <select name="platos"><option value="">Elige una opción</option><option>Menos de 20</option><option>De 20 a 50</option><option>De 51 a 100</option><option>Más de 100</option></select></label>
+        <label class="q"><span>¿Cuánto te parecería razonable pagar al mes? <small>(opcional)</small></span>
+          <select name="precio"><option value="">Elige una opción</option><option>Menos de S/ 80</option><option>De S/ 80 a S/ 199</option><option>De S/ 200 a S/ 399</option><option>S/ 400 o más</option></select></label>
+        <label class="q"><span>¿Algo más? <small>(opcional)</small></span><textarea name="comentarios" maxlength="1000" placeholder="Los platos que más te gustaría mostrar, dudas…"></textarea></label>
         <label class="consent"><input type="checkbox" name="consentimiento" value="true">
-          <span>Acepto que Gastro IQ, proyecto en fase de pruebas, guarde estos datos solo para contactarme sobre el piloto. Puedo pedir que se borren en cualquier momento escribiendo a ese mismo contacto.</span></label>
+          <span>Acepto que Gastro IQ guarde estos datos para contactarme sobre el servicio. Más detalles y cómo borrarlos en <a href="privacidad.html">Privacidad</a>.</span></label>
         <div id="msg" aria-live="polite"></div>
-        <button class="btn" type="submit">Enviar respuestas</button>
+        <button class="btn" type="submit">Enviar</button>
       </form>
     </section>
+    <footer class="menu-foot"><p>Gastro IQ · Carta digital en 3D</p><a href="privacidad.html">Privacidad y responsable</a></footer>
   </main>
-
   <script type="module" src="restaurantes.js"></script>
 </body>
 </html>

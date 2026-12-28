@@ -74,7 +74,8 @@ test('limpieza diaria: borra lo caducado, respeta lo que se usa y no se repite e
   const lost = await file('2 days'); const recent = await file('1 hour');
   await q("INSERT INTO audit(actor,action,at) VALUES('a','vieja',now()-interval '181 days'),('a','nueva',now())");
   await q("INSERT INTO events(type,created_at) VALUES('menu_open',now()-interval '801 days')");
-  assert.deepEqual(await clean(), { envios: 1, fotos: 1, actividad: 1, visitas: 1, archivos: 1 });
+  await q(`INSERT INTO feedback(answers,created_at) VALUES('{"local":"viejo"}',now()-interval '731 days'),('{"local":"nuevo"}',now())`);
+  assert.deepEqual(await clean(), { envios: 1, fotos: 1, actividad: 1, visitas: 1, cuestionarios: 1, archivos: 1 });
   const ids = async (sql) => (await q(sql)).map((r) => Object.values(r)[0]);
   assert.deepEqual((await ids('SELECT scan_id FROM scan_frames ORDER BY 1')).map(Number), [live, queued].map(Number), 'lo que espera al motor no se toca, por viejo que sea');
   assert.deepEqual((await ids(`SELECT id FROM scans WHERE id IN (${old},${failed})`)).map(Number), [Number(failed)]);

@@ -240,10 +240,11 @@ export function startScanWatcher(intervalMs = 60_000) {
   return t;
 }
 
-export async function listScans(dishId) {
+export async function listScans(dishId, seller = null) {
   return q(
     `SELECT id, dish_id, engine, status, frames, error, created_at, updated_at FROM scans
-      WHERE ($1::text IS NULL OR dish_id = $1) ORDER BY id DESC LIMIT 50`,
-    [dishId || null],
+      WHERE ($1::text IS NULL OR dish_id = $1)
+        AND ($2::bigint IS NULL OR dish_id IN (SELECT id FROM dishes WHERE created_by = $2)) ORDER BY id DESC LIMIT 50`,
+    [dishId || null, seller],
   );
 }

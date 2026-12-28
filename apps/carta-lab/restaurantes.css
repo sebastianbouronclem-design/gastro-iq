@@ -1,0 +1,39 @@
+/* Página de venta. Usa los colores y la letra de styles.css. */
+.venta-top { position: sticky; top: 0; z-index: 20; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px max(20px, calc((100vw - 1000px) / 2)); background: var(--bg); border-bottom: 1px solid var(--line); }
+.marca { font-weight: 800; font-size: 19px; letter-spacing: -.02em; text-decoration: none; color: var(--ink); }
+.venta { max-width: 1040px; margin: 0 auto; padding: 0 20px 48px; }
+.venta > section { margin-top: clamp(44px, 8vw, 80px); scroll-margin-top: 72px; }
+.venta h1 { font-size: clamp(36px, 7vw, 62px); line-height: 1.04; letter-spacing: -.035em; margin: 0; text-wrap: balance; }
+.venta h2 { font-size: clamp(25px, 4vw, 34px); line-height: 1.15; letter-spacing: -.02em; margin: 0 0 18px; text-wrap: balance; }
+.venta > .portada { margin-top: clamp(24px, 5vw, 52px); display: grid; gap: 28px; align-items: center; }
+.lead { font-size: clamp(17px, 2.2vw, 20px); line-height: 1.5; color: var(--muted); margin: 18px 0 24px; max-width: 34em; }
+.cta-row { display: flex; gap: 10px; flex-wrap: wrap; }
+.btn { text-decoration: none; }
+.btn.ghost { background: transparent; color: var(--ink); border: 1px solid var(--line); }
+.muestra { margin: 0; min-width: 0; }
+.muestra .viewer-box { margin: 0; }
+.muestra figcaption { margin-top: 8px; text-align: center; }
+.pasos { list-style: none; margin: 0; padding: 0; counter-reset: paso; display: grid; gap: 0; }
+.pasos li { counter-increment: paso; display: grid; grid-template-columns: 44px 1fr; column-gap: 12px; padding: 18px 0; border-top: 1px solid var(--line); }
+.pasos li::before { content: counter(paso); grid-row: 1 / span 2; font-size: 30px; line-height: 1; font-weight: 800; color: var(--accent); font-variant-numeric: tabular-nums; }
+.pasos b { font-size: 18px; } .pasos p { margin: 4px 0 0; color: var(--muted); line-height: 1.5; }
+.incluye { margin: 0; padding: 0; list-style: none; display: grid; gap: 14px 40px; }
+.incluye li { line-height: 1.5; padding-left: 26px; position: relative; }
+.incluye li::before { content: ""; position: absolute; left: 0; top: .42em; width: 12px; height: 7px; border: solid var(--accent); border-width: 0 0 3px 3px; transform: rotate(-45deg); }
+.venta details { border-top: 1px solid var(--line); } .venta details:last-of-type { border-bottom: 1px solid var(--line); }
+.venta summary { padding: 16px 0; font-weight: 700; font-size: 17px; cursor: pointer; min-height: 44px; }
+.venta details p { margin: 0 0 18px; color: var(--muted); line-height: 1.55; max-width: 42em; }
+.contacto { padding: clamp(18px, 4vw, 34px); } .contacto h2 { margin-bottom: 6px; }
+.contacto form { display: grid; gap: 16px; margin-top: 18px; }
+.q { display: grid; gap: 6px; align-content: start; font-weight: 600; } .q small { font-weight: 400; color: var(--muted); }
+.q input, .q select, .q textarea { font: inherit; font-weight: 400; font-size: 16px; min-height: 48px; padding: 10px 12px; border: 1px solid #cfcbc3; border-radius: 10px; width: 100%; background: #fff; color: #1b1a17; }
+.q textarea { min-height: 96px; } .q :focus-visible { outline: 3px solid var(--focus); outline-offset: 1px; }
+.consent { display: flex; gap: 10px; align-items: flex-start; font-size: 15px; line-height: 1.45; }
+.consent input { flex: none; width: 24px; height: 24px; margin: 0; accent-color: var(--accent); }
+.msg { padding: 12px 14px; border-radius: 12px; } .msg.ok { background: #dff3e4; color: #145c2a; } .msg.err { background: #fdecef; color: #8c0b20; }
+@media (min-width: 720px) {
+  .portada { grid-template-columns: 1.1fr 1fr; }
+  .pasos { grid-template-columns: 1fr 1fr; column-gap: 48px; }
+  .incluye { grid-template-columns: 1fr 1fr; }
+  .contacto form { grid-template-columns: 1fr 1fr; } .contacto .consent, .contacto #msg, .contacto form .btn, .q:has(textarea) { grid-column: 1 / -1; }
+}

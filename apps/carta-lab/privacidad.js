@@ -4,5 +4,5 @@ if (info?.name && info.contact) {
   const link = document.createElement('a');
   link.href = `mailto:${info.contact}`;
   link.textContent = info.contact;
-  document.getElementById('responsable').replaceChildren(`${info.name}${info.address ? `, ${info.address}` : ''}. Contacto: `, link, '.');
+  document.getElementById('responsable').replaceChildren([info.name, info.doc && `RUC/NIF ${info.doc}`, info.address].filter(Boolean).join(', '), '. Contacto: ', link, '.');
 }
