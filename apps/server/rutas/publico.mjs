@@ -6,7 +6,6 @@ import { getSettings } from '../lib/carta/ajustes.mjs';
 import { publicFiles, publicMenu, themeCss } from '../lib/carta/carta.mjs';
 import { UUID } from '../lib/base/comun.mjs';
 import { rateLimit, sameOrigin } from '../lib/base/http.mjs';
-import { exchangeRates } from '../lib/carta/idiomas.mjs';
 import { recordEvent, saveFeedback } from '../lib/carta/medicion.mjs';
 import { syncScans } from '../lib/modelos3d/kiri.mjs';
 import { prefix } from '../lib/servicio/locales.mjs';
@@ -43,11 +42,6 @@ export function publicRoutes(site, { auth, wrap, json, version }) {
   // La carta lee menu.json; en el laboratorio es un archivo y aquí sale de la base de datos.
   site.get(['/menu.json', '/api/menu'], wrap(async (req, res) => {
     res.set('Cache-Control', 'no-cache').type('json').send(await publicMenu(typeof req.query.lang === 'string' ? req.query.lang : undefined));
-  }));
-  site.get('/api/rates', wrap(async (_req, res) => {
-    const r = await exchangeRates();
-    // Incompletos no se guardan: el siguiente intento puede traer lo que falta.
-    res.set('Cache-Control', r.complete ? 'public, max-age=3600' : 'no-store').json({ base: 'EUR', date: r.date, rates: r.values });
   }));
   // Diseño elegido en el panel. no-cache + ETag: los cambios se ven en la siguiente visita.
   site.get('/theme.css', wrap(async (_req, res) => res.set('Cache-Control', 'no-cache').type('text/css').send(await themeCss())));

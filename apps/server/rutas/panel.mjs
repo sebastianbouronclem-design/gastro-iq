@@ -9,7 +9,7 @@ import { addDevice, publicKey, removeDevice, testNotice, uploadDone, watchMotor,
 import { deleteLogo, designInfo, saveLogo, saveTheme } from '../lib/carta/diseno.mjs';
 import { adminDishes, createDish, deleteDish, setPhoto, setPublished, updateDish } from '../lib/carta/platos.mjs';
 import { guessLimit, rateLimit, uploads } from '../lib/base/http.mjs';
-import { exchangeRates, languageSettings, saveCategoryTranslations, saveLanguageSettings, translateMissing } from '../lib/carta/idiomas.mjs';
+import { languageSettings, saveCategoryTranslations, saveLanguageSettings, translateMissing } from '../lib/carta/idiomas.mjs';
 import { listFeedback, saveEvents, stats } from '../lib/carta/medicion.mjs';
 import { kiriInfo, listScans, MAX_FRAMES, saveKiriSettings, startScan, syncScans } from '../lib/modelos3d/kiri.mjs';
 import { platformOwner, prefix } from '../lib/servicio/locales.mjs';
@@ -139,10 +139,7 @@ export function panelRoutes({ env, auth, wrap, json, publicBase }) {
   /* ---------- Ajustes de la carta: los ve todo el equipo, los cambian los propietarios ---------- */
   admin.use(['/design', '/settings', '/languages', '/categories/i18n', '/translate-missing'], (req, res, next) => (req.method === 'GET' ? next() : owner(req, res, next)));
   admin.get('/settings', wrap(async (_req, res) => res.json(await getSettings())));
-  admin.put('/settings', json, wrap(async (req, res) => {
-    const rates = req.body?.convertir ? (await exchangeRates()).values : null; // antes de la transacción: consulta fuera
-    res.json(await tx(() => saveSettings(req.body, rates)));
-  }));
+  admin.put('/settings', json, wrap(async (req, res) => res.json(await tx(() => saveSettings(req.body)))));
   admin.get('/languages', wrap(async (_req, res) => res.json(await languageSettings())));
   admin.put('/languages', json, wrap(async (req, res) => res.json(await saveLanguageSettings(req.body))));
   admin.put('/categories/i18n', json, wrap(async (req, res) => { await saveCategoryTranslations(req.body); ok(res); }));

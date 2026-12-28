@@ -30,7 +30,6 @@ async function readMenu(requestedLang) {
     api: true,
     lang,
     languages: langs.map((code) => ({ code, name: d.languages[code].langName })),
-    showFx: all.show_fx !== 'false',
     restaurant: {
       name: settings.name, tagline: taglineIn(all, lang).text, currency: settings.currency, locale: settings.locale, demo: settings.demo, priceNote: settings.priceNote,
       logo: mediaUrl(all.logo_id, 'webp'),

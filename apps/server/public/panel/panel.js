@@ -263,7 +263,7 @@ const TABS = [
   ['platos', 'Platos'], ['diseno', 'Diseño'], ['estadisticas', 'Visitas'], ['ajustes', 'Ajustes y QR'],
 ];
 // Lo que solo le sirve a quien administra la plataforma no aparece en el panel de los restaurantes.
-const ADMIN_TABS = [['restaurantes', 'Restaurantes'], ['consumo', 'Motor 3D'], ['cuestionarios', 'Cuestionarios']];
+const ADMIN_TABS = [['restaurantes', 'Restaurantes'], ['comerciales', 'Comerciales'], ['consumo', 'Motor 3D'], ['cuestionarios', 'Cuestionarios']];
 
 function shell(content) {
   topActions.hidden = false;
@@ -281,6 +281,7 @@ async function route() {
   shell(loading);
   try {
     if (state.tab === 'restaurantes' && state.me?.superadmin) loading.replaceWith(await restaurantsView());
+    else if (state.tab === 'comerciales' && state.me?.superadmin) loading.replaceWith(await renderTeam());
     else if (state.tab === 'platos') loading.replaceWith(await renderDishes());
     else if (state.tab === 'diseno') loading.replaceWith(await renderDesign());
     else if (state.tab === 'consumo') loading.replaceWith(await usagePage());
@@ -706,25 +707,13 @@ async function renderSettings() {
   const tagline = el('input', { type: 'text', value: s.tagline, maxlength: 140 });
   const demo = el('input', { type: 'checkbox', checked: s.demo });
   const currency = el('select', {}, Object.entries(CURRENCY_NAMES).map(([value, text]) => el('option', { value, text, selected: s.currency === value })));
-  // Al elegir otra moneda se ofrece convertir los precios; sin marcarlo, el número se queda como está.
-  const convertir = el('input', { type: 'checkbox', checked: true });
-  const convertText = el('span', { text: '' });
-  const convertRow = el('label', { class: 'check', hidden: true }, convertir, convertText);
-  const showConvert = async () => {
-    convertRow.hidden = currency.value === s.currency;
-    if (convertRow.hidden) return;
-    const r = await localFetch('/api/rates').then((x) => x.json()).catch(() => null);
-    const one = r?.rates?.[currency.value] / r?.rates?.[s.currency];
-    convertText.textContent = `Convertir también los precios de todos los platos al cambio de hoy${one ? ` (${CURRENCY_SIGN[s.currency]} 1 = ${CURRENCY_SIGN[currency.value]} ${one.toFixed(2)})` : ''}, redondeados a 10 céntimos.`;
-  };
-  currency.addEventListener('change', showConvert);
   const priceNote = el('input', { type: 'text', value: s.priceNote, maxlength: 160, placeholder: 'Precios con IGV. Recargo al consumo del 10 % incluido.' });
   const msg = el('div');
   const save = el('button', { class: 'btn', type: 'submit', text: 'Guardar' });
   const form = el('form', { class: 'card grid' },
     el('h2', { text: 'Restaurante' }),
     field('Nombre', name), field('Subtítulo', tagline),
-    field('Moneda de los precios', currency, 'La oficial de tu carta. Tus clientes pueden verla también en soles o euros con el selector de la carta.'), convertRow,
+    field('Moneda de los precios', currency, 'Cambia solo la moneda: los números de tus precios se quedan igual.'),
     field('Nota sobre los precios (opcional)', priceNote, 'En Perú el precio de la carta debe ser el final. Si cobras recargo al consumo, dilo aquí.'),
     el('label', { class: 'check' }, demo, 'Mostrar aviso «carta de demostración»'),
     msg,
@@ -735,10 +724,8 @@ async function renderSettings() {
     msg.replaceChildren();
     save.disabled = true;
     try {
-      const other = currency.value !== s.currency;
-      await api('/api/admin/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: name.value, tagline: tagline.value, demo: demo.checked, currency: currency.value, convertir: other && convertir.checked, priceNote: priceNote.value }) });
-      msg.append(notice('ok', !other ? 'Guardado.' : convertir.checked ? 'Guardado. Los precios se han convertido: repásalos en Platos.' : 'Guardado. Los precios no se han convertido: revísalos en Platos.'));
-      s.currency = currency.value; showConvert();
+      await api('/api/admin/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: name.value, tagline: tagline.value, demo: demo.checked, currency: currency.value, priceNote: priceNote.value }) });
+      msg.append(notice('ok', 'Guardado.'));
     } catch (err) { msg.append(notice('error', err.message)); }
     save.disabled = false;
   });
@@ -798,7 +785,7 @@ async function renderSettings() {
   const sesCard = el('div', { class: 'card grid' }, el('h2', { text: 'Tu sesión' }),
     el('p', { class: 'hint', text: 'Si pierdes un móvil o dejas el panel abierto en otro sitio, ciérralo desde aquí.' }), sesMsg, el('div', { class: 'row end' }, sesBtn));
 
-  const teamCard = await renderTeam();
+  const teamCard = state.me?.superadmin ? null : await renderTeam(); // la administración lo tiene en «Comerciales»
   const ctx = { el, api, notice, field, confirmDialog };
   // Quien entra solo con Google no tiene contraseña aquí: su seguridad está en su cuenta de Google.
   const local = state.me?.password !== false;
@@ -1773,10 +1760,10 @@ const scanBadge = (d) => {
 /* ---------------- Equipo (solo propietarios) ---------------- */
 
 // Enlace de invitación: se comparte por WhatsApp, por correo o en mano. No se envía nada automáticamente.
-function inviteBox(user, link) {
+function inviteBox(user, link, demo = false) {
   const input = el('input', { type: 'text', readonly: true, value: link, class: 'hex', 'aria-label': 'Enlace de invitación' });
   const copied = el('span', { class: 'hint' });
-  const text = `Hola${user.name ? ` ${user.name}` : ''}, te doy acceso para editar la carta del restaurante. Abre este enlace para entrar (caduca en 7 días): ${link}`;
+  const text = `Hola${user.name ? ` ${user.name}` : ''}, ${demo ? 'te doy acceso a la demo de Gastro IQ: podrás escanear platos y enseñarlos' : 'te doy acceso para editar la carta del restaurante'}. Abre este enlace para entrar (caduca en 7 días): ${link}`;
   return el('div', { class: 'notice ok stack invite-box' },
     el('strong', { text: `Enlace para ${user.email}` }),
     el('span', { text: 'Compártelo solo con esa persona. Sirve una vez y caduca en 7 días. ' + (state.google ? 'Podrá entrar con Google o crear una contraseña.' : 'Entrará siempre con su correo y la contraseña que cree.') }),
@@ -1801,7 +1788,7 @@ async function renderTeam() {
     const msg = el('div');
     const form = el('form', { class: 'grid' },
       el('div', { class: 'cols' }, field('Correo', email), field('Nombre', name)),
-      el('label', { class: 'check' }, owner, 'Propietario con gestión del equipo, diseño y ajustes'),
+      siteRoot ? el('label', { class: 'check' }, owner, 'Propietario con gestión del equipo, diseño y ajustes') : null,
       msg,
       el('div', { class: 'row end' }, el('button', { class: 'btn', type: 'submit', text: 'Crear enlace de invitación' })));
     form.addEventListener('submit', async (e) => {
@@ -1809,7 +1796,7 @@ async function renderTeam() {
       msg.replaceChildren();
       try {
         const r = await api('/api/admin/users', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: email.value, name: name.value, isOwner: owner.checked }) });
-        await draw(inviteBox(r.user, r.link));
+        await draw(inviteBox(r.user, r.link, !siteRoot));
       } catch (err) { msg.append(notice('error', err.message)); }
     });
 
@@ -1822,7 +1809,7 @@ async function renderTeam() {
         el('button', { class: 'btn ghost small', type: 'button', text: u.status === 'activo' ? 'Restablecer acceso' : 'Nuevo enlace', onclick: async () => {
           const ok = u.status !== 'activo' || await confirmDialog('¿Restablecer el acceso?', `Se cerrarán las sesiones de ${u.email} y su contraseña actual dejará de valer. Le darás un enlace nuevo para volver a entrar.`, 'Restablecer');
           if (!ok) return;
-          try { const r = await api(`/api/admin/users/${u.id}/invite`, { method: 'POST' }); await draw(inviteBox(r.user, r.link)); } catch (err) { rowMsg.replaceChildren(notice('error', err.message)); }
+          try { const r = await api(`/api/admin/users/${u.id}/invite`, { method: 'POST' }); await draw(inviteBox(r.user, r.link, !siteRoot)); } catch (err) { rowMsg.replaceChildren(notice('error', err.message)); }
         } }),
         el('button', { class: 'btn ghost small', type: 'button', text: u.isOwner ? 'Cambiar a equipo' : 'Hacer propietario', onclick: async () => {
           try { await api(`/api/admin/users/${u.id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ isOwner: !u.isOwner }) }); await draw(); } catch (err) { rowMsg.replaceChildren(notice('error', err.message)); }
@@ -1845,12 +1832,11 @@ async function renderTeam() {
     });
 
     box.replaceChildren(...[
-      el('h2', { text: 'Equipo' }),
-      el('p', { class: 'hint', text: 'Cada persona entra con su propia cuenta, y su sesión queda abierta 90 días en su móvil. El equipo puede gestionar platos y escaneos. Los propietarios también gestionan accesos y ajustes.' }),
+      el('h2', { text: siteRoot ? 'Equipo' : 'Comerciales de la demo' }),
+      el('p', { class: 'hint', text: !siteRoot ? 'Escribe su correo, pulsa «Crear enlace de invitación» y envíaselo por WhatsApp. Podrá añadir platos, escanearlos en 3D y enseñar la carta. No verá tus restaurantes ni podrá cambiar los ajustes.' : 'Cada persona entra con su propia cuenta, y su sesión queda abierta 90 días en su móvil. El equipo puede gestionar platos y escaneos. Los propietarios también gestionan accesos y ajustes.' }),
       flash || null,
-      el('div', { class: 'stack' }, rows),
-      el('h3', { text: 'Invitar a alguien' }),
-      form,
+      ...(siteRoot ? [el('div', { class: 'stack' }, rows), el('h3', { text: 'Invitar a alguien' }), form]
+        : [form, el('h3', { text: 'Quién tiene acceso' }), el('div', { class: 'stack' }, rows)]),
     ].filter(Boolean));
   };
   await draw();
@@ -2066,7 +2052,6 @@ async function renderLanguageSettings() {
   const msg = el('div');
   const boxes = cfg.supported.map((l) => el('label', { class: 'check' },
     el('input', { type: 'checkbox', value: l.code, checked: cfg.languages.includes(l.code), disabled: l.code === 'es' }), l.name));
-  const showFx = el('input', { type: 'checkbox', checked: cfg.showFx });
   const others = cfg.languages.filter((c) => c !== 'es');
 
   const taglineInputs = others.map((code) => [code, el('input', { type: 'text', maxlength: 140, value: cfg.taglineI18n?.[code]?.text || '' })]);
@@ -2075,7 +2060,7 @@ async function renderLanguageSettings() {
   const save = async () => {
     const languages = boxes.map((b) => b.querySelector('input')).filter((i) => i.checked).map((i) => i.value);
     await api('/api/admin/languages', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
-      languages, showFx: showFx.checked, taglineI18n: Object.fromEntries(taglineInputs.map(([code, i]) => [code, i.value])),
+      languages, taglineI18n: Object.fromEntries(taglineInputs.map(([code, i]) => [code, i.value])),
     }) });
     if (catRows.length && others.length) {
       await api('/api/admin/categories/i18n', { method: 'PUT', headers: { 'Content-Type': 'application/json' },
@@ -2099,10 +2084,9 @@ async function renderLanguageSettings() {
   });
 
   const form = el('form', { class: 'card grid' },
-    el('h2', { text: 'Idiomas y moneda' }),
+    el('h2', { text: 'Idiomas' }),
     el('p', { class: 'hint', text: 'La carta se abre en el idioma del móvil de cada cliente (si está activado aquí) y tiene un selector de idioma. Los textos de la interfaz y los alérgenos ya están traducidos; los de tus platos los escribes tú o usas la traducción automática gratuita y la revisas.' }),
     el('div', { class: 'checks' }, boxes),
-    el('label', { class: 'check' }, showFx, 'Dejar que el cliente vea los precios también en soles o euros (o en la moneda de su país), al cambio del día. El precio que vale es el de tu carta.'),
     others.length ? el('details', {},
       el('summary', { text: 'Subtítulo y categorías traducidos' }),
       el('div', { class: 'grid' },
