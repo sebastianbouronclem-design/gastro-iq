@@ -31,17 +31,18 @@ export function checkCode(secret, code, last = 0, now = Date.now()) {
   return null;
 }
 
-const keyOf = (secret) => createHash('sha256').update(`${secret}:totp`).digest();
-export function seal(bytes, secret) {
+// Cada uso cifra con su propia clave derivada: lo sellado para una cosa no se puede presentar como otra.
+const keyOf = (secret, use) => createHash('sha256').update(`${secret}:${use}`).digest();
+export function seal(bytes, secret, use = 'totp') {
   const iv = randomBytes(12);
-  const c = createCipheriv('aes-256-gcm', keyOf(secret), iv);
+  const c = createCipheriv('aes-256-gcm', keyOf(secret, use), iv);
   const ct = Buffer.concat([c.update(bytes), c.final()]);
   return ['v1', iv, c.getAuthTag(), ct].map((x) => (typeof x === 'string' ? x : x.toString('base64'))).join(':');
 }
-export function open(stored, secret) {
+export function open(stored, secret, use = 'totp') {
   const [v, iv, tag, ct] = String(stored).split(':');
   if (v !== 'v1') throw new Error('Formato desconocido');
-  const d = createDecipheriv('aes-256-gcm', keyOf(secret), Buffer.from(iv, 'base64'));
+  const d = createDecipheriv('aes-256-gcm', keyOf(secret, use), Buffer.from(iv, 'base64'));
   d.setAuthTag(Buffer.from(tag, 'base64'));
   return Buffer.concat([d.update(Buffer.from(ct, 'base64')), d.final()]);
 }

@@ -40,6 +40,7 @@ Gastro IQ: llega como borrador y el restaurante lo aprueba en su panel («3D cre
   - **Historial** de los últimos 7 días.
   - Interruptores **Procesar la cola solo** y **Entregar sin revisar** (apagados por defecto). Con los dos encendidos trabaja sin nadie delante: entrega al restaurante lo que se parece a las fotos (60 o más) y devuelve con el motivo lo que no.
   - **Horario**: de 7 a 24 h de Lima consulta la cola; fuera, cada 30 minutos. Se cambia en `.env` con `HORARIO=7-24` y `ZONA_HORARIA=America/Lima` (`HORARIO=0-24` lo quita).
+  - Hace una **copia de seguridad diaria** de todos los restaurantes en `Gastro IQ copias`, en tu carpeta de usuario (Ajustes → Copiar ahora). No la borres ni la compartas: contiene correos.
   - Guarda las fotos de los últimos 60 trabajos (`HISTORIAL=60`), unos 4 GB, para rehacerlos cuando el motor mejore.
   - Cerrar la ventana no detiene el motor: sigue trabajando en segundo plano. Para pararlo, **Apagar motor**. Volver a abrir el acceso directo muestra la misma ventana. El registro técnico queda en `app.log`.
   - La app solo escucha en este ordenador (127.0.0.1:4545). Un trabajo pendiente de revisar sigue reservado mientras la app está abierta; si pasan 3 horas sin ella, vuelve a la cola.

@@ -345,3 +345,18 @@ body.guide-open { overflow: hidden; }
 .activity small { display:block; color:#6a675f; }
 .activity li.row input { flex:1 1 180px; }
 .activity li.row small { flex:1 1 140px; }
+
+/* Envíos en marcha y avisos: visibles en cualquier pantalla del panel. */
+.envios { display: grid; gap: 8px; padding-bottom: 0; }
+.envios:empty { display: none; }
+.envio { display: grid; gap: 8px; }
+.envio .progress { background: #0001; }
+.envios .notice .btn { margin-top: 6px; }
+.envio .btn { margin-top: 0; }
+
+/* Entrada con Google */
+.btn.google { background: #fff; color: var(--ink); border: 1px solid #747775; font-weight: 600; }
+.btn.google:hover { background: #f6f6f4; }
+.or { display: flex; align-items: center; gap: 10px; margin: 2px 0; color: var(--muted); font-size: 14px; }
+.or::before, .or::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+.flash { margin-bottom: 12px; }

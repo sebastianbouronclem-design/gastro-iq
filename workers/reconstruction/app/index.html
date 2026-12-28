@@ -71,7 +71,7 @@ pre{white-space:pre-wrap;overflow:auto;overflow-wrap:anywhere;max-height:68vh;ba
 .switch input{appearance:none;flex:none;width:42px;height:24px;border-radius:18px;background:#99aaa7;margin:0;padding:3px;transition:background var(--ease)}
 .switch input:before{content:"";display:block;background:white;width:18px;height:18px;border-radius:50%;transition:transform var(--ease)}
 .switch input:checked{background:var(--green)}.switch input:checked:before{transform:translateX(18px)}
-#settings .row{margin-top:18px;flex-wrap:wrap}#updateStatus{font-size:13px;color:var(--muted)}
+#settings .row{margin-top:18px;flex-wrap:wrap}#updateStatus,#copyStatus{font-size:13px;color:var(--muted)}#copyStatus{flex:1;min-width:220px;overflow-wrap:anywhere}
 @keyframes rise{from{transform:translateY(6px);opacity:0}}
 @keyframes pulse{50%{opacity:.4}}
 @keyframes glide{to{background-position:-200% 0}}
@@ -129,6 +129,8 @@ div.thumb{display:grid;place-items:center;font-size:18px;font-weight:600;color:#
 <div class="dialog-head"><h2 id="settingsTitle">Ajustes del motor</h2><button id="closeSettings" class="btn ghost small">Cerrar</button></div>
 <label class="switch">Procesar la cola automáticamente<input type="checkbox" id="auto"></label>
 <label class="switch">Entregar sin revisar si se parece a las fotos<input type="checkbox" id="autoPublish"></label>
+<label class="switch">Copia de seguridad diaria en este ordenador<input type="checkbox" id="copias"></label>
+<div class="row"><button class="btn ghost small" id="copyNow">Copiar ahora</button><span id="copyStatus" role="status"></span></div>
 <label class="switch">Actualizaciones automáticas<input type="checkbox" id="updates"></label>
 <div class="row"><button class="btn ghost small" id="checkUpdate">Buscar actualización</button><span id="updateStatus" role="status"></span></div>
 <div class="row"><button id="off" class="btn">Apagar motor</button></div>

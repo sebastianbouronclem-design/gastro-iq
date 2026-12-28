@@ -5,6 +5,7 @@ import {configureMotor} from './fleet.mjs';
 import {one,q,tx,inRestaurant,provision,restaurant} from './db.mjs';
 import {AuthError,normalizeEmail,checkNewPassword,hashPassword} from './auth.mjs';
 import {getSettings,saveSettings,legalInfo,saveLegal} from './dishes.mjs';
+import {lastBackup} from './copia.mjs';
 
 const slugPattern=/^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 export const prefix=()=>restaurant()?'/r/'+restaurant().slug:'';
@@ -51,12 +52,12 @@ export function platformRoutes(admin,{env,auth,wrap,json,publicBase}){
           (SELECT count(*)::int FROM scans WHERE status='en_cola') waiting,
           (SELECT count(*)::int FROM events WHERE type='menu_open' AND created_at>now()-interval '30 days') opens,
           (SELECT count(*)::int FROM events WHERE type='ar_click' AND created_at>now()-interval '30 days') clicks,
-          (SELECT count(*)::int FROM users WHERE hash IS NOT NULL) members`);
-        const owners=await q('SELECT id,email,hash IS NOT NULL AS activated FROM users WHERE is_owner ORDER BY id');
+          (SELECT count(*)::int FROM users WHERE hash IS NOT NULL OR google_sub IS NOT NULL) members`);
+        const owners=await q('SELECT id,email,(hash IS NOT NULL OR google_sub IS NOT NULL) AS activated FROM users WHERE is_owner ORDER BY id');
         return {slug:site.slug,active:site.active,central:site.central,connected:site.connected,name:settings.name,...urls,...counts,owners};
       })));
     }
-    res.json({restaurants});
+    res.json({restaurants,backup:await lastBackup()});
   }));
   admin.post(path,json,wrap(async(req,res)=>{
     const name=String(req.body?.name||'').trim(), slug=String(req.body?.slug||'').trim().toLowerCase();
@@ -92,7 +93,7 @@ export function platformRoutes(admin,{env,auth,wrap,json,publicBase}){
     // reset: un propietario que ya entraba perdió su contraseña. Se anula la anterior y se cierran sus sesiones.
     const reset=req.body?.reset===true;
     const {code}=await inRestaurant(site,()=>tx(async()=>{
-      const owner=await one('SELECT id FROM users WHERE id=$1 AND is_owner AND (hash IS NULL OR $2) FOR UPDATE',[id,reset]);
+      const owner=await one('SELECT id FROM users WHERE id=$1 AND is_owner AND ((hash IS NULL AND google_sub IS NULL) OR $2) FOR UPDATE',[id,reset]);
       if(!owner)throw new AuthError('La invitación ya no está pendiente.',409);
       return auth.resetUser({id:0},id);
     }));
@@ -123,12 +124,4 @@ export async function registerSite(body){
       return {site,user};
     });
   });
-}
-
-export async function directoryLogin(auth,emailRaw,password,otp){
-  const email=normalizeEmail(emailRaw);
-  const site=await one('SELECT id,slug,epoch FROM public.giq_restaurants WHERE active AND signup_email=$1',[email]);
-  if(!site)return null;
-  const user=await inRestaurant(site,()=>auth.login(email,password,otp));
-  return user?{site,user}:null;
 }

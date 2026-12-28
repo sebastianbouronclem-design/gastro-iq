@@ -158,7 +158,8 @@ export async function* matCapture({ el, toJpeg, meta }) {
   cancelar.onclick = () => acabar(new Error('Escaneo cancelado.'));
   terminar.onclick = () => acabar();
   sin.onclick = () => { meta.sinTapete = true; acabar(new Error('sin tapete')); };
-  const cortada = () => acabar(new Error('Se interrumpió la cámara. Abre de nuevo el escaneo.'));
+  // Una llamada corta la cámara: si ya hay vistas suficientes, se aprovecha lo hecho.
+  const cortada = () => acabar(cob.suficiente() ? null : new Error('Se interrumpió la cámara. Abre de nuevo el escaneo.'));
   track?.addEventListener('ended', cortada);
   video.addEventListener('error', cortada);
   video.play().catch(cortada);
@@ -180,6 +181,7 @@ export async function* matCapture({ el, toJpeg, meta }) {
     if (fin || !blob?.size) return;
     cob.marcar(c.celda);
     notas[c.celda.anillo].push(c.nota);
+    meta.basta = cob.suficiente();
     cola.push(blob); wake?.();
     cuenta.textContent = `${cob.total} de ${OBJETIVO}`;
     barra.value = cob.total;

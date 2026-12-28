@@ -1,10 +1,11 @@
-import {temporaryFrames, uploadQueue, retryUpload} from './upload.mjs?v=016';
+import { crearEnvios, almacenMovil } from './envios.mjs?v=019';
+import { avisosCard, ofrecer, mantener, desactivar } from './avisos.mjs?v=019';
 import { perspectiva, ajustarVista } from '/visor.js';
 import { encuadrePlato, Selector, medirVideo, maximaResolucion, mejorVista, regionGuia, diagnostico, suficiente, rumbo } from './video-selection.mjs?v=015';
 import { planCaptura, inclinacion, Orbit, sectorDe, SECTORES } from './angles.mjs?v=018';
-import { matCapture, buscarTapete } from './captura.mjs?v=018';
+import { matCapture, buscarTapete } from './captura.mjs?v=019';
 import { OBJETIVO, escalaImpresa } from './tapete.mjs';
-import { renderReview, twoFactorCard, activityCard, platesCard, legalCard } from './extras.mjs?v=018';
+import { renderReview, twoFactorCard, activityCard, platesCard, legalCard } from './extras.mjs?v=019';
 // Gastro IQ · Panel del restaurante (laboratorio)
 // Sin build ni dependencias. Todo el texto entra con textContent (nunca innerHTML).
 
@@ -130,6 +131,40 @@ function renderSignup(){
     el('a',{class:'access-link',href:'/entrar',text:'Ya tengo cuenta · Entrar'}));
 }
 
+/** Por qué no se pudo entrar con Google. El motivo llega en la dirección al volver. */
+const ACCESO = {
+  'sin-acceso': 'Esa cuenta de Google no tiene acceso. Pide a tu restaurante que te invite con ese mismo correo, o entra con otra cuenta.',
+  'dos-pasos': 'Tu cuenta tiene la verificación en dos pasos de Gastro IQ. Entra con tu contraseña y el código.',
+  cancelado: 'No has terminado de entrar con Google. Puedes intentarlo otra vez.',
+  caducado: 'La entrada con Google ha caducado o no se pudo comprobar. Inténtalo otra vez.',
+  google: 'Google no responde en este momento. Prueba en un minuto o entra con tu contraseña.',
+};
+/** Va a la página de Google y vuelve: aquí no se carga nada suyo. */
+function googleButton(invite) {
+  const q = new URLSearchParams();
+  if (siteRoot) q.set('local', siteRoot.slice(3));
+  if (invite) q.set('invitacion', invite);
+  const a = el('a', { class: 'btn google wide', text: 'Continuar con Google' });
+  a.href = '/auth/google' + (q.size ? '?' + q : ''); // siempre en la raíz: es la única dirección autorizada en Google
+  return a;
+}
+const orPassword = (text) => el('p', { class: 'or' }, el('span', { text }));
+
+/** Quien trabaja en varios restaurantes elige en cuál entrar. */
+async function renderChoice() {
+  topActions.hidden = true;
+  const res = await fetch('/api/acceso/locales', { cache: 'no-store' }).catch(() => null);
+  if (!res?.ok) { history.replaceState(null, '', '/panel/?entrar'); renderLogin(ACCESO.caducado); return; }
+  const { locales } = await res.json(), msg = el('div');
+  view.replaceChildren(el('div', { class: 'card stack login' }, el('h1', { text: '¿Dónde quieres entrar?' }), msg,
+    locales.map((l) => el('button', { class: 'btn wide', type: 'button', text: l.root ? `${l.name} · Administración` : l.name, onclick: async (e) => {
+      const btn = e.currentTarget; btn.disabled = true;
+      const r = await fetch('/api/acceso/entrar', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: l.id }) }).catch(() => null);
+      const body = await r?.json().catch(() => null);
+      if (r?.ok) location.replace(body.panel); else { btn.disabled = false; msg.replaceChildren(notice('error', body?.error || 'Sin conexión. Inténtalo de nuevo.')); }
+    } }))));
+}
+
 function renderLogin(message) {
   const email = el('input', { type: 'email', autocomplete: 'username', inputmode: 'email', required: true, value: lastEmail() });
   const input = el('input', { type: 'password', autocomplete: 'current-password', required: true });
@@ -139,7 +174,7 @@ function renderLogin(message) {
     fields: [['Correo', email], ['Contraseña', input], ['Código de tu app de verificación', otp]],
     onSubmit: async () => {
       let result;
-      try { result=await postJson('/api/admin/login',{email:email.value,password:input.value,otp:otp.value.trim()||undefined,directory:!siteRoot&&location.search==='?entrar'}); }
+      try { result=await postJson('/api/admin/login',{email:email.value,password:input.value,otp:otp.value.trim()||undefined,directory:!siteRoot&&new URLSearchParams(location.search).has('entrar')}); }
       catch(err){ if(err.otp){otp.closest('label').hidden=false;otp.value='';otp.focus();} throw err; }
       if(result.panel){input.value='';location.replace(result.panel);return;}
       rememberEmail(email.value.trim().toLowerCase());
@@ -148,9 +183,15 @@ function renderLogin(message) {
     },
   });
   otp.closest('label').hidden = true;
+  if (state.google) {
+    view.querySelector('.login .muted').textContent = 'La sesión queda abierta 90 días en este dispositivo.';
+    const why = view.querySelector('.login .notice');
+    view.querySelector('.login .field').before(...(why ? [why] : []), googleButton(), orPassword('o con tu correo y contraseña'));
+    document.activeElement?.blur(); // que el teclado no tape el botón de Google
+  }
   view.querySelector('form').append(el('p', { class: 'hint', text: siteRoot ? '¿Olvidaste la contraseña? Pide un enlace nuevo al propietario del restaurante.' : '¿Olvidaste la contraseña? Escríbenos y te enviamos un enlace nuevo.' }));
   if(!siteRoot&&state.signup)view.querySelector('form').append(el('a',{class:'access-link',href:'/registro',text:'Crear una cuenta para mi restaurante'}));
-  if (email.value) input.focus();
+  if (email.value && !state.google) input.focus();
 }
 
 // Invitación de un propietario: la persona ve su correo y crea su contraseña.
@@ -172,7 +213,7 @@ async function renderInvite(code) {
   const user = el('input', { type: 'email', autocomplete: 'username', value: info.email, readonly: true });
   passwordForm({
     title: info.name ? `Hola, ${info.name}` : 'Te han invitado',
-    intro: 'Crea tu contraseña para editar la carta del restaurante. Entrarás siempre con este correo.',
+    intro: state.google ? 'Entra con Google, sin contraseña, o crea una para este correo.' : 'Crea tu contraseña para editar la carta del restaurante. Entrarás siempre con este correo.',
     button: 'Crear contraseña y entrar',
     fields: [['Correo', user], ['Nueva contraseña (mínimo 8 caracteres)', pw], ['Repítela', pw2]],
     onSubmit: async () => {
@@ -184,7 +225,8 @@ async function renderInvite(code) {
       start();
     },
   });
-  pw.focus();
+  if (state.google) { view.querySelector('.login .field').before(googleButton(code), orPassword('o crea una contraseña')); document.activeElement?.blur(); }
+  else pw.focus();
 }
 
 function renderSetup(code) {
@@ -209,6 +251,8 @@ function renderSetup(code) {
 }
 
 document.getElementById('logout').addEventListener('click', async () => {
+  if (envios?.vivos.size && !await confirmDialog('¿Salir con fotos sin enviar?', 'Las fotos se quedan guardadas en este móvil y se enviarán cuando vuelvas a entrar.', 'Salir')) return;
+  await desactivar(api).catch(() => {}); // los avisos son de quien ha entrado
   await localFetch('/api/admin/logout', { method: 'POST' });
   location.href = siteRoot + '/';
 });
@@ -258,7 +302,7 @@ async function renderDishes(flash) {
     el('div', {}, el('h1', { text: 'Platos' }), el('span', { class: 'muted', text: `${dishes.length} en total` })),
     el('button', { class: 'btn accent', type: 'button', text: '+ Añadir plato', onclick: () => openForm() }),
   ));
-  if (flash) wrap.append(flash);
+  if (flash) { flash.classList.add('flash'); wrap.append(flash); }
   if (!dishes.length) {
     wrap.append(el('p', { class: 'card muted', text: 'Todavía no hay platos. Pulsa «Añadir plato» para subir el primero.' }));
     return wrap;
@@ -269,7 +313,7 @@ async function renderDishes(flash) {
   if (pending.length) wrap.append(el('div', { class: 'card stack to-review' },
     el('h2', { text: pending.length === 1 ? 'Tienes un 3D nuevo por revisar' : `Tienes ${pending.length} modelos 3D por revisar` }),
     pending.map((d) => el('div', { class: 'row' }, el('strong', { text: d.name }), el('button', { class: 'btn accent small', type: 'button', text: 'Revisar', onclick: () => review(d) })))));
-  const list = el('div', { class: 'stack' });
+  const list = el('div', { class: 'stack', 'data-lista': 'platos' });
   for (const d of dishes) {
     const status = {
       provisional: ['Modelo provisional', 'warn'], escaneado: ['3D escaneado', 'on'], ia: ['3D por IA', 'warn'], externo: ['3D externo', 'on'],
@@ -728,7 +772,10 @@ async function renderSettings() {
 
   const teamCard = await renderTeam();
   const ctx = { el, api, notice, field, confirmDialog };
-  const [twoFactor, activity, plates] = await Promise.all([twoFactorCard(ctx), state.me?.isOwner ? activityCard(ctx) : null, platesCard(ctx)]);
+  // Quien entra solo con Google no tiene contraseña aquí: su seguridad está en su cuenta de Google.
+  const local = state.me?.password !== false;
+  const avisos = await avisosCard({ ...ctx, superadmin: state.me?.superadmin });
+  const [twoFactor, activity, plates] = await Promise.all([local ? twoFactorCard(ctx) : el('div', { class: 'card grid' }, el('h2', { text: 'Tu acceso' }), el('p', { class: 'hint', text: `Entras con Google (${state.me.google}). La verificación en dos pasos se activa en tu cuenta de Google.` })), state.me?.isOwner ? activityCard(ctx) : null, platesCard(ctx)]);
   const langCard = canDesign() && await renderLanguageSettings();
   const kiriForm = !siteRoot && state.me?.superadmin && (await kiriStatus())?.configured && await renderKiriSettings();
   const workerCard = state.me?.isOwner && await renderWorkerSettings();
@@ -739,12 +786,13 @@ async function renderSettings() {
       field('Mesa', mesa, 'Cada mesa puede tener su QR; así ves desde qué mesa se abre la carta.'),
       el('p',{class:'hint',text:'Puedes cambiar platos, precios y diseño sin volver a imprimir el QR.'}),
       img, urlText, el('div', { class: 'row' }, link,svg,copy)),
+    avisos,
     canDesign() && form,
     teamCard,
     langCard,
     plates,
     twoFactor,
-    pwForm,
+    local && pwForm,
     activity,
     workerCard,
     kiriForm,
@@ -1198,6 +1246,91 @@ async function* guidedCapture(compassOk, bottle = false) {
   }
 }
 
+/* ---------------- Envío de los escaneos: sigue en cualquier pantalla y al volver a abrir el panel ---------------- */
+
+const recibido = (name, r, worker) => (r.engine === 'real'
+  ? `Escaneo de «${name}» recibido (${r.frames} fotos). El 3D tarda unos minutos${worker?.online ? '' : ' desde que el motor se conecte'}. Te aparecerá en Platos para que lo revises antes de ponerlo en la carta.`
+  : `Foto de «${name}» recibida. El 3D aproximado estará en un momento; lo verás en Platos para revisarlo.`);
+
+let envios = null;
+const barra = document.getElementById('envios');
+const tarjetas = new Map(); // clave del envío → su tarjeta
+
+async function gestorEnvios() {
+  if (envios) return envios;
+  const almacen = await almacenMovil();
+  const con = async (path, opts, signal) => {
+    const abort = new AbortController(), cancel = () => abort.abort(), timer = setTimeout(cancel, 90_000);
+    signal?.addEventListener('abort', cancel, { once: true });
+    try { return await api(path, { ...opts, signal: abort.signal }); } finally { clearTimeout(timer); signal?.removeEventListener('abort', cancel); }
+  };
+  const captura = (id) => `/api/admin/capturas/${id}`;
+  envios ??= crearEnvios({
+    almacen, sitio: siteRoot, tanda: BATCH, alCambiar: pintarEnvio, alTerminar: envioHecho,
+    red: {
+      abrir: (id) => con(`/api/admin/dishes/${encodeURIComponent(id)}/captura`, { method: 'POST' }),
+      estado: (id) => con(captura(id)),
+      fotos: (id, blobs, desde, signal) => {
+        const fd = new FormData();
+        fd.append('offset', String(desde));
+        blobs.forEach((b, i) => fd.append('fotos', b, `foto-${desde + i + 1}.jpg`));
+        return con(`${captura(id)}/fotos`, { method: 'POST', body: fd }, signal);
+      },
+      listo: (id, cuerpo, signal) => con(`${captura(id)}/listo`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cuerpo) }, signal),
+      cancelar: (id) => con(captura(id), { method: 'DELETE' }),
+    },
+  });
+  envios.dura = almacen.dura;
+  return envios;
+}
+
+function pintarEnvio(e) {
+  const { ficha: f } = e, name = `«${f.plato.name}»`;
+  if (['hecho', 'descartado', 'otra'].includes(e.estado)) { tarjetas.get(f.clave)?.remove(); tarjetas.delete(f.clave); return; }
+  if (e.pintar) { e.pintar(); return; }
+  const btn = (text, cls, fn) => el('button', { class: `btn small ${cls}`, type: 'button', text, onclick: fn });
+  const quitar = btn('Descartar', 'ghost', async () => { if (await confirmDialog(`¿Descartar el escaneo de ${name}?`, 'Se borran sus fotos y tendrás que repetirlo.', 'Descartar')) envios.descartar(e); });
+  const [texto, ...acciones] = e.estado === 'cortado' ? [`El escaneo de ${name} se cortó con ${f.total} fotos. Son suficientes para probar.`, btn('Enviar las que hay', 'accent', () => envios.seguir(e)), quitar]
+    : e.estado === 'detenido' ? [`No se pudo enviar el escaneo de ${name}: ${e.error}`, !e.definitivo && btn('Reintentar', '', () => envios.seguir(e)), quitar]
+      : [`${e.estado === 'sin-red' ? 'Sin conexión. Seguirá solo' : 'Enviando'} · ${name} · ${f.enviadas} de ${f.total} fotos`, quitar];
+  const card = el('div', { class: `notice ${e.estado === 'detenido' ? 'error' : e.estado === 'enviando' ? 'info' : 'warn'} envio` }, el('span', { text: texto }), el('div', { class: 'row' }, acciones),
+    el('div', { class: 'progress' }, el('span', { style: `width:${Math.round(f.enviadas / Math.max(1, f.total) * 100)}%` })));
+  // Mientras llegan tandas solo cambian el texto y la barra: el botón no se mueve bajo el dedo.
+  const old = tarjetas.get(f.clave);
+  if (old && old.dataset.estado === e.estado) { old.firstChild.textContent = texto; old.lastChild.firstChild.style.width = card.lastChild.firstChild.style.width; return; }
+  card.dataset.estado = e.estado;
+  if (old) old.replaceWith(card); else barra.append(card);
+  tarjetas.set(f.clave, card);
+}
+
+async function envioHecho(e, r) {
+  const worker = await workerStatus();
+  const card = notice('ok', recibido(e.ficha.plato.name, r, worker));
+  const offer = await ofrecer({ el, api, notice });
+  if (offer) card.append(offer);
+  card.append(el('button', { class: 'btn ghost small', type: 'button', text: 'Cerrar', onclick: () => card.remove() }));
+  barra.append(card);
+  e.alAcabar?.();
+  // Si está en la lista, que aparezca «en cola» sin tener que recargar.
+  if (document.querySelector('[data-lista="platos"]') && !document.getElementById('dialog').open) view.lastElementChild.replaceWith(await renderDishes());
+}
+
+/** Al entrar: continúa con lo que quedó a medias en este móvil. */
+async function retomarEnvios() {
+  try {
+    const { perdidos } = await (await gestorEnvios()).reanudar();
+    for (const e of perdidos) {
+      const card = notice('warn', `El escaneo de «${e.ficha.plato.name}» se cortó antes de tener vistas suficientes. Hay que repetirlo.`);
+      card.append(el('button', { class: 'btn ghost small', type: 'button', text: 'Entendido', onclick: () => card.remove() }));
+      barra.append(card);
+    }
+  } catch (err) { console.warn('[envíos]', err); }
+}
+window.addEventListener('beforeunload', (e) => {
+  const fuera = [...(envios?.vivos.values() || [])].some((x) => ['enviando', 'sin-red'].includes(x.estado) && (!x.ficha.lista || !envios.dura));
+  if (fuera) { e.preventDefault(); e.returnValue = ''; } // solo se pierde lo que aún se está fotografiando o no se pudo guardar
+});
+
 /** Lo que mide de verdad la línea de 10 cm del tapete impreso. Se pregunta una vez por móvil. */
 const savedScale = () => { try { return localStorage.getItem('giq_tapete') || '10'; } catch { return '10'; } };
 
@@ -1357,70 +1490,53 @@ async function renderScan(dish) {
     progress.hidden = false; bar.style.width = '0%';
     const isVideo = !!live || list.some((f) => f.type.startsWith('video/'));
     expected = meta ? OBJETIVO : live ? planCaptura(bottle.checked).target : Math.min(bottle.checked?60:CAPTURE_MAX, list.filter((f) => !f.type.startsWith('video/')).length + (isVideo ? VIDEO_FRAMES : 0));
-    let captureId,queue,made=0,sent=0,retrying=false,draining=false;
-    const preventExit=e=>{e.preventDefault();e.returnValue='';};
-    window.addEventListener('beforeunload',preventExit);
-    const stop=el('button',{type:'button',class:'btn ghost',text:'Cancelar envío',hidden:true});
-    progress.after(stop);
-    stop.onclick=()=>queue?.cancel();
-    const show=()=>{
-      const info=retrying?'Reconectando…':sent+' enviadas';
-      status.textContent=draining
-        ? 'Captura guardada · '+sent+'/'+made+' enviadas. '+(retrying?'Reconectando. ':'')+'Mantén esta pantalla abierta.'
-        : made+'/'+expected+' capturadas · '+info;
-      const tag=document.querySelector('.guide .sync-count');
-      if(tag)tag.textContent=info;
-      bar.style.width=Math.round(sent/Math.max(expected,1)*100)+'%';
-    };
-    async function post(path,body,signal,json=false){
-      const abort=new AbortController();
-      const cancel=()=>abort.abort();
-      const timer=setTimeout(cancel,90000);
-      signal.addEventListener('abort',cancel,{once:true});
-      try{
-        return await api(path,{method:'POST',body,signal:abort.signal,...(json?{headers:{'Content-Type':'application/json'}}:{})});
-      }finally{clearTimeout(timer);signal.removeEventListener('abort',cancel);}
-    }
+    const datos = (mat) => ({ ...dimensions, mat: mat || undefined, matScale: mat ? dimensions.matScale : undefined, widthCm: mat ? undefined : dimensions.widthCm ?? (dimensions.bottle ? undefined : widthCm) });
+    let scan, made = 0;
     try {
-      captureId = (await api(`/api/admin/dishes/${encodeURIComponent(dish.id)}/captura`, { method:'POST' })).id;
-      const path='/api/admin/capturas/'+captureId;
-      queue=uploadQueue(await temporaryFrames(),(blobs,offset,signal)=>{
-        const fd=new FormData();
-        fd.append('offset',String(offset));
-        blobs.forEach((b,i)=>fd.append('fotos',b,'foto-'+(offset+i+1)+'.jpg'));
-        return post(path+'/fotos',fd,signal);
-      },(n,wait)=>{sent=n;retrying=wait;show();},BATCH);
-      const muestra=[];
-      for await(const blob of (live||frameSource(list))){
-        await queue.add(blob);
-        if(!live&&muestra.length<6&&made%6===0)muestra.push(blob);
-        made++;show();
+      scan = await (await gestorEnvios()).nuevo(dish, datos(null));
+      // El avance del envío se ve dentro de la cámara; la barra general queda para después.
+      const show = () => {
+        const f = scan.envio.ficha, red = scan.envio.estado === 'sin-red' ? 'Sin conexión' : `${f.enviadas} enviadas`;
+        status.textContent = `${made}/${expected} capturadas · ${red}`;
+        const tag = document.querySelector('.guide .sync-count');
+        if (tag) tag.textContent = red;
+        bar.style.width = `${Math.round(made / Math.max(expected, 1) * 100)}%`;
+      };
+      scan.envio.pintar = show;
+      const muestra = [];
+      for await (const blob of (live || frameSource(list))) {
+        await scan.add(blob, meta ? { basta: meta.basta === true, cuerpo: datos(meta.mat) } : undefined);
+        if (!live && muestra.length < 6 && made % 6 === 0) muestra.push(blob);
+        made++; show();
       }
-      if(isVideo && made<20)throw Error('Se necesitan al menos 20 vistas distintas y nítidas. Repite el escaneo más despacio.');
-      draining=true;expected=made;stop.hidden=false;show();
-      await queue.finish();
-      status.textContent='Enviando al motor 3D…';
+      if (isVideo && made < 20) throw Error('Se necesitan al menos 20 vistas distintas y nítidas. Repite el escaneo más despacio.');
       // Un vídeo de la galería también puede estar grabado sobre el tapete.
-      const mat=meta?.mat||(!live&&!dimensions.bottle?await buscarTapete(muestra):null);
-      const body=JSON.stringify({...dimensions,mat:mat||undefined,matScale:mat?dimensions.matScale:undefined,widthCm:mat?undefined:dimensions.widthCm??(dimensions.bottle?undefined:widthCm),expected:made});
-      const r=await retryUpload(()=>post(path+'/listo',body,queue.signal,true),queue.signal,()=>{retrying=true;show();});
-      await finished(r);
-    } catch(err){
-      if(captureId)api('/api/admin/capturas/'+captureId,{method:'DELETE'}).catch(()=>{});
-      if(!meta?.sinTapete)msg.replaceChildren(notice('error',err.message));
-      status.textContent='';progress.hidden=true;
+      if (!live && !dimensions.bottle) status.textContent = 'Comprobando el tapete…';
+      const mat = meta?.mat || (!live && !dimensions.bottle ? await buscarTapete(muestra) : null);
+      scan.envio.pintar = null;
+      await scan.lista(datos(mat));
+      await capturado(scan.envio);
+    } catch (err) {
+      if (scan) { scan.envio.pintar = null; await scan.cancelar(); }
+      if (!meta?.sinTapete) msg.replaceChildren(notice('error', err.message));
+      status.textContent = ''; progress.hidden = true;
       busy(false);
-    } finally{
-      window.removeEventListener('beforeunload',preventExit);
-      stop.remove();
-      await queue?.close();
     }
   }
 
+  /** Las fotos ya están a salvo en el móvil: se puede seguir usando el panel mientras se envían. */
+  async function capturado(envio) {
+    const back = state.returnTo;
+    state.returnTo = null;
+    const text = envios.dura ? 'Fotos guardadas en este móvil. Se envían solas: puedes seguir usando el panel. Si se cierra, el envío continúa al volver a abrirlo.' : 'Se están enviando las fotos. No cierres el panel hasta que termine.';
+    if (!back) { state.tab = 'platos'; shell(await renderDishes(notice('ok', text))); window.scrollTo({ top: 0 }); return; }
+    const link = el('a', { class: 'btn', href: back, text: '← Volver a la carta', hidden: envio.estado !== 'hecho' });
+    envio.alAcabar = () => { link.hidden = false; };
+    shell(el('section', { class: 'stack' }, notice('ok', text), link));
+  }
+
   async function finished(r) {
-    const done = notice('ok', r.engine === 'real'
-      ? `Escaneo recibido (${r.frames} fotos). El 3D tarda unos minutos${worker?.online ? '' : ' desde que el motor se conecte'}. Te aparecerá en Platos para que lo revises antes de ponerlo en la carta.`
-      : 'Foto recibida. El 3D aproximado estará en un momento; lo verás en Platos para revisarlo.');
+    const done = notice('ok', recibido(dish.name, r, worker));
     const back = state.returnTo;
     state.returnTo = null;
     if (back) shell(el('section', { class: 'stack' }, done, el('a', { class: 'btn', href: back, text: '← Volver a la carta' })));
@@ -1617,12 +1733,12 @@ async function renderRecording(dish) {
   setEngine(engine);
 }
 
-const SCAN_LABEL = { enviando: ['Enviando…', 'warn'], en_cola: ['3D en cola', 'warn'], procesando: ['3D procesándose', 'warn'], fallido: ['Escaneo fallido', 'off'] };
+const SCAN_LABEL = { enviando: ['Enviando fotos', 'warn'], en_cola: ['3D en cola', 'warn'], procesando: ['3D procesándose', 'warn'], fallido: ['Escaneo fallido', 'off'] };
 const scanBadge = (d) => {
   const l = SCAN_LABEL[d.scanStatus];
   if (!l) return null;
   const who = d.scanEngine === 'ia' ? 'IA' : ['real','local'].includes(d.scanEngine) ? 'Motor 3D' : 'KIRI';
-  return el('span', { class: `badge ${l[1]}`, title: d.scanError || '', text: d.scanStatus === 'fallido' ? l[0] : `${l[0]} (${who})` });
+  return el('span', { class: `badge ${l[1]}`, title: d.scanError || '', text: ['fallido', 'enviando'].includes(d.scanStatus) ? l[0] : `${l[0]} (${who})` });
 };
 
 /* ---------------- Equipo (solo propietarios) ---------------- */
@@ -1631,10 +1747,10 @@ const scanBadge = (d) => {
 function inviteBox(user, link) {
   const input = el('input', { type: 'text', readonly: true, value: link, class: 'hex', 'aria-label': 'Enlace de invitación' });
   const copied = el('span', { class: 'hint' });
-  const text = `Hola${user.name ? ` ${user.name}` : ''}, te doy acceso para editar la carta del restaurante. Abre este enlace y crea tu contraseña (caduca en 7 días): ${link}`;
+  const text = `Hola${user.name ? ` ${user.name}` : ''}, te doy acceso para editar la carta del restaurante. Abre este enlace para entrar (caduca en 7 días): ${link}`;
   return el('div', { class: 'notice ok stack invite-box' },
     el('strong', { text: `Enlace para ${user.email}` }),
-    el('span', { text: 'Compártelo solo con esa persona. Sirve una vez y caduca en 7 días. Entrará siempre con su correo y la contraseña que cree.' }),
+    el('span', { text: 'Compártelo solo con esa persona. Sirve una vez y caduca en 7 días. ' + (state.google ? 'Podrá entrar con Google o crear una contraseña.' : 'Entrará siempre con su correo y la contraseña que cree.') }),
     input,
     el('div', { class: 'row' },
       el('button', { class: 'btn small', type: 'button', text: 'Copiar enlace', onclick: async () => {
@@ -1674,8 +1790,8 @@ async function renderTeam() {
         : `Invitación pendiente${u.inviteExpires ? ` · caduca el ${new Date(u.inviteExpires).toLocaleDateString('es-ES')}` : ''}`;
       const rowMsg = el('div');
       const actions = u.you ? [el('span', { class: 'badge', text: 'Tú' })] : [
-        el('button', { class: 'btn ghost small', type: 'button', text: u.status === 'activo' ? 'Restablecer contraseña' : 'Nuevo enlace', onclick: async () => {
-          const ok = u.status !== 'activo' || await confirmDialog('¿Restablecer la contraseña?', `${u.email} dejará de poder entrar con su contraseña actual y se cerrarán sus sesiones. Le darás un enlace nuevo para crear otra.`, 'Restablecer');
+        el('button', { class: 'btn ghost small', type: 'button', text: u.status === 'activo' ? 'Restablecer acceso' : 'Nuevo enlace', onclick: async () => {
+          const ok = u.status !== 'activo' || await confirmDialog('¿Restablecer el acceso?', `Se cerrarán las sesiones de ${u.email} y su contraseña actual dejará de valer. Le darás un enlace nuevo para volver a entrar.`, 'Restablecer');
           if (!ok) return;
           try { const r = await api(`/api/admin/users/${u.id}/invite`, { method: 'POST' }); await draw(inviteBox(r.user, r.link)); } catch (err) { rowMsg.replaceChildren(notice('error', err.message)); }
         } }),
@@ -1691,6 +1807,7 @@ async function renderTeam() {
         el('div', {},
           el('strong', { text: u.name || u.email }),
           u.name ? el('div', { class: 'hint', text: u.email }) : null,
+          u.google ? el('div', { class: 'hint', text: `Entra con Google (${u.google})` }) : null,
           el('div', { class: 'badges' },
             el('span', { class: `badge${u.isOwner ? ' on' : ''}`, text: u.isOwner ? 'Propietario' : 'Equipo' }),
             el('span', { class: 'hint', text: status }))),
@@ -1700,7 +1817,7 @@ async function renderTeam() {
 
     box.replaceChildren(...[
       el('h2', { text: 'Equipo' }),
-      el('p', { class: 'hint', text: 'Cada persona entra con su correo y su propia contraseña, y su sesión queda abierta 90 días en su móvil. El equipo puede gestionar platos y escaneos. Los propietarios también gestionan accesos y ajustes.' }),
+      el('p', { class: 'hint', text: 'Cada persona entra con su propia cuenta, y su sesión queda abierta 90 días en su móvil. El equipo puede gestionar platos y escaneos. Los propietarios también gestionan accesos y ajustes.' }),
       flash || null,
       el('div', { class: 'stack' }, rows),
       el('h3', { text: 'Invitar a alguien' }),
@@ -1956,7 +2073,7 @@ async function renderLanguageSettings() {
     el('h2', { text: 'Idiomas y moneda' }),
     el('p', { class: 'hint', text: 'La carta se abre en el idioma del móvil de cada cliente (si está activado aquí) y tiene un selector de idioma. Los textos de la interfaz y los alérgenos ya están traducidos; los de tus platos los escribes tú o usas la traducción automática gratuita y la revisas.' }),
     el('div', { class: 'checks' }, boxes),
-    el('label', { class: 'check' }, showFx, 'Mostrar precio aproximado en la moneda del cliente (p. ej. ≈ 14,60 US$). El precio oficial sigue en euros.'),
+    el('label', { class: 'check' }, showFx, 'Mostrar precio aproximado en la moneda del cliente (p. ej. ≈ 14,60 US$). El precio que vale es el de tu carta. Si tus precios están en soles, todavía no hay conversión.'),
     others.length ? el('details', {},
       el('summary', { text: 'Subtítulo y categorías traducidos' }),
       el('div', { class: 'grid' },
@@ -2060,6 +2177,7 @@ function readHash() {
     invite: h.get('invitacion'),
     edit: h.get('editar'),
     scan: h.get('escanear'),
+    dishes: h.has('platos'),
     add: h.has('nuevo'),
     design: h.has('diseno'),
     back: back && back.startsWith(siteRoot + '/') && /^(?:index[.]html|plato[.]html)?(?:[?].*)?$/.test(back.slice(siteRoot.length+1)) ? back : null,
@@ -2069,21 +2187,29 @@ function readHash() {
 async function start() {
   const s = await localFetch('/api/admin/session', { cache: 'no-store' }).then((r) => r.json()).catch(() => null);
   state.signup = s?.signup === true;
+  state.google = s?.google === true;
+  const qs = new URLSearchParams(location.search), why = ACCESO[qs.get('acceso')];
+  if (why) history.replaceState(null, '', location.pathname + (qs.has('entrar') ? '?entrar' : '') + location.hash);
   if (!s) { view.replaceChildren(notice('error', 'No se puede conectar con el servidor. Si acaba de arrancar, espera un minuto y recarga.')); return; }
   if (!s.enabled) { view.replaceChildren(notice('error', 'El panel no está configurado en el servidor.')); return; }
   if(!siteRoot && location.search==='?registro'){renderSignup();return;}
-  if(!siteRoot && location.search==='?entrar'){renderLogin();return;}
+  if(!siteRoot && qs.has('elegir')){await renderChoice();return;}
+  if(!siteRoot && qs.has('entrar')){renderLogin(why);return;}
   const hash = readHash();
   if (hash.invite) { await renderInvite(hash.invite); return; }
   if (hash.code) { renderSetup(hash.code); return; }
   if (s.needsSetup) {
-    view.replaceChildren(el('div', { class: 'card stack login' }, el('h1', { text: 'Activa tu panel' }),
-      el('p', { class: 'muted', text: 'Abre el enlace de activación que te han enviado para crear tu cuenta.' })));
+    view.replaceChildren(el('div', { class: 'card stack login' }, el('h1', { text: 'Activa tu panel' }), why && notice('info', why),
+      el('p', { class: 'muted', text: `Abre el enlace de invitación que te han enviado${state.google && siteRoot ? ', o entra con Google si te invitaron con ese correo' : ' para crear tu cuenta'}.` }),
+      state.google && siteRoot && googleButton()));
     return;
   }
-  if (!s.loggedIn) { renderLogin(); return; }
+  if (!s.loggedIn) { renderLogin(why); return; }
   state.me = s.user;
-  state.tab = s.user?.superadmin ? 'restaurantes' : 'platos';
+  state.tab = s.user?.superadmin && !hash.dishes ? 'restaurantes' : 'platos';
+  if (hash.dishes) history.replaceState(null, '', location.pathname);
+  retomarEnvios();
+  mantener(api);
   if (siteRoot) document.querySelector('.brand .muted').textContent = '· Mi carta';
   const who = document.getElementById('who');
   if (who) who.textContent = s.user?.name || s.user?.email || '';
@@ -2108,6 +2234,8 @@ async function start() {
   route();
 }
 
+// Al tocar un aviso con el panel ya abierto se va a la lista, sin recargar.
+navigator.serviceWorker?.addEventListener('message', ({ data }) => { if (data?.aviso && state.me && !document.body.classList.contains('guide-open')) { state.tab = data.aviso.endsWith('#platos') ? 'platos' : state.tab; route(); } });
 start();
 
 // Administración de plataforma. Los enlaces a los paneles exigen la cuenta del local.
@@ -2116,7 +2244,7 @@ async function restaurantsView() {
   const write = (path, method, data) => api(root + path, {
     method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data),
   });
-  const list = el('div', { class: 'stack' });
+  const list = el('div', { class: 'stack' }), backup = el('div');
   const message = el('div', { 'aria-live': 'polite' });
   const name = el('input', { type: 'text', required: true, maxlength: 80, placeholder: 'La Terraza' });
   const email = el('input', { required: true, type: 'email', autocomplete: 'off' });
@@ -2188,7 +2316,7 @@ async function restaurantsView() {
       };
       const reset = el('button', {class:'btn ghost small', text:'Restablecer acceso'});
       reset.onclick = async () => {
-        if (!await confirmDialog('¿Restablecer el acceso?', owner.email+' dejará de poder entrar con su contraseña actual (y con su verificación en dos pasos) y tendrá que crear otra con el enlace nuevo. Hazlo solo si te lo ha pedido esa persona.', 'Restablecer')) return;
+        if (!await confirmDialog('¿Restablecer el acceso?', owner.email+' tendrá que volver a entrar con el enlace nuevo: su contraseña actual y su verificación en dos pasos dejan de valer. Hazlo solo si te lo ha pedido esa persona.', 'Restablecer')) return;
         run(reset, async () => inviteBox(owner, (await write('/'+site.slug+'/invite','POST',{id:owner.id,reset:true})).link));
       };
       return el('div',{class:'row'}, el('span',{text:owner.email + (owner.activated ? ' · Propietario' : ' · Pendiente')}),
@@ -2202,12 +2330,15 @@ async function restaurantsView() {
       owners, el('div',{class:'row'},stats,el('button',{class:'btn ghost small',text:'Consumo 3D',onclick:()=>openUsage(site.slug)}),site.active && motor,site.active && link(site.menu,'Ver carta'), site.active && link(site.panel,'Acceso del local'), toggle));
   }
   async function refresh() {
-    const {restaurants} = await api(root);
+    const {restaurants, backup:copia} = await api(root);
+    const dias = copia ? (Date.now() - new Date(copia.at)) / 86400_000 : null;
+    backup.replaceChildren(copia && dias < 3 ? el('p', { class: 'hint', text: `Última copia de seguridad: ${dateUsage(copia.at)} · ${copia.files} archivos · ${bytesUsage(copia.bytes)}` })
+      : notice('warn', copia ? `Hace ${Math.floor(dias)} días que no se guarda una copia de seguridad. Enciende la laptop y abre Gastro IQ Motor.` : 'Todavía no hay ninguna copia de seguridad. Se hace sola al abrir Gastro IQ Motor (0.19 o posterior) en la laptop.'));
     list.replaceChildren(...restaurants.map(card));
     if (!restaurants.length) list.append(el('p',{class:'muted',text:'Aquí aparecerá tu primer restaurante.'}));
   }
   await refresh();
-  return el('section',{class:'stack'}, el('h1',{text:'Restaurantes'}),
+  return el('section',{class:'stack'}, el('h1',{text:'Restaurantes'}), backup,
     state.signup && el('div',{class:'card stack'},el('h2',{text:'Registro abierto'}),
       el('p',{class:'muted',text:'Comparte este enlace. Cada restaurante crea su carta y se conecta al motor central.'}),
       el('a',{href:'/registro',target:'_blank',rel:'noopener',text:location.origin+'/registro'}),

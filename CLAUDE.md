@@ -17,3 +17,6 @@ Lee esto antes de tocar el repositorio.
 13. Lo que ve el comensal lo aprueba una persona del restaurante: el motor entrega un borrador, nunca cambia la carta de un local por sí solo. La nota que decide es el **parecido con las fotos** (`parecido` en `ia/calidad_3d.py`), no la nota técnica del archivo.
 14. El código nuevo del motor va dentro de los 13 archivos de `actualizaciones.mjs`: los ordenadores ya instalados rechazan un paquete con otros archivos. Tras cambiarlo: subir `VERSION`, `node generar-version.mjs` y llevar el commit a la rama `motor-estable`, que actualiza la laptop del propietario.
 15. Ningún HTML público puede llevar JavaScript incrustado: la política de seguridad (CSP) lo bloquea.
+16. Acceso (28-12-2026): Google y contraseña, **solo por invitación** y sin cargar código de Google en nuestras páginas. No hay secretos de Google. El comensal nunca se registra. Ver `docs/ACCESO.md`.
+17. Toda tabla nueva entra sola en la copia de seguridad (`lib/copia.mjs`). Si guarda secretos o archivos temporales, decláralo allí. `test/copia.test.mjs` tiene que seguir restaurando todo.
+18. Un aviso o una copia nunca pueden hacer fallar ni retrasar la operación principal.

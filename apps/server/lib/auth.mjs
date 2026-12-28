@@ -1,4 +1,4 @@
-// Acceso al panel: cada persona del restaurante entra con su correo y su contraseña.
+// Acceso al panel: cada persona del restaurante entra con su cuenta de Google (lib/acceso.mjs) o con su correo y su contraseña.
 // - El primer propietario se crea con un enlace de activación de un solo uso (scripts/setup-code.mjs),
 //   o, si venía de la versión con contraseña única, al entrar por primera vez con su correo y esa contraseña.
 // - Los propietarios invitan al resto con un enlace de un solo uso (7 días) que comparten por WhatsApp o en mano:
@@ -39,6 +39,12 @@ async function verifyHash(password, stored) {
   return Boolean(stored) && expected.length === key.length && timingSafeEqual(expected, key);
 }
 
+/** Una cuenta sirve para entrar si tiene contraseña o está unida a Google; si no, es una invitación pendiente. */
+export const isActive = (u) => Boolean(u && (u.hash || u.google_sub));
+const ACTIVE = '(hash IS NOT NULL OR google_sub IS NOT NULL)';
+/** Gasta el mismo tiempo que comprobar una contraseña real, para no revelar si un correo existe. */
+export const wasteTime = (password) => verifyHash(String(password || 'x'), null);
+
 export class AuthError extends Error {
   constructor(message, status = 400, extra = null) { super(message); this.status = status; this.extra = extra; }
 }
@@ -63,8 +69,9 @@ export const userOut = (u, me) => ({
   email: u.email,
   name: u.name,
   isOwner: u.is_owner,
-  status: u.hash ? 'activo' : 'invitado',
-  inviteExpires: u.hash ? null : u.invite_expires,
+  status: isActive(u) ? 'activo' : 'invitado',
+  inviteExpires: isActive(u) ? null : u.invite_expires,
+  google: u.google_email || null,
   lastLoginAt: u.last_login_at,
   you: me ? Number(me.id) === Number(u.id) : undefined,
 });
@@ -83,7 +90,7 @@ export function createAuth({ envPassword, secret }) {
     const message=site?'site/'+site.id+'/'+site.epoch+'/'+payload:payload;
     return b64url(createHmac('sha256',secret).update(message).digest());
   };
-  const userCount = async () => Number((await one('SELECT count(*)::int AS n FROM users WHERE hash IS NOT NULL')).n);
+  const userCount = async () => Number((await one(`SELECT count(*)::int AS n FROM users WHERE ${ACTIVE}`)).n);
 
   /** ¿Hay alguna forma de entrar? (si no, el panel pide el enlace de activación). */
   async function configured() {
@@ -106,7 +113,7 @@ export function createAuth({ envPassword, secret }) {
     try { data = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')); } catch { return null; }
     if (!(data.exp > Date.now() / 1000) || !Number.isInteger(data.u)) return null;
     const user = await one('SELECT * FROM users WHERE id = $1', [data.u]);
-    if (!user || !user.hash || user.session_version !== data.v) return null;
+    if (!isActive(user) || user.session_version !== data.v) return null;
     return user;
   }
 
@@ -177,6 +184,7 @@ export function createAuth({ envPassword, secret }) {
     if (!ok) throw new AuthError('El código no es correcto o ya se usó. Espera al siguiente.', 401, { otp: true });
   }
   function startTotp(user) {
+    if (!user.hash) throw new AuthError('Entras con Google: activa la verificación en dos pasos en tu cuenta de Google.', 409);
     const bytes = newSecret();
     return { key: base32(bytes), uri: otpauth(bytes, user.email), token: seal(Buffer.concat([Buffer.from(`${user.id}.`), bytes]), secret) };
   }
@@ -207,8 +215,9 @@ export function createAuth({ envPassword, secret }) {
 
   async function newInvite(id) {
     const code = randomBytes(18).toString('base64url');
+    await q('DELETE FROM push_subs WHERE user_id = $1', [id]);
     const user = await one(
-      `UPDATE users SET hash = NULL, totp_secret = NULL, totp_last = NULL, invite_hash = $2, invite_expires = now() + interval '${INVITE_DAYS} days',
+      `UPDATE users SET hash = NULL, google_sub = NULL, google_email = NULL, totp_secret = NULL, totp_last = NULL, invite_hash = $2, invite_expires = now() + interval '${INVITE_DAYS} days',
          session_version = session_version + 1 WHERE id = $1 RETURNING *`,
       [id, sha256hex(code)],
     );
@@ -233,7 +242,7 @@ export function createAuth({ envPassword, secret }) {
     return user;
   }
 
-  const ownersLeft = async (exceptId) => Number((await one('SELECT count(*)::int AS n FROM users WHERE is_owner AND hash IS NOT NULL AND id <> $1', [exceptId])).n);
+  const ownersLeft = async (exceptId) => Number((await one(`SELECT count(*)::int AS n FROM users WHERE is_owner AND ${ACTIVE} AND id <> $1`, [exceptId])).n);
 
   /** Nuevo enlace para alguien que olvidó su contraseña o no llegó a activarla: anula la anterior y cierra sus sesiones. */
   async function resetUser(me, id) {
@@ -263,7 +272,7 @@ export function createAuth({ envPassword, secret }) {
   async function findInvite(code) {
     if (typeof code !== 'string' || code.length < 10 || code.length > 100) return null;
     const user = await one('SELECT * FROM users WHERE invite_hash = $1', [sha256hex(code)]);
-    if (!user || user.hash || !(new Date(user.invite_expires) > new Date())) return null;
+    if (!user || isActive(user) || !(new Date(user.invite_expires) > new Date())) return null;
     return user;
   }
 
@@ -273,7 +282,7 @@ export function createAuth({ envPassword, secret }) {
     checkNewPassword(password);
     const accepted = await one(
       `UPDATE users SET hash = $2, invite_hash = NULL, invite_expires = NULL, session_version = session_version + 1, last_login_at = now()
-       WHERE id = $1 AND hash IS NULL AND invite_hash=$3 AND invite_expires>now() RETURNING *`,
+       WHERE id = $1 AND hash IS NULL AND google_sub IS NULL AND invite_hash=$3 AND invite_expires>now() RETURNING *`,
       [user.id, await hashPassword(password),sha256hex(code)],
     );
     if(!accepted)throw new AuthError('El enlace ya no está disponible.',403);
@@ -307,7 +316,7 @@ export function createAuth({ envPassword, secret }) {
   const ownerAction = fn => (me, ...args) => tx(async () => {
     await q('LOCK TABLE users IN SHARE ROW EXCLUSIVE MODE');
     const current = await getUser(me.id);
-    if (!current.hash || !current.is_owner || current.session_version !== me.session_version)
+    if (!isActive(current) || !current.is_owner || current.session_version !== me.session_version)
       throw new AuthError('Vuelve a iniciar sesión.', 403);
     return fn(me, ...args);
   });

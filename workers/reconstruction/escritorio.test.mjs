@@ -74,3 +74,84 @@ test('solo se devuelve al restaurante lo que se arregla repitiendo la toma',()=>
  for(const m of ['No se pudo situar la cámara en las fotos','No se ve ningún plato sobre el tapete. Colócalo','Quedó muy poco del plato'])assert.equal(deCaptura(m),true);
  for(const m of ['spawn RealityScan.exe ENOENT','out of memory','No se puede conectar con https://x',undefined])assert.equal(deCaptura(m),false);
 });
+
+import {copiar,conservar,ultimaCopia} from './app/servidor.mjs';
+import {createHash} from 'node:crypto';
+import {gzipSync} from 'node:zlib';
+import {mkdtemp,readdir,readFile,rm,writeFile} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+const sha=b=>createHash('sha256').update(b).digest('hex');
+
+/** Gastro IQ simulado: sirve la copia y sus archivos y cuenta lo que se le pide. */
+function servidor(archivos){
+  const pedidos=[],estado={archivos,fin:true,estropear:false,cabecera:null};
+  const api=async(path,{method='GET',json}={})=>{
+    pedidos.push(method+' '+path);
+    if(json)estado.hecha=json;
+    if(path.endsWith('/hecha'))return new Response('{}');
+    if(path==='/api/worker/copia'){
+      const lineas=[{gastroCopia:1},...estado.archivos.map((b,i)=>({s:i%2,t:'media',r:{id:'id-'+i,sha256:sha(b),size_bytes:b.length}})),{s:0,t:'dishes',r:{name:'"t":"media"'}},{fin:estado.fin}];
+      const gz=gzipSync(lineas.map(x=>JSON.stringify(x)).join('\n'));
+      return new Response(gz,{headers:{'x-sha256':estado.cabecera||sha(gz)}});
+    }
+    const i=Number(path.split('id-')[1]);
+    return estado.archivos[i]?new Response(estado.estropear?Buffer.from('otra cosa'):estado.archivos[i]):new Response('',{status:404});
+  };
+  return {api,pedidos,estado};
+}
+test('copia diaria: guarda datos y archivos, no repite descargas y repara lo dañado',async()=>{
+  const dir=await mkdtemp(join(tmpdir(),'copias-'));
+  try{
+    const a=Buffer.from('foto uno'),b=Buffer.from('modelo dos');
+    const s=servidor([a,b]);
+    const r=await copiar({api:s.api,dir,now:new Date(2026,11,28,9)});
+    assert.equal(r.archivos,2);
+    assert.deepEqual((await readdir(dir)).sort(),['2026-12-28.json','2026-12-28.ndjson.gz','LEEME.txt','archivos']);
+    assert.deepEqual(await readFile(join(dir,'archivos',sha(a).slice(0,2),sha(a))),a);
+    assert.ok(s.pedidos.includes('GET /api/worker/copia/archivo/1/id-1'));
+    assert.equal(s.estado.hecha.files,2);
+    assert.equal((await ultimaCopia(dir)).archivos,2);
+    s.pedidos.length=0;
+    await writeFile(join(dir,'archivos',sha(b).slice(0,2),sha(b)),'roto');
+    await copiar({api:s.api,dir,now:new Date(2026,11,29,9)});
+    assert.deepEqual(s.pedidos.filter(p=>p.includes('archivo')),['GET /api/worker/copia/archivo/1/id-1'],'solo el dañado');
+    assert.deepEqual(await readFile(join(dir,'archivos',sha(b).slice(0,2),sha(b))),b);
+  }finally{await rm(dir,{recursive:true,force:true});}
+});
+test('una copia dañada, cortada o con un archivo alterado no se da por buena ni pisa la anterior',async()=>{
+  const dir=await mkdtemp(join(tmpdir(),'copias-'));
+  try{
+    const s=servidor([Buffer.from('x')]),now=new Date(2026,11,28,9);
+    s.estado.cabecera='0'.repeat(64);await assert.rejects(copiar({api:s.api,dir,now}),/dañada/);
+    s.estado.cabecera=null;s.estado.fin=false;await assert.rejects(copiar({api:s.api,dir,now}),/incompleta/);
+    s.estado.fin=true;s.estado.estropear=true;await assert.rejects(copiar({api:s.api,dir,now}),/archivo llegó dañado/);
+    assert.equal(await ultimaCopia(dir),null);
+    await assert.rejects(copiar({api:async()=>new Response('',{status:404}),dir,now}),/todavía no ofrece/);
+  }finally{await rm(dir,{recursive:true,force:true});}
+});
+test('conserva 14 días y el primero de cada mes; solo borra archivos suyos que ya no usa nadie',async()=>{
+  const dias=[];for(let d=new Date(2025,8,1);d<new Date(2026,11,29);d.setDate(d.getDate()+1))dias.push(d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'));
+  const quedan=conservar(dias);
+  assert.ok(quedan.has('2026-12-15')&&quedan.has('2026-12-28')&&quedan.has('2026-12-01')&&quedan.has('2026-01-01'));
+  assert.ok(!quedan.has('2026-12-14')&&!quedan.has('2025-12-01')&&!quedan.has('2026-06-02'));
+  assert.equal(quedan.size,14+12);
+  const dir=await mkdtemp(join(tmpdir(),'copias-'));
+  try{
+    const vieja=Buffer.from('plato retirado'),actual=Buffer.from('plato actual'),s=servidor([vieja]);
+    const hay=b=>readFile(join(dir,'archivos',sha(b).slice(0,2),sha(b))).then(()=>true,()=>false);
+    await copiar({api:s.api,dir,now:new Date(2026,0,2)}); // primero de su mes: se queda
+    s.estado.archivos=[actual];
+    await writeFile(join(dir,'mis-notas.txt'),'no tocar');
+    for(let i=1;i<=20;i++)await copiar({api:s.api,dir,now:new Date(2026,11,i)});
+    assert.equal(await hay(vieja),true);
+    for(let m=1;m<=12;m++)await copiar({api:s.api,dir,now:new Date(2027,m,3)});
+    assert.equal(await hay(vieja),false,'ninguna copia conservada la usa');
+    assert.equal(await hay(actual),true);
+    assert.equal(await readFile(join(dir,'mis-notas.txt'),'utf8'),'no tocar');
+    // Un manifiesto ilegible: no se borra nada por si acaso.
+    await writeFile(join(dir,'2027-12-01.json'),'{');s.estado.archivos=[vieja];
+    await copiar({api:s.api,dir,now:new Date(2027,11,20)});
+    assert.equal(await hay(actual),true);
+  }finally{await rm(dir,{recursive:true,force:true});}
+});
