@@ -1,4 +1,6 @@
 """Reparación conservadora antes de texturizar. Coordenadas del plato, +Y arriba."""
+from functools import lru_cache
+
 import numpy as np
 
 
@@ -81,11 +83,34 @@ def parches(v, caras, radio, ruido):
 
 
 def coordenadas_borde(xz, ajuste):
-    """Coordenadas respecto a la vajilla, independientes del eje del recorte."""
-    cx, cz, a, b, theta, n = ajuste
+    """Coordenadas respecto a la vajilla, independientes del eje del recorte: 1 en el borde.
+    Tras los seis números de la superelipse puede venir una tabla con la corrección por ángulo (formas libres)."""
+    cx, cz, a, b, theta, n = ajuste[:6]
     c, s = np.cos(theta), np.sin(theta)
     x, z = (xz - [cx, cz]).T
-    return (np.abs((c*x+s*z)/a)**n + np.abs((c*z-s*x)/b)**n)**(1/n)
+    r = (np.abs((c*x+s*z)/a)**n + np.abs((c*z-s*x)/b)**n)**(1/n)
+    return r / correccion(ajuste, x, z) if len(ajuste) > 6 else r
+
+
+def por_angulo(tabla, ang):
+    """Valor de una tabla repartida por la vuelta completa (centros de sector), con interpolación circular."""
+    n = len(tabla)
+    return np.interp(np.mod(ang, 2 * np.pi), (np.arange(-1, n + 1) + .5) * 2 * np.pi / n, np.r_[tabla[-1], tabla, tabla[0]])
+
+
+def correccion(ajuste, x, z):
+    return por_angulo(np.asarray(ajuste[6:]), np.arctan2(z, x))
+
+
+def medidas(ajuste):
+    """Largo y fondo en metros. En una forma libre, los del menor rectángulo que la contiene."""
+    if len(ajuste) <= 6:
+        return 2 * max(ajuste[2], ajuste[3]), 2 * min(ajuste[2], ajuste[3])
+    p = punto_borde(ajuste, np.arange(360) * np.pi / 180)
+    g = np.arange(90) * np.pi / 180
+    w, h = np.ptp(p @ np.array([np.cos(g), np.sin(g)]), axis=0), np.ptp(p @ np.array([-np.sin(g), np.cos(g)]), axis=0)
+    k = int(np.argmin(w * h))
+    return float(max(w[k], h[k])), float(min(w[k], h[k]))
 
 
 def detectar_vajilla(vertices):
@@ -236,43 +261,43 @@ LATERAL = [(1, .93), (.996, .88), (.975, .80), (.93, .68), (.86, .52), (.78, .35
 LATERAL_HONDO = [(1, .95), (.996, .90), (.985, .80), (.96, .62), (.92, .45), (.86, .28), (.78, .14), (.68, .04), (.60, 0)]
 
 
-def contorno_exacto(p, radio_max, alto_min=.004):
-    """Contorno (superelipse) y altura del borde en metros, o None si no es una vajilla regular.
-    `p`: puntos de la superficie en el marco del tapete."""
-    from scipy.optimize import least_squares
-    p = p[(p[:, 1] > alto_min) & (np.hypot(p[:, 0], p[:, 2]) < radio_max)]
-    if len(p) < 2000:
-        return None
-    lo, hi = np.percentile(p[:, [0, 2]], [.5, 99.5], axis=0)
-    centro, n = (lo + hi) / 2, 128
+def ang_de(ajuste, rayo):
+    """Ángulo propio de la vajilla (el que usa punto_borde) de cada dirección en planta."""
+    return np.arctan2(rayo[:, 1], rayo[:, 0]) - ajuste[4]
+
+
+def borde_por_sector(p, centro, radios, alto, ajuste=None):
+    """Distancia al borde y altura de la cresta en cada sector: (ext, crestas, alto) o None si falta más de un 20 %.
+    Con `ajuste` la distancia se mide siguiendo esa forma; sin él, en círculos (`radios` = 1)."""
+    n = len(radios)
+    d = p[:, [0, 2]] - centro
+    s = (np.arctan2(d[:, 1], d[:, 0]) * n / (2 * np.pi)).astype(int) % n
+    r = np.hypot(*d.T) if ajuste is None else coordenadas_borde(p[:, [0, 2]], ajuste) * radios[s]
+    orden = np.lexsort((r, s))
+    cortes = np.searchsorted(s[orden], np.arange(n + 1))
+    ext, crestas = np.full(n, np.nan), np.full(n, np.nan)
     # El borde es la cresta exterior: en cada sector, el máximo de altura de los últimos milímetros.
-    alto = None
-    for vuelta in range(3):
-        d = p[:, [0, 2]] - centro
-        r, s = np.hypot(*d.T), (np.arctan2(d[:, 1], d[:, 0]) * n / (2 * np.pi)).astype(int) % n
-        orden = np.lexsort((r, s))
-        cortes = np.searchsorted(s[orden], np.arange(n + 1))
-        ext, crestas = np.full(n, np.nan), np.full(n, np.nan)
-        for k in range(n):
-            i = orden[cortes[k]:cortes[k + 1]]
-            if len(i) < 8:
-                continue
-            # El tejido que cuelga entre el borde y la mesa no cuenta: solo lo que está cerca de la cresta.
-            j = i if alto is None else i[p[i, 1] > .72 * alto]
-            if len(j) < 5:
-                continue
-            ext[k] = np.percentile(r[j], 98.5)
-            borde = p[j[r[j] > ext[k] - .008], 1]
-            crestas[k] = np.percentile(borde, 97 if np.ptp(borde) > .004 else 85)  # pared de bol o ala plana
-        ok = np.isfinite(ext)
-        if ok.sum() < .8 * n:
-            return None
-        alto = float(np.nanmedian(crestas))
-        ang = (np.arange(n) + .5) * 2 * np.pi / n
-        puntos = centro + np.c_[np.cos(ang), np.sin(ang)] * ext[:, None]
-        centro = np.nanmean([np.nanpercentile(puntos, 3, axis=0), np.nanpercentile(puntos, 97, axis=0)], axis=0)
-    puntos, crestas = puntos[ok], crestas[ok]
-    semi = (np.percentile(puntos, 97, axis=0) - np.percentile(puntos, 3, axis=0)) / 2
+    for k in range(n):
+        i = orden[cortes[k]:cortes[k + 1]]
+        if len(i) < 8:
+            continue
+        # El tejido que cuelga entre el borde y la mesa no cuenta: solo lo que está cerca de la cresta.
+        j = i if alto is None else i[p[i, 1] > .72 * alto]
+        if len(j) < 5:
+            continue
+        ext[k] = np.percentile(r[j], 98.5)
+        borde = p[j[r[j] > ext[k] - .008], 1]
+        crestas[k] = np.percentile(borde, 97 if np.ptp(borde) > .004 else 85)  # pared de bol o ala plana
+    if np.isfinite(ext).sum() < .8 * n:
+        return None
+    return ext, crestas, float(np.nanmedian(crestas))
+
+
+def forma_regular(puntos):
+    """Círculo, óvalo o rectángulo redondeado que mejor sigue el borde: (error, ajuste, nombre, distancias)."""
+    from scipy.optimize import least_squares
+    lo, hi = np.percentile(puntos, 3, axis=0), np.percentile(puntos, 97, axis=0)
+    centro, semi = (lo + hi) / 2, (hi - lo) / 2
     mejor = None
     # Primero lo sencillo: círculo; solo se acepta una forma con más parámetros si encaja claramente mejor.
     for grado in ("círculo", "óvalo", "rectángulo"):
@@ -292,20 +317,89 @@ def contorno_exacto(p, radio_max, alto_min=.004):
             e = float(np.percentile(np.abs(fit.fun), 80))
             if mejor is None or e < .6 * mejor[0] - .0003:
                 q = fit.x
-                mejor = (e, np.array([q[0], q[1], q[2], q[2], 0., 2.]) if grado == "círculo" else np.r_[q[:5], q[5] if len(q) > 5 else 2.], grado)
+                mejor = (e, np.array([q[0], q[1], q[2], q[2], 0., 2.]) if grado == "círculo" else np.r_[q[:5], q[5] if len(q) > 5 else 2.], grado, fit.fun)
         if mejor[0] < .0012:
             break
-    error, ajuste, forma = mejor
+    return mejor
+
+
+def contorno_exacto(p, radio_max, alto_min=.004):
+    """Contorno (superelipse) y altura del borde en metros, o None si no es una vajilla regular.
+    `p`: puntos de la superficie en el marco del tapete."""
+    p = p[(p[:, 1] > alto_min) & (np.hypot(p[:, 0], p[:, 2]) < radio_max)]
+    if len(p) < 2000:
+        return None
+    lo, hi = np.percentile(p[:, [0, 2]], [.5, 99.5], axis=0)
+    centro, n, alto = (lo + hi) / 2, 128, None
+    ang = (np.arange(n) + .5) * 2 * np.pi / n
+    rayo = np.c_[np.cos(ang), np.sin(ang)]
+    for _ in range(3):
+        medida = borde_por_sector(p, centro, np.ones(n), alto)
+        if medida is None:
+            return None
+        ext, crestas, alto = medida
+        puntos = centro + rayo * ext[:, None]
+        centro = np.nanmean([np.nanpercentile(puntos, 3, axis=0), np.nanpercentile(puntos, 97, axis=0)], axis=0)
+    puntos = puntos[np.isfinite(ext)]
+    mejor = forma_regular(puntos)
+    # En un lado recto visto de refilón, el punto más lejano de cada sector no está en su centro: se vuelve a medir
+    # siguiendo la forma encontrada. En un círculo no cambia nada.
+    for _ in range(2 if mejor[2] != "círculo" or np.percentile(np.abs(mejor[3]), 95) > .002 else 0):
+        ajuste = mejor[1]
+        medida = borde_por_sector(p, ajuste[:2], np.hypot(*punto_borde(ajuste, ang_de(ajuste, rayo)).T), alto, ajuste)
+        if medida is None:
+            return None
+        ext, crestas, alto = medida
+        puntos = (ajuste[:2] + rayo * ext[:, None])[np.isfinite(ext)]
+        mejor = forma_regular(puntos)
+    ok = np.isfinite(ext)
+    crestas = crestas[ok]
+    error, ajuste, forma, resto = mejor
+    # Plato hecho a mano, triangular, de esquinas vivas…: se sigue su contorno real en vez de forzar una forma regular.
+    lejos = float(np.percentile(np.abs(resto), 95))
+    if lejos > .002:
+        libre = contorno_libre(puntos, ajuste)
+        if libre is not None and libre[0] < .7 * lejos:
+            medida = borde_por_sector(p, ajuste[:2], np.hypot(*punto_borde(libre[2], ang_de(ajuste, rayo)).T), alto, libre[2])
+            if medida is not None:  # segunda medida, ya siguiendo ese contorno
+                visto = np.isfinite(medida[0])
+                fino = contorno_libre((ajuste[:2] + rayo * medida[0][:, None])[visto], ajuste)
+                if fino is not None:
+                    libre, ok, crestas, alto = fino, visto, medida[1][visto], medida[2]
+            error, ajuste, forma = libre[1], libre[2], "irregular"
     desnivel = float(np.percentile(np.abs(crestas - alto), 75))
     if error > .0035 or desnivel > .0045 or alto < .006:
         return None
     return {"ajuste": ajuste, "alto": alto, "error": error, "desnivel": desnivel, "forma": forma, "cobertura": float(ok.mean())}
 
 
+def contorno_libre(puntos, ajuste, n=128):
+    """Corrige la superelipse con lo que se aparta de ella en cada dirección: (error al 95 %, error al 80 %, ajuste) o
+    None. Un plato es casi convexo; si el contorno tiene entrantes, es comida que tapa el borde."""
+    from scipy.ndimage import gaussian_filter1d, median_filter
+    from scipy.spatial import ConvexHull
+    d = puntos - ajuste[:2]
+    ang, k = np.arctan2(d[:, 1], d[:, 0]), coordenadas_borde(puntos, ajuste)
+    o = np.argsort(ang)
+    a, q = ang[o], k[o]
+    sector = (np.arange(n) + .5) * 2 * np.pi / n
+    tabla = np.interp(np.mod(sector + np.pi, 2 * np.pi) - np.pi, np.r_[a[-1] - 2 * np.pi, a, a[0] + 2 * np.pi], np.r_[q[-1], q, q[0]])
+    tabla = gaussian_filter1d(median_filter(tabla, 3, mode="wrap"), .8, mode="wrap")
+    if not (.55 < tabla.min() and tabla.max() < 1.6):
+        return None
+    nuevo = np.r_[ajuste[:6], tabla]
+    p = punto_borde(nuevo, np.arange(720) * np.pi / 360)
+    q = np.roll(p, -1, axis=0)
+    if abs(np.sum(p[:, 0] * q[:, 1] - q[:, 0] * p[:, 1])) / 2 < .97 * ConvexHull(p).volume:
+        return None
+    e = np.abs(coordenadas_borde(puntos, nuevo) - 1) * np.hypot(*d.T)
+    return float(np.percentile(e, 95)), float(np.percentile(e, 80)), nuevo
+
+
 def perfil_superior(p, ajuste, alto, biblioteca=None):
     """Altura de la cara superior según el radio (0…1), solo donde el anillo es realmente plato.
     Devuelve (radios, alturas, fiable por anillo)."""
-    r = coordenadas_borde(p[:, [0, 2]], ajuste)
+    r = coordenadas_anillo(p[:, [0, 2]], ajuste)
     d = p[:, [0, 2]] - ajuste[:2]
     s = (np.arctan2(d[:, 1], d[:, 0]) * 24 / np.pi).astype(int) % 48
     centros = np.r_[np.arange(.02, .90, .02), np.arange(.90, 1.0, .01)]
@@ -350,12 +444,59 @@ def perfil_superior(p, ajuste, alto, biblioteca=None):
 
 def punto_borde(ajuste, ang):
     """Vector del centro al contorno en la dirección `ang` (ángulo del parámetro)."""
-    _, _, a, b, theta, n = ajuste
+    _, _, a, b, theta, n = ajuste[:6]
     x, z = np.cos(ang), np.sin(ang)
     k = (np.abs(x / a) ** n + np.abs(z / b) ** n) ** (-1 / n)
     x, z = x * k, z * k
     c, s = np.cos(theta), np.sin(theta)
-    return np.c_[c * x - s * z, s * x + c * z]
+    p = np.c_[c * x - s * z, s * x + c * z]
+    return p * correccion(ajuste, *p.T)[:, None] if len(ajuste) > 6 else p
+
+
+@lru_cache(maxsize=8)
+def tabla_anillos(ajuste, pasos=80):
+    """En un plato alargado el ala tiene el mismo ancho por los cuatro lados: sus anillos son paralelos al borde, no
+    copias reducidas del contorno. Devuelve (radios, tabla ángulo × radio) para pasar de una cosa a la otra, o None si
+    el plato es casi tan ancho como largo y ambas coinciden."""
+    from scipy.spatial import cKDTree
+    ajuste = np.array(ajuste)
+    largo, fondo = medidas(ajuste)
+    if largo < 1.08 * fondo:
+        return None
+    borde = cKDTree(punto_borde(ajuste, np.arange(6000) * np.pi / 3000))
+    rayo = punto_borde(ajuste, np.arange(SECTORES) * 2 * np.pi / SECTORES)
+    radios = np.r_[np.linspace(0, 1, pasos), np.linspace(1, 1.6, 25)[1:]]
+    d = borde.query((rayo[:, None] * radios[None, :, None]).reshape(-1, 2))[0].reshape(SECTORES, -1)
+    d[:, pasos - 1] = 0
+    c = 1 - np.where(radios <= 1, d, -d) / d[:, :pasos].max()
+    # Una pizca de radio hace la tabla estrictamente creciente también en el eje central.
+    return radios, .97 * np.maximum.accumulate(c, axis=1) + .03 * radios
+
+
+def coordenadas_anillo(xz, ajuste):
+    """Como coordenadas_borde (0 en el centro, 1 en el borde), con anillos paralelos al borde."""
+    r = coordenadas_borde(xz, ajuste)
+    tabla = tabla_anillos(tuple(map(float, ajuste)))
+    if tabla is None:
+        return r
+    radios, c = tabla
+    x, z = (xz - ajuste[:2]).T
+    u = np.mod(np.arctan2(z, x) - ajuste[4], 2 * np.pi) * SECTORES / (2 * np.pi)
+    i, w = u.astype(int) % SECTORES, u - np.floor(u)
+    k = np.clip(np.searchsorted(radios, r, side="right") - 1, 0, len(radios) - 2)
+    t = (r - radios[k]) / (radios[k + 1] - radios[k])  # más allá de la tabla sigue en línea recta
+    a, b = ((1 - t) * c[q, k] + t * c[q, k + 1] for q in (i, (i + 1) % SECTORES))
+    return (1 - w) * a + w * b
+
+
+def radio_anillo(ajuste, q, sectores):
+    """Fracción del contorno a la que queda el anillo `q` en cada sector."""
+    tabla = tabla_anillos(tuple(map(float, ajuste)))
+    if tabla is None:
+        return np.full(sectores, q)
+    radios, c = tabla
+    propio = np.array([np.interp(q, fila, radios) for fila in c])
+    return np.interp(np.arange(sectores) * SECTORES / sectores, np.arange(SECTORES + 1), np.r_[propio, propio[0]])
 
 
 def superficie_anillos(ajuste, perfil, sectores=SECTORES):
@@ -363,7 +504,8 @@ def superficie_anillos(ajuste, perfil, sectores=SECTORES):
     hacia arriba cuando el perfil va de dentro hacia fuera."""
     ang = np.arange(sectores) * 2 * np.pi / sectores
     rayo = punto_borde(ajuste, ang)
-    v = np.concatenate([np.c_[ajuste[0] + rayo[:, 0] * r, np.full(sectores, h), ajuste[1] + rayo[:, 1] * r] for r, h in perfil])
+    v = np.concatenate([np.c_[ajuste[0] + rayo[:, 0] * r, np.full(sectores, h), ajuste[1] + rayo[:, 1] * r]
+                        for r, h in ((radio_anillo(ajuste, q, sectores), h) for q, h in perfil)])
     i = np.arange(sectores)
     j = (i + 1) % sectores
     f = np.concatenate([np.r_[np.c_[k * sectores + i, k * sectores + j, (k + 1) * sectores + i],
@@ -380,7 +522,7 @@ def rehacer_vajilla(v, caras, vajilla, direcciones=None, biblioteca=None):
     if perfil is None:
         return None
     x, y, fiable = perfil
-    r = coordenadas_borde(v[:, [0, 2]], ajuste)
+    r = coordenadas_anillo(v[:, [0, 2]], ajuste)
     v = v.copy()
     objetivo = np.interp(r, x, y)
     # 1. Asentar: lo que está a menos de ~2 mm del plato medido, en anillos fiables, es plato.
@@ -406,7 +548,7 @@ def rehacer_vajilla(v, caras, vajilla, direcciones=None, biblioteca=None):
     labio = float(np.clip(alto - h(.985), -.001, .004))
     arriba = [(interior, h(interior) - .0004), (CORTE, h(CORTE)), *[(q, h(q)) for q in (.95, .965, .975)],
               (.985, max(h(.985), alto - .0012)), (.992, alto - .0001 + min(labio, 0)), (.997, alto - .0006)]
-    hondo = np.clip((alto / ((ajuste[2] + ajuste[3]) / 2) - .22) / .25, 0, 1)
+    hondo = np.clip((alto / (medidas(ajuste)[1] / 2) - .22) / .25, 0, 1)
     lat = (biblioteca or {}).get("lateral")
     lat = np.array(lat, float) if lat else np.array(LATERAL) * (1 - hondo) + np.array(LATERAL_HONDO) * hondo
     # El lateral nunca puede atravesar la cara superior: 3 mm de grosor como mínimo donde esta se conoce.
@@ -437,7 +579,8 @@ def rehacer_vajilla(v, caras, vajilla, direcciones=None, biblioteca=None):
     v4, f4 = superficie_anillos(ajuste, pie)
     oculto_v = np.vstack([v2, v4])
     oculto_f = np.vstack([f2[~ver], f4 + len(v2)])
-    resumen = {"widthCm": round(float(200 * max(ajuste[2], ajuste[3])), 1), "depthCm": round(float(200 * min(ajuste[2], ajuste[3])), 1),
+    largo, fondo = medidas(ajuste)
+    resumen = {"widthCm": round(100 * float(largo), 1), "depthCm": round(100 * float(fondo), 1),
                "heightCm": round(100 * alto, 2), "n": round(float(ajuste[5]), 2), "cobertura": round(float(fiable.mean()), 2),
                "arriba": [[round(float(a), 3), round(float(b / alto), 3)] for a, b in zip(x, y)][-80:],
                "lateral": [[round(float(a), 3), round(float(b / alto), 3)] for a, b in lateral]}
@@ -483,11 +626,11 @@ def piso(v, caras, ajuste, x, y, paso=.0035):
     """Trozos de plato limpio solo donde la malla tiene agujeros, medio milímetro por debajo."""
     vacio = np.empty((0, 3)), np.empty((0, 3), int)
     desde, hasta = float(x[0]), CORTE + .005
-    a = (ajuste[2] + ajuste[3]) / 2
+    a = medidas(ajuste)[1] / 2
     nr, ns = int((hasta - 0) * a / paso), SECTORES
     c = v[caras].mean(1)
     pts = np.vstack([c, v[np.unique(caras)]])
-    r = coordenadas_borde(pts[:, [0, 2]], ajuste)
+    r = coordenadas_anillo(pts[:, [0, 2]], ajuste)
     dx = pts[:, [0, 2]] - ajuste[:2]
     co, si = np.cos(ajuste[4]), np.sin(ajuste[4])
     ang = np.arctan2(-si * dx[:, 0] + co * dx[:, 1], co * dx[:, 0] + si * dx[:, 1])
