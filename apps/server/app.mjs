@@ -24,7 +24,7 @@ import { motorRoutes } from './rutas/motor.mjs';
 import { panelRoutes } from './rutas/panel.mjs';
 import { commonRoutes, publicRoutes, staticFiles } from './rutas/publico.mjs';
 
-export const VERSION = '0.20.1';
+export const VERSION = '0.21.0';
 const here = dirname(fileURLToPath(import.meta.url));
 const cartaDir = join(here, '../carta-lab');
 const panelDir = join(here, 'public/panel');
@@ -44,7 +44,7 @@ export async function createApp(env = process.env) {
   changed(); // nada leído antes vale para esta base de datos
   configureHttp({ behindCloudflare: Boolean(env.RENDER) });
   configureFrames({ dbMaxMb: env.DB_MAX_MB });
-  configureI18n({ translateUrl: env.TRANSLATE_URL, translateEmail: env.TRANSLATE_EMAIL, ratesUrl: env.RATES_URL });
+  configureI18n({ translateUrl: env.TRANSLATE_URL, translateEmail: env.TRANSLATE_EMAIL, ratesUrl: env.RATES_URL, solUrl: env.SOL_RATE_URL });
   configureKiri({ secret: env.SESSION_SECRET, envKey: env.KIRI_API_KEY, baseUrl: env.KIRI_BASE_URL });
   configureAvisos({ secret: env.SESSION_SECRET, contact: env.PUBLIC_URL || 'https://gastro-iq.onrender.com', admin: env.SUPERADMIN_USER_ID || '', ...env.AVISOS });
   const auth = createAuth({ envPassword: env.ADMIN_PASSWORD, secret: env.SESSION_SECRET });
