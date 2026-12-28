@@ -1,7 +1,7 @@
 // /api/admin: todo lo que exige haber entrado. Cada ruta comprueba aquí los permisos; las reglas están en lib/.
 import express from 'express';
 import QRCode from 'qrcode';
-import { restaurant, tx } from '../lib/base/db.mjs';
+import { one, restaurant, tx } from '../lib/base/db.mjs';
 import { getSettings, saveSettings } from '../lib/carta/ajustes.mjs';
 import { auditRequests, recentActivity } from '../lib/acceso/actividad.mjs';
 import { userOut } from '../lib/acceso/cuentas.mjs';
@@ -32,6 +32,21 @@ export function panelRoutes({ env, auth, wrap, json, publicBase }) {
   const gone = (res) => res.status(204).end();
   const isPlatform = (user) => platformOwner(user, env);
   admin.use(auth.requireAdmin, auditRequests);
+
+  /* ---------- Comerciales ----------
+   * Quien entra en la carta principal sin ser propietario es un comercial: solo ve y cambia los platos que añadió, y no
+   * elimina ninguno. En los locales, todo el equipo comparte la carta. */
+  const seller = (req) => (!restaurant() && !req.user.is_owner ? Number(req.user.id) : null);
+  const reserved = (req, res, next) => (seller(req) ? res.status(403).json({ error: 'Solo la administración.' }) : next());
+  const mine = (find) => wrap(async (req, res, next) => {
+    if (seller(req) && Number((await find(req.params.id))?.created_by) !== seller(req)) return res.status(404).json({ error: 'Ese plato no existe' });
+    next();
+  });
+  const scanDish = (id) => (/^\d{1,15}$/.test(id) ? one('SELECT d.created_by FROM scans s JOIN dishes d ON d.id=s.dish_id WHERE s.id=$1', [id]) : null);
+  admin.use('/dishes/:id', mine((id) => one('SELECT created_by FROM dishes WHERE id=$1', [id])));
+  admin.use(['/capturas/:id', '/scans/:id'], mine(scanDish));
+  admin.use(['/stats', '/usage'], reserved);
+  admin.use('/vajilla', (req, res, next) => (req.method === 'GET' ? next() : reserved(req, res, next)));
 
   /* ---------- Mi cuenta ---------- */
   const slowTry = guessLimit();
@@ -78,16 +93,16 @@ export function panelRoutes({ env, auth, wrap, json, publicBase }) {
   // 3D con IA al subir una foto: apagado desde el 14-12-2026 (decisión del propietario). Se reactiva con AUTO_FOTO_3D=1.
   const autoPhoto3d = async (req, id) => (env.AUTO_FOTO_3D === '1' && req.files?.photo?.[0] && !req.files?.model?.[0]
     ? startPhotoScan(id, {}, { auto: true }).catch(() => null) : null);
-  admin.get('/dishes', wrap(async (_req, res) => res.json(await adminDishes())));
+  admin.get('/dishes', wrap(async (req, res) => res.json(await adminDishes(seller(req)))));
   admin.post('/dishes', dishFiles, wrap(async (req, res) => {
-    const out = await createDish(req.body, req.files);
+    const out = await createDish(req.body, req.files, req.user.id);
     res.status(201).json({ ...out, foto3d: await autoPhoto3d(req, out.id) });
   }));
   admin.put('/dishes/:id', dishFiles, wrap(async (req, res) => {
     const out = await updateDish(req.params.id, req.body, req.files);
     res.json({ ...out, foto3d: await autoPhoto3d(req, out.id) });
   }));
-  admin.delete('/dishes/:id', wrap(async (req, res) => { await deleteDish(req.params.id); gone(res); }));
+  admin.delete('/dishes/:id', reserved, wrap(async (req, res) => { await deleteDish(req.params.id); gone(res); }));
   admin.patch('/dishes/:id/published', json, wrap(async (req, res) => res.json(await setPublished(req.params.id, req.body?.published === true))));
   admin.post('/dishes/:id/foto', dishFiles, wrap(async (req, res) => res.json(await setPhoto(req.params.id, req.files?.photo?.[0]?.buffer))));
   admin.post('/dishes/:id/reorient', json, wrap(async (req, res) => res.json(await reorientDish(req.params.id, req.body))));
@@ -124,7 +139,7 @@ export function panelRoutes({ env, auth, wrap, json, publicBase }) {
   }));
   admin.get('/scans', wrap(async (req, res) => {
     if (!restaurant()) await syncScans().catch(() => {});
-    res.json(await listScans(typeof req.query.dish === 'string' ? req.query.dish : null));
+    res.json(await listScans(typeof req.query.dish === 'string' ? req.query.dish : null, seller(req)));
   }));
   admin.post('/scans/:id/cancel', wrap(async (req, res) => { await cancelScan(Number(req.params.id)); ok(res); }));
   // Grabación para Meshroom o KIRI: solo en la raíz.

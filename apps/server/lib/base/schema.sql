@@ -205,3 +205,10 @@ CREATE TABLE IF NOT EXISTS push_subs (
   auth       text NOT NULL,
   created_at timestamptz NOT NULL DEFAULT now()
 );
+
+-- 0.23 · Quién añadió cada plato: en la carta principal, un comercial solo ve y cambia los suyos. Los anteriores se
+-- deducen del registro de actividad; sin autor, son de la administración.
+ALTER TABLE dishes ADD COLUMN IF NOT EXISTS created_by bigint;
+UPDATE dishes d SET created_by=u.id FROM audit a JOIN users u ON u.email=a.actor
+  WHERE d.created_by IS NULL AND a.action='Añadió un plato'
+    AND d.id=(SELECT x.id FROM dishes x WHERE x.created_at BETWEEN a.at-interval '5 seconds' AND a.at ORDER BY x.created_at DESC LIMIT 1);

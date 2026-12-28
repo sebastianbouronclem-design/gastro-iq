@@ -2,6 +2,15 @@
 
 **Versión:** v0.03 (en curso, 24-12-2026) · **Fase actual:** 0 — Laboratorio 3D y AR · **Coste acumulado:** 0 €
 
+## Comerciales con sus platos, venta para Perú y datos del responsable · Web 0.23.0 · 28 de diciembre de 2026
+
+Pedido por el propietario.
+
+- **Comerciales:** en la carta principal, quien no es propietario solo ve y cambia los platos que añadió, y no elimina ninguno. Lo aplica el servidor en todas las rutas de platos, escaneos, visitas y vajilla (`test/comerciales.test.mjs`). Autor en `dishes.created_by`; los platos anteriores se asignan con el registro de actividad. La administración ve de quién es cada uno. Al enseñar la carta con su sesión, un comercial ve la demostración y sus platos, no los de otros. **La carta pública sigue enseñando los platos publicados de todos.**
+- **Página de venta** (`restaurantes.html`): para Perú, en soles, con el escaneo hecho por el restaurante y un plato en 3D (el real que se marque como «Plato destacado»). No promete precio ni plazos.
+- **Tu empresa:** responsable, domicilio, correo, RUC/NIF y WhatsApp de ventas. Privacidad ampliada con lo que pide el reglamento peruano (DS 016-2024-JUS). Falta que el propietario publique sus datos y que lo revise un abogado.
+- **Dominio propio:** servidor preparado; pasos en [`DOMINIO.md`](DOMINIO.md).
+
 ## Moneda sin conversión y pestaña «Comerciales» · Web 0.22.0 · 28 de diciembre de 2026
 
 Decisión del propietario: la moneda se cambia, **no se convierte**. Se retiran los tipos de cambio (BCE y Frankfurter), los precios aproximados y la conversión de precios de la 0.21, que queda abajo como historial.

@@ -24,7 +24,7 @@ import { motorRoutes } from './rutas/motor.mjs';
 import { panelRoutes } from './rutas/panel.mjs';
 import { commonRoutes, publicRoutes, staticFiles } from './rutas/publico.mjs';
 
-export const VERSION = '0.22.0';
+export const VERSION = '0.23.0';
 const here = dirname(fileURLToPath(import.meta.url));
 const cartaDir = join(here, '../carta-lab');
 const panelDir = join(here, 'public/panel');
@@ -59,6 +59,15 @@ export async function createApp(env = process.env) {
     res.set(HEADERS);
     if (req.secure) res.set('Strict-Transport-Security', 'max-age=15552000');
     next();
+  });
+
+  // Con dominio propio (PUBLIC_URL), quien llegue por la dirección de Render sigue en el dominio: los QR ya impresos
+  // funcionan. Solo páginas: el motor de la laptop y los paneles abiertos siguen usando /api donde estaban.
+  const home = env.PUBLIC_URL ? new URL(env.PUBLIC_URL) : null;
+  app.use((req, res, next) => {
+    if (!home || req.hostname === home.hostname || !req.hostname.endsWith('.onrender.com')) return next();
+    if (!['GET', 'HEAD'].includes(req.method) || !(req.path.startsWith('/q/') || req.accepts(['json', 'html']) === 'html') || /^\/(r\/[^/]+\/)?(api|media|mobile|quick|healthz)(\/|$)/.test(req.path)) return next();
+    res.set('Cache-Control', 'no-store').redirect(302, home.origin + req.originalUrl);
   });
 
   // Las mismas rutas sirven a todos los locales: `site` se ejecuta dentro del local que indique la dirección.

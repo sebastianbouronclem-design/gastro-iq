@@ -4,7 +4,7 @@ import { describe } from '../base/errores.mjs';
 import { freeSpace } from '../modelos3d/fotogramas.mjs';
 
 const DAY = 24 * 3600_000;
-export const KEEP = { audit: '180 days', events: '800 days', upload: '12 hours' };
+export const KEEP = { audit: '180 days', events: '800 days', feedback: '730 days', upload: '12 hours' };
 
 /** Un local (o la raíz). Devuelve cuánto se borró de cada cosa. */
 export async function cleanSite() {
@@ -14,6 +14,7 @@ export async function cleanSite() {
     fotos: (await q("DELETE FROM scan_frames f USING scans s WHERE s.id=f.scan_id AND s.status IN ('listo','fallido') RETURNING 1")).length,
     actividad: (await q(`DELETE FROM audit WHERE at < now()-interval '${KEEP.audit}' RETURNING 1`)).length,
     visitas: (await q(`DELETE FROM events WHERE created_at < now()-interval '${KEEP.events}' RETURNING 1`)).length,
+    cuestionarios: (await q(`DELETE FROM feedback WHERE created_at < now()-interval '${KEEP.feedback}' RETURNING 1`)).length,
     // Restos de una subida que se cortó a medias. El día de margen deja terminar a las que están en marcha.
     archivos: (await q(`DELETE FROM media m WHERE m.created_at < now()-interval '1 day'
       AND NOT EXISTS (SELECT 1 FROM dishes d WHERE m.id IN (d.photo_id,d.model_id,d.draft_model_id,d.previous_model_id))

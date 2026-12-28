@@ -5,7 +5,7 @@ import { encuadrePlato, Selector, medirVideo, maximaResolucion, mejorVista, regi
 import { planCaptura, inclinacion, Orbit, sectorDe, SECTORES } from './angles.mjs?v=018';
 import { matCapture, buscarTapete } from './captura.mjs?v=020';
 import { OBJETIVO, escalaImpresa } from './tapete.mjs';
-import { renderReview, twoFactorCard, activityCard, platesCard, legalCard } from './extras.mjs?v=020';
+import { renderReview, twoFactorCard, activityCard, platesCard, companyPage } from './extras.mjs?v=023';
 // Gastro IQ · Panel del restaurante (laboratorio)
 // Sin build ni dependencias. Todo el texto entra con textContent (nunca innerHTML).
 
@@ -14,7 +14,9 @@ const topActions = document.getElementById('topActions');
 const siteRoot = location.pathname.match(/^\/r\/[a-z0-9-]+(?=\/)/)?.[0] || '';
 const scoped = path => typeof path === 'string' && /^\/(?!\/)/.test(path) && !path.startsWith(siteRoot + '/') ? siteRoot + path : path;
 const localFetch = (path, opts) => fetch(scoped(path), opts);
-const canDesign = () => !siteRoot || state.me?.isOwner;
+const canDesign = () => Boolean(state.me?.isOwner);
+/** Comercial: entra en la carta principal sin ser propietario. Solo ve lo suyo; el servidor aplica la misma regla. */
+const isSeller = () => !siteRoot && Boolean(state.me) && !state.me.isOwner;
 const state = { tab: 'platos', data: null };
 
 function el(tag, attrs = {}, ...children) {
@@ -263,12 +265,12 @@ const TABS = [
   ['platos', 'Platos'], ['diseno', 'Diseño'], ['estadisticas', 'Visitas'], ['ajustes', 'Ajustes y QR'],
 ];
 // Lo que solo le sirve a quien administra la plataforma no aparece en el panel de los restaurantes.
-const ADMIN_TABS = [['restaurantes', 'Restaurantes'], ['comerciales', 'Comerciales'], ['consumo', 'Motor 3D'], ['cuestionarios', 'Cuestionarios']];
+const ADMIN_TABS = [['restaurantes', 'Restaurantes'], ['comerciales', 'Comerciales'], ['empresa', 'Tu empresa'], ['consumo', 'Motor 3D'], ['cuestionarios', 'Cuestionarios']];
 
 function shell(content) {
   topActions.hidden = false;
   const tabs = el('div', { class: 'tabs', role: 'tablist' },
-    (state.me?.superadmin ? [...ADMIN_TABS, ...TABS] : TABS).filter(([id]) => id !== 'diseno' || canDesign()).map(([id, label]) => el('button', {
+    (state.me?.superadmin ? [...ADMIN_TABS, ...TABS] : TABS).filter(([id]) => (id !== 'diseno' || canDesign()) && (id !== 'estadisticas' || !isSeller())).map(([id, label]) => el('button', {
       type: 'button', role: 'tab', 'aria-selected': String(state.tab === id), text: label,
       onclick: () => { state.tab = id; route(); },
     })),
@@ -282,6 +284,7 @@ async function route() {
   try {
     if (state.tab === 'restaurantes' && state.me?.superadmin) loading.replaceWith(await restaurantsView());
     else if (state.tab === 'comerciales' && state.me?.superadmin) loading.replaceWith(await renderTeam());
+    else if (state.tab === 'empresa' && state.me?.superadmin) loading.replaceWith(await companyPage({ el, api, notice, field, email: state.me.email }));
     else if (state.tab === 'platos') loading.replaceWith(await renderDishes());
     else if (state.tab === 'diseno') loading.replaceWith(await renderDesign());
     else if (state.tab === 'consumo') loading.replaceWith(await usagePage());
@@ -305,7 +308,7 @@ async function renderDishes(flash) {
   ));
   if (flash) { flash.classList.add('flash'); wrap.append(flash); }
   if (!dishes.length) {
-    wrap.append(el('p', { class: 'card muted', text: 'Todavía no hay platos. Pulsa «Añadir plato» para subir el primero.' }));
+    wrap.append(el('p', { class: 'card muted', text: isSeller() ? 'Aquí verás los platos que añadas tú. Pulsa «Añadir plato» para crear el primero y escanearlo.' : 'Todavía no hay platos. Pulsa «Añadir plato» para subir el primero.' }));
     return wrap;
   }
   const pending = dishes.filter((d) => d.draft);
@@ -323,7 +326,7 @@ async function renderDishes(flash) {
       d.poster ? el('img', { src: `/${d.poster}`, alt: '', loading: 'lazy' }) : el('div', { class: 'noimg', 'aria-hidden': 'true' }),
       el('div', {},
         el('h3', { text: d.name }),
-        el('div', { class: 'meta', text: `${d.categoryName} · ${money(d.priceCents)}` }),
+        el('div', { class: 'meta', text: `${d.categoryName} · ${money(d.priceCents)}${d.author && !isSeller() ? ` · de ${d.author}` : ''}` }),
         d.scanStatus === 'fallido' && d.scanError ? el('div', { class: 'meta', text: d.scanError }) : null,
         el('div', { class: 'badges' },
           el('span', { class: `badge ${d.published ? 'on' : 'off'}`, text: d.published ? 'Publicado' : 'Oculto' }),
@@ -359,7 +362,7 @@ async function renderDishes(flash) {
             } catch (err) { alertInline(err.message); }
           },
         }),
-        el('button', {
+        isSeller() ? null : el('button', {
           class: 'btn ghost small', type: 'button', text: 'Eliminar',
           onclick: async () => {
             if (!await confirmDialog(`¿Eliminar «${d.name}»?`, 'Se borran también su foto y su modelo 3D. No se puede deshacer.')) return;
@@ -671,7 +674,7 @@ async function renderStats(site = null, days = 30) {
 /* ---------------- Cuestionarios ---------------- */
 
 const FEEDBACK_LABELS = {
-  local: 'Local', tipo: 'Tipo', platos: 'Nº de platos', interes: 'Interés (1–5)', platos_3d: 'Platos que digitalizaría',
+  nombre: 'Nombre', local: 'Local', ciudad: 'Distrito o ciudad', tipo: 'Tipo', platos: 'Nº de platos', interes: 'Interés (1–5)', platos_3d: 'Platos que digitalizaría',
   precio: 'Pagaría al mes', piloto: 'Quiere piloto', comentarios: 'Comentarios', contacto: 'Contacto', consentimiento: 'Consentimiento',
 };
 
@@ -680,10 +683,10 @@ async function renderFeedback() {
   const wrap = el('section', {},
     el('div', { class: 'head' },
       el('div', {}, el('h1', { text: 'Cuestionarios' }), el('span', { class: 'muted', text: `${list.length} respuestas` })),
-      el('a', { class: 'btn ghost small', href: '/restaurantes.html', target: '_blank', rel: 'noopener', text: 'Abrir página para restaurantes' })),
+      el('a', { class: 'btn ghost small', href: '/restaurantes.html', target: '_blank', rel: 'noopener', text: 'Abrir página de venta' })),
   );
   if (!list.length) {
-    wrap.append(el('p', { class: 'card muted', text: 'Aún no hay respuestas. Comparte la página para restaurantes con los locales que visites.' }));
+    wrap.append(el('p', { class: 'card muted', text: 'Aún no hay respuestas. Comparte la página de venta con los locales que visites.' }));
     return wrap;
   }
   const stack = el('div', { class: 'stack' });
@@ -790,7 +793,7 @@ async function renderSettings() {
   // Quien entra solo con Google no tiene contraseña aquí: su seguridad está en su cuenta de Google.
   const local = state.me?.password !== false;
   const avisos = await avisosCard({ ...ctx, superadmin: state.me?.superadmin });
-  const [twoFactor, activity, plates] = await Promise.all([local ? twoFactorCard(ctx) : el('div', { class: 'card grid' }, el('h2', { text: 'Tu acceso' }), el('p', { class: 'hint', text: `Entras con Google (${state.me.google}). La verificación en dos pasos se activa en tu cuenta de Google.` })), state.me?.isOwner ? activityCard(ctx) : null, platesCard(ctx)]);
+  const [twoFactor, activity, plates] = await Promise.all([local ? twoFactorCard(ctx) : el('div', { class: 'card grid' }, el('h2', { text: 'Tu acceso' }), el('p', { class: 'hint', text: `Entras con Google (${state.me.google}). La verificación en dos pasos se activa en tu cuenta de Google.` })), state.me?.isOwner ? activityCard(ctx) : null, isSeller() ? null : platesCard(ctx)]);
   const langCard = canDesign() && await renderLanguageSettings();
   const kiriForm = !siteRoot && state.me?.superadmin && (await kiriStatus())?.configured && await renderKiriSettings();
   const workerCard = state.me?.isOwner && await renderWorkerSettings();
@@ -1833,7 +1836,7 @@ async function renderTeam() {
 
     box.replaceChildren(...[
       el('h2', { text: siteRoot ? 'Equipo' : 'Comerciales de la demo' }),
-      el('p', { class: 'hint', text: !siteRoot ? 'Escribe su correo, pulsa «Crear enlace de invitación» y envíaselo por WhatsApp. Podrá añadir platos, escanearlos en 3D y enseñar la carta. No verá tus restaurantes ni podrá cambiar los ajustes.' : 'Cada persona entra con su propia cuenta, y su sesión queda abierta 90 días en su móvil. El equipo puede gestionar platos y escaneos. Los propietarios también gestionan accesos y ajustes.' }),
+      el('p', { class: 'hint', text: !siteRoot ? 'Escribe su correo, pulsa «Crear enlace de invitación» y envíaselo por WhatsApp. Podrá añadir platos, escanearlos en 3D y enseñar la carta. Solo verá y cambiará los platos que añada él, y no podrá eliminar ninguno. No verá tus restaurantes ni tus ajustes.' : 'Cada persona entra con su propia cuenta, y su sesión queda abierta 90 días en su móvil. El equipo puede gestionar platos y escaneos. Los propietarios también gestionan accesos y ajustes.' }),
       flash || null,
       ...(siteRoot ? [el('div', { class: 'stack' }, rows), el('h3', { text: 'Invitar a alguien' }), form]
         : [form, el('h3', { text: 'Quién tiene acceso' }), el('div', { class: 'stack' }, rows)]),
@@ -2351,7 +2354,9 @@ async function restaurantsView() {
     if (!restaurants.length) list.append(el('p',{class:'muted',text:'Aquí aparecerá tu primer restaurante.'}));
   }
   await refresh();
+  const company = (await api('/api/admin/restaurants/legal')).name;
   return el('section',{class:'stack'}, el('h1',{text:'Restaurantes'}), backup,
+    company ? null : el('div', { class: 'notice warn row' }, el('span', { text: 'Faltan tus datos de responsable en la página de privacidad.' }), el('button', { class: 'btn small', type: 'button', text: 'Rellenar', onclick: () => { state.tab = 'empresa'; route(); } })),
     state.signup && el('div',{class:'card stack'},el('h2',{text:'Registro abierto'}),
       el('p',{class:'muted',text:'Comparte este enlace. Cada restaurante crea su carta y se conecta al motor central.'}),
       el('a',{href:'/registro',target:'_blank',rel:'noopener',text:location.origin+'/registro'}),
@@ -2360,7 +2365,7 @@ async function restaurantsView() {
         try{await navigator.clipboard.writeText(location.origin+'/registro');btn.textContent='Enlace copiado';}
         catch{message.replaceChildren(notice('info',location.origin+'/registro'));}
       }})),
-    el('details',{class:'card',open:!state.signup||null},el('summary',{text:'Dar de alta un restaurante'}),form), message, list, await legalCard({el,api,notice,field}));
+    el('details',{class:'card',open:!state.signup||null},el('summary',{text:'Dar de alta un restaurante'}),form), message, list);
 }
 
 const usageLabels={models:'Modelos',mb:'Archivos (MB)',minutes:'Minutos',repeats:'Regeneraciones',watts:'Potencia media (W)',tariff:'Precio por kWh'};

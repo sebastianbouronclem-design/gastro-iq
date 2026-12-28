@@ -123,19 +123,33 @@ export async function platesCard({ el, api, confirmDialog }) {
   return box;
 }
 
-/** Datos del responsable para la página de privacidad (solo administración). */
-export async function legalCard({ el, api, notice, field }) {
-  const s = await api('/api/admin/restaurants/legal'), msg = el('div');
-  const name = el('input', { type: 'text', maxlength: 120, value: s.name }), contact = el('input', { type: 'email', maxlength: 120, value: s.contact });
-  const address = el('input', { type: 'text', maxlength: 160, value: s.address });
-  const form = el('form', { class: 'grid' },
-    el('p', { class: 'hint', text: 'Aparecen en la página de privacidad. Sin nombre y correo, la página no se enlaza desde las cartas. Pide a un abogado que revise el texto antes de vender el servicio.' }),
-    field('Nombre o razón social', name), field('Correo de contacto', contact), field('Dirección', address), msg,
-    el('div', { class: 'row end' }, el('a', { class: 'btn ghost small', href: '/privacidad.html', target: '_blank', rel: 'noopener', text: 'Ver página' }), el('button', { class: 'btn', type: 'submit', text: 'Guardar' })));
+/** «Tu empresa»: quién responde del servicio (sale en Privacidad y en la página de venta) y la dirección de la web. */
+export async function companyPage({ el, api, notice, field, email }) {
+  const s = await api('/api/admin/restaurants/legal'); const msg = el('div', { 'aria-live': 'polite' }); const state = el('div');
+  const input = (value, attrs) => el('input', { type: 'text', value: value || '', ...attrs });
+  const name = input(s.name, { required: true, maxlength: 120, placeholder: 'Nombre y apellidos, o razón social' });
+  const doc = input(s.doc, { maxlength: 20, placeholder: 'RUC o NIF' });
+  const address = input(s.address, { required: true, maxlength: 160, placeholder: 'Calle, número, ciudad y país', autocomplete: 'street-address' });
+  const contact = input(s.contact || email, { type: 'email', required: true, maxlength: 120 });
+  const whatsapp = input(s.whatsapp && `+${s.whatsapp}`, { inputmode: 'tel', maxlength: 24, placeholder: '+51 999 999 999', autocomplete: 'tel' });
+  const save = el('button', { class: 'btn', type: 'submit', text: 'Publicar datos' });
+  const show = (ok) => state.replaceChildren(ok ? notice('ok', 'Tus datos están publicados en la página de privacidad.') : notice('warn', 'Faltan tus datos. Hasta que los publiques, las cartas no enlazan la página de privacidad.'));
+  const form = el('form', { class: 'card grid' },
+    el('h2', { text: 'Responsable del servicio' }),
+    el('p', { class: 'hint', text: 'Cualquiera podrá ver estos datos: la ley pide que tus clientes sepan quién guarda su información y dónde escribirle.' }),
+    field('Nombre o razón social', name), field('Domicilio', address, 'La ley peruana pide un domicilio. Si no quieres publicar el de tu casa, usa el fiscal de tu empresa o uno para notificaciones.'),
+    field('Correo de contacto', contact, 'Aquí llegarán las peticiones de privacidad.'), field('RUC o NIF (opcional)', doc),
+    field('WhatsApp de ventas (opcional)', whatsapp, 'Añade un botón de WhatsApp a la página de venta. Escríbelo con el código del país.'), msg,
+    el('div', { class: 'row end' }, el('a', { class: 'btn ghost', href: '/privacidad.html', target: '_blank', rel: 'noopener', text: 'Ver privacidad' }), el('a', { class: 'btn ghost', href: '/restaurantes.html', target: '_blank', rel: 'noopener', text: 'Ver página de venta' }), save));
   form.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    try { await api('/api/admin/restaurants/legal', json('PUT', { name: name.value, contact: contact.value, address: address.value })); msg.replaceChildren(notice('ok', 'Guardado.')); }
+    e.preventDefault(); save.disabled = true;
+    try { const r = await api('/api/admin/restaurants/legal', json('PUT', { name: name.value, doc: doc.value, address: address.value, contact: contact.value, whatsapp: whatsapp.value })); show(Boolean(r.name)); msg.replaceChildren(notice('ok', 'Publicado.')); }
     catch (err) { msg.replaceChildren(notice('error', err.message)); }
+    save.disabled = false;
   });
-  return el('details', { class: 'card' }, el('summary', { text: 'Privacidad: datos del responsable' }), form);
+  show(Boolean(s.name));
+  const provisional = location.hostname.endsWith('.onrender.com');
+  return el('section', { class: 'stack' }, el('h1', { text: 'Tu empresa' }), state, form,
+    el('div', { class: 'card grid' }, el('h2', { text: 'Dirección de tu web' }), el('p', {}, el('strong', { text: location.host })),
+      el('p', { class: 'hint', text: provisional ? 'Es una dirección provisional. Cuando tengas dominio propio, esta seguirá llevando a la nueva, así que los QR ya impresos no dejan de funcionar.' : 'Es tu dominio propio.' })));
 }

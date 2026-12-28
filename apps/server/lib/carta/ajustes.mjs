@@ -40,17 +40,24 @@ export async function saveSettings(body) {
   return getSettings();
 }
 
-/** Responsable del servicio, común a todos los locales. Sin nombre y correo no se enlaza la página de privacidad. */
+/** Responsable del servicio, común a todos los locales. Es público. Sin nombre y correo no se enlaza la página de privacidad. */
+const LEGAL = { name: 120, contact: 120, address: 160, doc: 20, whatsapp: 15 };
 export async function legalInfo() {
-  const rows = await q("SELECT key,value FROM public.settings WHERE key IN ('legal_name','legal_contact','legal_address')");
+  const rows = await q("SELECT key,value FROM public.settings WHERE key LIKE 'legal!_%' ESCAPE '!'");
   const s = Object.fromEntries(rows.map((r) => [r.key.slice(6), r.value]));
-  return s.name && s.contact ? { name: s.name, contact: s.contact, address: s.address || '' } : { name: '', contact: '', address: '' };
+  const full = s.name && s.contact;
+  return Object.fromEntries(Object.keys(LEGAL).map((k) => [k, full ? s[k] || '' : '']));
 }
 export async function saveLegal(body) {
-  const contact = text(body.contact, 120), name = text(body.name, 120);
-  if ((name || contact) && !(name && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contact))) throw new AppError('Escribe el nombre del responsable y un correo válido.');
-  for (const [key, value] of [['legal_name', name], ['legal_contact', contact], ['legal_address', text(body.address, 160)]]) {
-    await q('INSERT INTO public.settings (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value', [key, value]);
+  const v = Object.fromEntries(Object.entries(LEGAL).map(([k, max]) => [k, text(k === 'whatsapp' ? String(body[k] || '').replace(/[\s().+-]/g, '') : body[k], max + 1)]));
+  if (Object.values(v).some(Boolean)) {
+    if (!v.name || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v.contact)) throw new AppError('Escribe el nombre del responsable y un correo válido.');
+    if (!v.address) throw new AppError('Falta el domicilio: la ley pide publicarlo.');
+    if (v.whatsapp && !/^[1-9]\d{8,14}$/.test(v.whatsapp)) throw new AppError('Escribe el WhatsApp con el código del país, por ejemplo +51 999 999 999.');
+    if (v.doc && !/^[A-Za-z0-9-]{6,20}$/.test(v.doc)) throw new AppError('Revisa el RUC o NIF.');
+  }
+  for (const [key, value] of Object.entries(v)) {
+    await q('INSERT INTO public.settings (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value', [`legal_${key}`, value.slice(0, LEGAL[key])]);
   }
   return legalInfo();
 }

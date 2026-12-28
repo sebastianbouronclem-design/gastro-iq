@@ -166,7 +166,7 @@ async function checkOwner() {
   try {
     const s = await fetch('api/admin/session', { cache: 'no-store', credentials: 'same-origin' }).then((r) => r.json());
     isOwner = s.loggedIn === true && s.user?.isOwner === true;
-    canDesign = !location.pathname.startsWith('/r/') || s.user?.isOwner;
+    canDesign = isOwner;
     return s.loggedIn === true;
   } catch {
     return false;
@@ -194,8 +194,12 @@ async function loadHidden(menu) {
   try {
     const res = await fetch('api/admin/dishes', { cache: 'no-store', credentials: 'same-origin' });
     if (!res.ok) return;
-    const { dishes } = await res.json();
+    const { dishes, demo } = await res.json();
     menu.hidden = dishes.filter((d) => !d.published);
+    // Un comercial ve la demostración con sus platos y solo puede tocar los suyos. `demo` solo le llega a él.
+    const own = new Set(dishes.map((d) => d.id));
+    if (demo) menu.dishes = menu.dishes.filter((d) => own.has(d.id) || demo.includes(d.id));
+    menu.own = own;
     const order = new Map(dishes.map((d, i) => [d.id, i]));
     for (const d of [...menu.dishes, ...menu.hidden]) d.order = order.get(d.id) ?? 1e6;
   } catch { /* sin conexión: la carta funciona igual */ }
@@ -389,7 +393,7 @@ function renderMenu(menu, root) {
         ),
         thumb,
       ),
-      owner ? el('div', { class: 'owner-row' },
+      owner && (!menu.own || menu.own.has(dish.id)) ? el('div', { class: 'owner-row' },
         el('a', { class: 'btn btn-sm', href: editUrl(dish.id), text: 'Editar' }),
         el('a', { class: 'btn btn-sm ghost', href: scanUrl(dish.id), text: 'Escanear 3D' }),
         toggle(dish, hidden)) : null,
@@ -435,7 +439,7 @@ function renderDish(menu, root) {
   root.replaceChildren();
   root.append(el('div', { class: 'topbar' },
     el('a', { class: 'back', href: withTable('index.html'), text: t('back') }),
-    owner && params.get('id') ? el('a', { class: 'btn btn-sm', href: editUrl(params.get('id')), text: 'Editar' }) : null,
+    owner && (!menu.own || menu.own.has(params.get('id'))) && params.get('id') ? el('a', { class: 'btn btn-sm', href: editUrl(params.get('id')), text: 'Editar' }) : null,
     pickers(menu),
     table ? el('span', { class: 'table-tag', text: t('table', { n: table }) }) : null,
   ));

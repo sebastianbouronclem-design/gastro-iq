@@ -36,6 +36,7 @@ apps/server/
 | --- | --- | --- |
 | Comensal | No se identifica | Carta publicada y sus archivos |
 | Equipo de un local | Sesión de ese local | Platos, fotos, escaneos, aprobar modelos, visitas |
+| Comercial | Sesión de la raíz, sin permiso de propietario | Añadir platos; ver, cambiar y escanear solo los suyos; no elimina |
 | Propietario de un local | Igual, con permiso de propietario | Además: ajustes, diseño, idiomas, equipo, actividad, clave del motor |
 | Administración | La cuenta `SUPERADMIN_USER_ID` de la raíz | Alta y suspensión de locales, consumo de todos, datos legales |
 | Motor central | Clave propia, solo `/api/worker` | Cola, fotos de los trabajos y copia de seguridad |
