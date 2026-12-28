@@ -5,7 +5,7 @@ import { readFile } from 'node:fs/promises';
 import sharp from 'sharp';
 import { tapete, Localizador, Cobertura, ANILLOS, OBJETIVO, escalaImpresa } from '../public/panel/tapete.mjs';
 import { leer } from '../public/panel/tapete-worker.mjs';
-import { MAX_PHOTO_FRAMES } from '../lib/worker.mjs';
+import { MAX_PHOTO_FRAMES } from '../lib/modelos3d/fotogramas.mjs';
 
 globalThis.document ??= {}; // captura.mjs solo usa el documento al abrir la cámara
 const { consejo } = await import('../public/panel/captura.mjs');

@@ -1,11 +1,11 @@
-import { crearEnvios, almacenMovil } from './envios.mjs?v=019';
-import { avisosCard, ofrecer, mantener, desactivar } from './avisos.mjs?v=019';
+import { crearEnvios, almacenMovil } from './envios.mjs?v=020';
+import { avisosCard, ofrecer, mantener, desactivar } from './avisos.mjs?v=020';
 import { perspectiva, ajustarVista } from '/visor.js';
 import { encuadrePlato, Selector, medirVideo, maximaResolucion, mejorVista, regionGuia, diagnostico, suficiente, rumbo } from './video-selection.mjs?v=015';
 import { planCaptura, inclinacion, Orbit, sectorDe, SECTORES } from './angles.mjs?v=018';
-import { matCapture, buscarTapete } from './captura.mjs?v=019';
+import { matCapture, buscarTapete } from './captura.mjs?v=020';
 import { OBJETIVO, escalaImpresa } from './tapete.mjs';
-import { renderReview, twoFactorCard, activityCard, platesCard, legalCard } from './extras.mjs?v=019';
+import { renderReview, twoFactorCard, activityCard, platesCard, legalCard } from './extras.mjs?v=020';
 // Gastro IQ · Panel del restaurante (laboratorio)
 // Sin build ni dependencias. Todo el texto entra con textContent (nunca innerHTML).
 
@@ -198,7 +198,7 @@ function renderLogin(message) {
 async function renderInvite(code) {
   let info;
   try {
-    const res = await localFetch(`/api/admin/invite?code=${encodeURIComponent(code)}`, { cache: 'no-store' });
+    const res = await localFetch('/api/admin/invite/ver', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code }) });
     info = await res.json();
     if (!res.ok) throw new Error(info.error || 'Invitación no válida');
   } catch (err) {
@@ -766,9 +766,20 @@ async function renderSettings() {
     try {
       await api('/api/admin/password', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ current: cur.value, next: nxt.value }) });
       cur.value = ''; nxt.value = '';
+      await mantener(api); // los avisos se apuntan de nuevo solo en este dispositivo
       pwMsg.append(notice('ok', 'Contraseña cambiada. Se ha cerrado tu sesión en los demás dispositivos.'));
     } catch (err) { pwMsg.append(notice('error', err.message)); }
   });
+
+  const sesMsg = el('div');
+  const sesBtn = el('button', { class: 'btn ghost', type: 'button', text: 'Cerrar en los demás dispositivos', onclick: async () => {
+    if (!await confirmDialog('¿Cerrar tu sesión en los demás dispositivos?', 'En este seguirás dentro. En los demás habrá que volver a entrar y dejarán de llegar los avisos.', 'Cerrar')) return;
+    sesBtn.disabled = true;
+    try { await api('/api/admin/sesiones/cerrar', { method: 'POST' }); await mantener(api); sesMsg.replaceChildren(notice('ok', 'Hecho. Solo queda abierta en este dispositivo.')); } catch (err) { sesMsg.replaceChildren(notice('error', err.message)); }
+    sesBtn.disabled = false;
+  } });
+  const sesCard = el('div', { class: 'card grid' }, el('h2', { text: 'Tu sesión' }),
+    el('p', { class: 'hint', text: 'Si pierdes un móvil o dejas el panel abierto en otro sitio, ciérralo desde aquí.' }), sesMsg, el('div', { class: 'row end' }, sesBtn));
 
   const teamCard = await renderTeam();
   const ctx = { el, api, notice, field, confirmDialog };
@@ -792,6 +803,7 @@ async function renderSettings() {
     langCard,
     plates,
     twoFactor,
+    sesCard,
     local && pwForm,
     activity,
     workerCard,
@@ -1292,7 +1304,7 @@ function pintarEnvio(e) {
   const quitar = btn('Descartar', 'ghost', async () => { if (await confirmDialog(`¿Descartar el escaneo de ${name}?`, 'Se borran sus fotos y tendrás que repetirlo.', 'Descartar')) envios.descartar(e); });
   const [texto, ...acciones] = e.estado === 'cortado' ? [`El escaneo de ${name} se cortó con ${f.total} fotos. Son suficientes para probar.`, btn('Enviar las que hay', 'accent', () => envios.seguir(e)), quitar]
     : e.estado === 'detenido' ? [`No se pudo enviar el escaneo de ${name}: ${e.error}`, !e.definitivo && btn('Reintentar', '', () => envios.seguir(e)), quitar]
-      : [`${e.estado === 'sin-red' ? 'Sin conexión. Seguirá solo' : 'Enviando'} · ${name} · ${f.enviadas} de ${f.total} fotos`, quitar];
+      : [`${e.estado === 'sin-red' ? (e.lleno ? 'En espera: hay muchos escaneos por procesar. Seguirá solo' : 'Sin conexión. Seguirá solo') : 'Enviando'} · ${name} · ${f.enviadas} de ${f.total} fotos`, quitar];
   const card = el('div', { class: `notice ${e.estado === 'detenido' ? 'error' : e.estado === 'enviando' ? 'info' : 'warn'} envio` }, el('span', { text: texto }), el('div', { class: 'row' }, acciones),
     el('div', { class: 'progress' }, el('span', { style: `width:${Math.round(f.enviadas / Math.max(1, f.total) * 100)}%` })));
   // Mientras llegan tandas solo cambian el texto y la barra: el botón no se mueve bajo el dedo.
@@ -1496,7 +1508,7 @@ async function renderScan(dish) {
       scan = await (await gestorEnvios()).nuevo(dish, datos(null));
       // El avance del envío se ve dentro de la cámara; la barra general queda para después.
       const show = () => {
-        const f = scan.envio.ficha, red = scan.envio.estado === 'sin-red' ? 'Sin conexión' : `${f.enviadas} enviadas`;
+        const f = scan.envio.ficha, red = scan.envio.estado === 'sin-red' ? (scan.envio.lleno ? 'Guardadas en el móvil' : 'Sin conexión') : `${f.enviadas} enviadas`;
         status.textContent = `${made}/${expected} capturadas · ${red}`;
         const tag = document.querySelector('.guide .sync-count');
         if (tag) tag.textContent = red;

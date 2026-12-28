@@ -2,14 +2,13 @@
 // del móvil (Scene Viewer en Android, conversión a USDZ en iPhone) no siempre entienden.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
 import { NodeIO } from '@gltf-transform/core';
 import { ALL_EXTENSIONS } from '@gltf-transform/extensions';
 import { quantize, textureCompress } from '@gltf-transform/functions';
 import sharp from 'sharp';
 import { createApp } from '../server.mjs';
-import { closeDb, q, one, toBuffer } from '../lib/db.mjs';
-import { migrateModelsForAr, needsArFix, storeRaw } from '../lib/media.mjs';
+import { closeDb, q, one, toBuffer } from '../lib/base/db.mjs';
+import { migrateModelsForAr, needsArFix, storeRaw } from '../lib/carta/archivos.mjs';
 
 let server; let base; let cookie = '';
 before(async () => {

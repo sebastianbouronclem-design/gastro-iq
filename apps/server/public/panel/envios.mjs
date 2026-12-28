@@ -13,11 +13,12 @@ export async function retryUpload(request, signal, notify, delay = 1000) {
     signal.throwIfAborted();
     try { return await request(); } catch (err) {
       if (signal.aborted || (err.status && err.status < 500 && ![408, 429].includes(err.status))) throw err;
-      notify();
+      notify(err);
       await new Promise((resolve, reject) => {
         const go = () => { clear(); resolve(); };
         const stop = () => { clear(); reject(signal.reason); };
-        const timer = setTimeout(go, Math.min(15000, delay * 2 ** Math.min(attempt, 4)));
+        // 507: el servidor no tiene sitio hasta que se procese algún escaneo. Preguntar a cada rato no lo acelera.
+        const timer = setTimeout(go, err.status === 507 ? delay * 300 : Math.min(15000, delay * 2 ** Math.min(attempt, 4)));
         const clear = () => { clearTimeout(timer); signal.removeEventListener('abort', stop); globalThis.removeEventListener?.('online', go); };
         signal.addEventListener('abort', stop, { once: true });
         globalThis.addEventListener?.('online', go, { once: true }); // en cuanto vuelve la red, sin esperar el turno
@@ -83,7 +84,7 @@ export function crearEnvios({ almacen, red, sitio = '', alCambiar = () => {}, al
   }
   const guardar = (e) => almacen.guardar({ ...e.ficha, visto: ahora() });
   const insistir = async (e, fn) => {
-    const r = await retryUpload(fn, e.ctl.signal, () => { if (e.estado !== 'sin-red') { e.estado = 'sin-red'; cambio(e); } }, espera);
+    const r = await retryUpload(fn, e.ctl.signal, (err) => { e.lleno = err?.status === 507; if (e.estado !== 'sin-red') { e.estado = 'sin-red'; cambio(e); } }, espera);
     e.estado = 'enviando';
     return r;
   };

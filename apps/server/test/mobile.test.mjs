@@ -5,7 +5,7 @@ import { NodeIO, getBounds } from '@gltf-transform/core';
 import { ALL_EXTENSIONS, KHRMaterialsUnlit } from '@gltf-transform/extensions';
 import sharp from 'sharp';
 import { inclinacion, cobertura } from '../public/panel/angles.mjs';
-import { compactModel } from '../lib/mobile.mjs';
+import { compactModel } from '../lib/modelos3d/movil.mjs';
 
 test('ángulo en horizontal y vertical, sensores ausentes y huecos en la vuelta', () => {
   assert.equal(inclinacion(null, 0), null);

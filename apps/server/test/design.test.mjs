@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, existsSync } from 'node:fs';
 import sharp from 'sharp';
 import { createApp } from '../server.mjs';
-import { closeDb } from '../lib/db.mjs';
+import { closeDb } from '../lib/base/db.mjs';
 import { FONTS, PRESETS, presetTheme, checkTheme, themeCss, themeVars, contrast, normalizeTheme, DEFAULT_PRESET } from '../../carta-lab/theme.mjs';
 
 const CARTA = new URL('../../carta-lab/', import.meta.url);

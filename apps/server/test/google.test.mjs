@@ -4,8 +4,8 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import { generateKeyPairSync, sign } from 'node:crypto';
 import { createApp } from '../server.mjs';
-import { closeDb, q, inRestaurant } from '../lib/db.mjs';
-import { sameMailbox } from '../lib/google.mjs';
+import { closeDb, q, inRestaurant } from '../lib/base/db.mjs';
+import { sameMailbox } from '../lib/acceso/google.mjs';
 
 const CLIENT = '123-abc.apps.googleusercontent.com';
 const good = generateKeyPairSync('rsa', { modulusLength: 2048 });

@@ -2,6 +2,47 @@
 
 **Versión:** v0.03 (en curso, 24-12-2026) · **Fase actual:** 0 — Laboratorio 3D y AR · **Coste acumulado:** 0 €
 
+## Inspección y reorganización del servidor · Web 0.20.0 · 28 de diciembre de 2026
+
+Pedido por el propietario el 28-12-2026: revisar todo el código, ordenarlo, optimizarlo y comprobar que no se filtran datos. El motor sigue en la 0.19.0. Mapa, permisos y datos guardados en [`ARQUITECTURA.md`](ARQUITECTURA.md).
+
+**Seguridad y datos.** No se encontraron secretos ni datos de clientes en el código ni en los 164 commits del historial, que es público. No se encontró forma de pasar de un local a otro. Se corrigió:
+
+- Las fotos y modelos de platos ocultos de la carta principal se podían abrir sin sesión si se conocía su dirección. En los locales ya estaba bien.
+- El límite de intentos se fiaba del último valor de `X-Forwarded-For`. Ahora usa la dirección que pone Cloudflare y, además, cuenta los fallos por correo.
+- Las respuestas al cuestionario, que pueden llevar un contacto, y los ajustes de la carta principal estaban abiertos a todo su equipo. Ahora, solo a propietarios.
+- La actividad de más de 180 días y las fotos de envíos a medias solo se borraban si alguien entraba al panel. Ahora hay limpieza diaria.
+- Contraseñas: coste mínimo de OWASP (las antiguas se refuerzan al entrar) y se rechazan las más comunes.
+- «Cerrar en los demás dispositivos», para un móvil perdido. Quien entraba con Google no tenía forma de hacerlo.
+- El código de invitación ya no viaja en la dirección, y el registro de errores no guarda los valores que cita PostgreSQL.
+
+**Funcionamiento.**
+
+- Preparar un modelo 3D va en un hilo aparte: antes paraba todas las cartas mientras duraba.
+- Un escaneo de 108 fotos ocupa 221 MB de los 1.024 de la base de datos. Unos pocos en espera la llenaban y no se habría podido ni entrar. Ahora se frena antes, el móvil conserva las fotos y avisa a la administración.
+- Si la base de datos no responde, la carta sigue saliendo. Al publicar o dormirse, el servidor termina lo que está en marcha.
+- Si la carta principal se quedaba sin platos, el siguiente arranque volvía a poner los de demostración y cambiaba el nombre.
+
+| Medida (mismo ordenador) | 0.19 | 0.20 |
+| --- | --- | --- |
+| Cartas paradas al guardar un modelo de 11 MB | 1,6 s en total, 0,6 s seguidos | Menos de 0,02 s |
+| Memoria máxima al guardar un modelo de 11 MB / 21 MB (hay 512) | 425 / 555 MB | 300 / 400 MB |
+| Consultas por visita a la carta de un local | 34 | 12 la primera, 0 las siguientes |
+| Consultas al arrancar con 20 locales | 86 | 4 |
+| Archivo más largo del servidor | 527 líneas | 345 líneas |
+
+| Prueba | Tipo | Resultado |
+| --- | --- | --- |
+| Servidor y panel | Automática (PGlite y PostgreSQL 16) | 158 de 158; 20 nuevas |
+| Todas las rutas del panel: sin sesión, con la de otro local, desde otra web y sin permiso | Automática, leídas del código | Correcto |
+| Motor y visor | Automática | 48 de 48 |
+| 88 respuestas de la 0.19 y la 0.20 sobre la misma base de datos | Comparación | Iguales, salvo horas, número de versión y orden de campos |
+| Modelos preparados con las dos versiones | Comparación | Idénticos byte a byte |
+| Recorrido con cámara, cortes, Google simulado, avisos, motor 0.19 y copia | Banco en Chromium | Correcto |
+| Volver a la 0.19 con la base de datos de la 0.20 | Ensayo | Carta y sesiones bien; quien entró con contraseña en la 0.20 necesita Google o un enlace nuevo |
+
+**Pendiente de comprobar en producción:** que Render entrega la dirección de Cloudflare (queda una línea `[red]` en el registro al arrancar) y el apagado ordenado al dormirse.
+
 ## Acceso con Google, envío que no se pierde, avisos y copias · Web 0.19.0 y Motor 0.19.0 · 28 de diciembre de 2026
 
 Pedido y autorizado por el propietario el 28-12-2026. Detalle y pasos en [`ACCESO.md`](ACCESO.md).

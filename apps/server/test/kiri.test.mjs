@@ -6,7 +6,7 @@ import { readFile } from 'node:fs/promises';
 import { zipSync } from 'fflate';
 import sharp from 'sharp';
 import { createApp } from '../server.mjs';
-import { closeDb } from '../lib/db.mjs';
+import { closeDb } from '../lib/base/db.mjs';
 
 const KEY = 'kiri-clave-de-prueba-123456';
 let kiriServer; let kiriBase; let server; let base; let cookie = '';

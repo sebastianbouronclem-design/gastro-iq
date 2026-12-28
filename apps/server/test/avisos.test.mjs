@@ -5,9 +5,9 @@ import { createDecipheriv, createECDH, createPublicKey, hkdfSync, randomBytes, v
 import { readFile } from 'node:fs/promises';
 import sharp from 'sharp';
 import { createApp } from '../server.mjs';
-import { closeDb, q, inRestaurant, setSetting } from '../lib/db.mjs';
-import { configureAvisos, encrypt, settled } from '../lib/avisos.mjs';
-import { motorState } from '../lib/worker.mjs';
+import { closeDb, q, inRestaurant, setSetting } from '../lib/base/db.mjs';
+import { configureAvisos, encrypt, settled } from '../lib/servicio/avisos.mjs';
+import { motorState } from '../lib/modelos3d/motor.mjs';
 
 let base; let server; let root; let chef; let mozo; let token;
 const sent = []; let answer = 201;

@@ -2,9 +2,9 @@ import {test,after,before} from 'node:test';
 import assert from 'node:assert/strict';
 import sharp from 'sharp';
 import QRCode from 'qrcode';
-import {createApp} from '../server.mjs';
-import {closeDb} from '../lib/db.mjs';
-import {PRESETS} from '../../carta-lab/theme.mjs';
+import { createApp } from '../server.mjs';
+import { closeDb } from '../lib/base/db.mjs';
+import { PRESETS } from '../../carta-lab/theme.mjs';
 
 let base,server,root,a,b;
 const email='persona@example.test';

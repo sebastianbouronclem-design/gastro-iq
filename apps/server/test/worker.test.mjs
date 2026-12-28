@@ -5,7 +5,7 @@ import { readFile } from 'node:fs/promises';
 import { unzipSync } from 'fflate';
 import sharp from 'sharp';
 import { createApp } from '../server.mjs';
-import { closeDb, q } from '../lib/db.mjs';
+import { closeDb, q } from '../lib/base/db.mjs';
 
 let server; let base; let cookie = ''; let token = '';
 before(async () => {

@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import sharp from 'sharp';
 import { createApp } from '../server.mjs';
-import { closeDb } from '../lib/db.mjs';
+import { closeDb } from '../lib/base/db.mjs';
 
 let server; let base; let cookie = '';
 const origin = () => ({ Origin: base });

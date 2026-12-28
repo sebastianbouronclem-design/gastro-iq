@@ -1,0 +1,107 @@
+// Convierte la copia móvil de un modelo al formato de iPhone (USDZ). Se ejecuta en un hilo aparte: ver taller.mjs.
+import { NodeIO } from '@gltf-transform/core';
+import { zipSync, strToU8 } from 'fflate';
+
+function pack(files) {
+  const entries={};
+  let offset=0;
+  for(const [name,data] of Object.entries(files)){
+    // Cada entrada USDZ empieza en un múltiplo de 64, sin compresión.
+    offset+=30+name.length+4;
+    const padding=(64-offset%64)%64;
+    entries[name]=[data,{extra:{1986:new Uint8Array(padding)}}];
+    offset+=padding+data.length;
+  }
+  return Buffer.from(zipSync(entries,{level:0,mtime:new Date(2020,0,1)}));
+}
+
+function requireValid(ok){if(!ok)throw Error('Usar conversión local');}
+function num(n,digits=7){requireValid(Number.isFinite(n));return Number(n.toFixed(digits));}
+function tuples(a,convert,digits=5){
+  const values=[],v=[];
+  for(let i=0;i<a.getCount();i++)values.push('('+convert(a.getElement(i,v)).map(n=>num(n,digits)).join(',')+')');
+  return '['+values.join(',')+']';
+}
+
+export async function quickLook(bytes){
+  requireValid(bytes.length<=3000000);
+  const doc=await new NodeIO().readBinary(bytes);
+  const root=doc.getRoot(), scene=root.getDefaultScene()||root.listScenes()[0];
+  const files={}, textures=new Map();
+  let count=0, vertices=0, triangles=0;
+  let usd=`#usda 1.0
+(
+ defaultPrim = "Gastro"
+ metersPerUnit = 1
+ upAxis = "Y"
+)
+def Xform "Gastro" {
+`;
+  function texture(t){
+    requireValid(t?.getMimeType()==='image/jpeg');
+    if(!textures.has(t)){
+      const name='t'+textures.size+'.jpg';
+      files[name]=t.getImage();
+      textures.set(t,name);
+    }
+    return textures.get(t);
+  }
+  scene.traverse(node=>{
+    if(!node.getMesh())return;
+    const m=node.getWorldMatrix();
+    // Los GLB compactados tienen escala uniforme positiva y traslación.
+    requireValid([1,2,4,6,8,9].every(i=>Math.abs(m[i])<1e-7) && m[0]>0 &&
+      Math.abs(m[0]-m[5])+Math.abs(m[5]-m[10])<1e-7);
+    for(const p of node.getMesh().listPrimitives()){
+      const mat=p.getMaterial(), idx=p.getIndices(), pos=p.getAttribute('POSITION'),
+        normal=p.getAttribute('NORMAL'), uv=p.getAttribute('TEXCOORD_0');
+      requireValid(++count<=16 && p.getMode()===4 && idx && pos && normal && uv && mat &&
+        mat.getAlphaMode()==='OPAQUE' && mat.getBaseColorFactor().every(c=>c===1) &&
+        mat.getMetallicFactor()===0 && !mat.getNormalTexture() && !mat.getEmissiveTexture());
+      vertices+=pos.getCount(); triangles+=idx.getCount()/3;
+      requireValid(vertices<=45000 && triangles<=30000 && Number.isInteger(triangles));
+      const base='/Gastro/M'+count, rgb=texture(mat.getBaseColorTexture());
+      const rough=mat.getMetallicRoughnessTexture();
+      requireValid(!rough||mat.getRoughnessFactor()===1);
+      const sampler=(name,img,space)=>`
+  def Shader "${name}" {
+   uniform token info:id = "UsdUVTexture"
+   asset inputs:file = @${img}@
+   token inputs:sourceColorSpace = "${space}"
+   float2 inputs:st.connect = <${base}/UV.outputs:result>
+   float3 outputs:rgb
+   float outputs:g
+  }`;
+      usd+=` def Mesh "Objeto${count}" (
+  prepend apiSchemas = ["MaterialBindingAPI"]
+ ) {
+  uniform token subdivisionScheme = "none"
+  bool doubleSided = true
+  int[] faceVertexCounts = [${'3,'.repeat(idx.getCount()/3).slice(0,-1)}]
+  int[] faceVertexIndices = [${idx.getArray().join(',')}]
+  point3f[] points = ${tuples(pos,v=>v.map((x,i)=>x*m[5*i]+m[12+i]))}
+  normal3f[] normals = ${tuples(normal,v=>v,4)} (interpolation = "vertex")
+  texCoord2f[] primvars:st = ${tuples(uv,([u,v])=>[u,1-v])} (interpolation = "vertex")
+  rel material:binding = <${base}>
+ }
+ def Material "M${count}" {
+  token outputs:surface.connect = <${base}/PBR.outputs:surface>
+  def Shader "PBR" {
+   uniform token info:id = "UsdPreviewSurface"
+   color3f inputs:diffuseColor.connect = <${base}/Color.outputs:rgb>
+   float inputs:metallic = 0
+   float inputs:roughness${rough?'.connect = <'+base+'/R.outputs:g>':' = '+num(mat.getRoughnessFactor())}
+   token outputs:surface
+  }
+  def Shader "UV" {
+   uniform token info:id = "UsdPrimvarReader_float2"
+   string inputs:varname = "st"
+   float2 outputs:result
+  }${sampler('Color',rgb,'sRGB')}${rough?sampler('R',texture(rough),'raw'):''}
+ }
+`;
+    }
+  });
+  requireValid(count>0);
+  return pack({'modelo.usda':strToU8(usd+'}\n'),...files});
+}
