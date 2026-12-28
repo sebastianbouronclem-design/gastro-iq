@@ -23,7 +23,7 @@ function browser() {
       headers: { Cookie: cookie, Origin: base, ...(body ? { 'Content-Type': 'application/json' } : {}) },
       body: body ? JSON.stringify(body) : undefined,
     });
-    const set = res.headers.get('set-cookie');
+    const set = res.headers.getSetCookie().find((c) => c.startsWith('giq_session=')); // la del último panel no interviene aquí
     if (set) cookie = set.split(';')[0];
     return res;
   };
