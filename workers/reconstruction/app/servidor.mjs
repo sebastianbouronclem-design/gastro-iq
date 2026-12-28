@@ -11,7 +11,8 @@
  * Solo escucha en 127.0.0.1. Las acciones exigen la cabecera X-Gastro-App (otra web abierta en el
  * navegador no puede enviarla sin permiso CORS, que este servidor nunca da).
  */
-import {randomUUID} from 'node:crypto';
+import {randomUUID,createHash} from 'node:crypto';
+import { gunzipSync } from 'node:zlib';
 import { promisify } from 'node:util';
 import { controlCalidad, puntuar } from '../movil.mjs';
 import http from 'node:http';
@@ -19,7 +20,7 @@ import { readFile, writeFile, mkdir, rm, readdir, rename } from 'node:fs/promise
 import { existsSync, createReadStream, statSync } from 'node:fs';
 import { join, dirname, extname } from 'node:path';
 import { spawn, execFile } from 'node:child_process';
-import { hostname, cpus, totalmem, freemem } from 'node:os';
+import { hostname, cpus, totalmem, freemem, homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -163,6 +164,83 @@ export function canPublish(usage,review=false){
   return !!usage && Number.isInteger(usage.likeness) && usage.likeness>=60 && usage.likeness<=100 && !usage.warning && !usage.failed;
 }
 
+/* ---------- Copia de seguridad diaria ----------
+ * Un archivo de datos por día y las fotos y modelos aparte, por su huella: no cambian nunca, así que cada uno se
+ * descarga una vez y se comparte entre días. Se restaura con apps/server/scripts/restaurar-copia.mjs. */
+const DIAS = 14, MESES = 12;
+const huella = (b) => createHash('sha256').update(b).digest('hex');
+const fechaLocal = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const LEEME = `Copias de seguridad de Gastro IQ
+
+Cada archivo AAAA-MM-DD.ndjson.gz tiene los datos de ese día. La carpeta «archivos» guarda las fotos y los modelos 3D.
+Las dos cosas van juntas: no borres ni muevas solo una parte. El motor quita solo las copias viejas
+(conserva ${DIAS} días y la primera de cada mes durante un año).
+Contienen correos de los restaurantes: no compartas esta carpeta.
+`;
+async function guardar(file, bytes) { const tmp = `${file}.parcial`; await writeFile(tmp, bytes); await rename(tmp, file); }
+const manifiestos = async (dir) => (await readdir(dir).catch(() => [])).filter((f) => /^\d{4}-\d\d-\d\d\.json$/.test(f)).sort();
+
+/** Qué días se conservan: los últimos 14 y el primero de cada uno de los últimos 12 meses. */
+export function conservar(dias) {
+  const sorted = [...dias].sort(); const primero = new Map();
+  for (const d of sorted) if (!primero.has(d.slice(0, 7))) primero.set(d.slice(0, 7), d);
+  return new Set([...sorted.slice(-DIAS), ...[...primero.values()].slice(-MESES)]);
+}
+
+export async function copiar({ api, dir, now = new Date(), log = () => {} }) {
+  const archivos = join(dir, 'archivos'); await mkdir(archivos, { recursive: true });
+  const pedir = async (path) => {
+    for (let i = 0; ; i++) {
+      const res = await api(`/api/worker/copia${path}`);
+      if (res.status === 429 && i < 12) { await new Promise((r) => setTimeout(r, 10_000)); continue; } // demasiadas seguidas: se espera
+      return res;
+    }
+  };
+  const res = await pedir('');
+  if (res.status === 404) throw new Error('El servidor todavía no ofrece copias de seguridad.');
+  if (!res.ok) throw new Error(`Gastro IQ respondió ${res.status} al pedir la copia.`);
+  const datos = Buffer.from(await res.arrayBuffer());
+  if (huella(datos) !== res.headers.get('x-sha256')) throw new Error('La copia llegó dañada. Se repetirá.');
+  const lineas = gunzipSync(datos).toString('utf8').trim().split('\n');
+  if (JSON.parse(lineas.at(-1)).fin !== true) throw new Error('La copia llegó incompleta. Se repetirá.');
+  const media = new Map(); // huella → local e identificador
+  for (const l of lineas) if (l.startsWith('{"s":') && l.includes('"t":"media"')) { const { s, r } = JSON.parse(l); media.set(r.sha256, { s, id: r.id, size: r.size_bytes }); }
+
+  let nuevos = 0, bytes = datos.length;
+  for (const [sha, m] of media) {
+    if (!/^[a-f0-9]{64}$/.test(sha)) throw new Error('Huella no válida en la copia.');
+    const carpeta = join(archivos, sha.slice(0, 2)), file = join(carpeta, sha);
+    bytes += m.size;
+    const hay = await readFile(file).catch(() => null);
+    if (hay && huella(hay) === sha) continue; // uno dañado en el disco se vuelve a descargar
+    const r = await pedir(`/archivo/${m.s}/${m.id}`);
+    if (!r.ok) throw new Error(r.status === 404 ? 'La carta cambió mientras se copiaba. Se repetirá.' : `Gastro IQ respondió ${r.status} al copiar un archivo.`);
+    const b = Buffer.from(await r.arrayBuffer());
+    if (huella(b) !== sha) throw new Error('Un archivo llegó dañado. Se repetirá.');
+    await mkdir(carpeta, { recursive: true }); await guardar(file, b); nuevos++;
+  }
+  const dia = fechaLocal(now);
+  await guardar(join(dir, `${dia}.ndjson.gz`), datos);
+  await guardar(join(dir, `${dia}.json`), JSON.stringify({ fecha: now.toISOString(), sha256: huella(datos), bytes, archivos: [...media.keys()] }));
+  await writeFile(join(dir, 'LEEME.txt'), LEEME);
+
+  // Limpieza: solo archivos con el nombre exacto de una copia. Si no se entiende un manifiesto, no se borra nada.
+  const dias = (await manifiestos(dir)).map((f) => f.slice(0, 10)), quedan = conservar(dias);
+  const usados = new Set(); let seguro = true;
+  for (const d of quedan) { try { for (const s of JSON.parse(await readFile(join(dir, `${d}.json`), 'utf8')).archivos) usados.add(s); } catch { seguro = false; } }
+  if (seguro) {
+    for (const d of dias) if (!quedan.has(d)) for (const ext of ['ndjson.gz', 'json']) await rm(join(dir, `${d}.${ext}`), { force: true });
+    for (const sub of await readdir(archivos)) if (/^[a-f0-9]{2}$/.test(sub)) for (const f of await readdir(join(archivos, sub))) if (/^[a-f0-9]{64}$/.test(f) && !usados.has(f)) await rm(join(archivos, sub, f), { force: true });
+  }
+  await api('/api/worker/copia/hecha', { method: 'POST', json: { files: media.size, bytes } }).catch(() => {});
+  log(`💾 Copia de seguridad guardada: ${media.size} archivos (${nuevos} nuevos), ${(bytes / 1048576).toFixed(0)} MB en total`);
+  return { fecha: now.toISOString(), archivos: media.size, bytes, dias: quedan.size };
+}
+export async function ultimaCopia(dir) {
+  const all = await manifiestos(dir);
+  try { const m = JSON.parse(await readFile(join(dir, all.at(-1)), 'utf8')); return { fecha: m.fecha, archivos: m.archivos.length, bytes: m.bytes, dias: all.length }; } catch { return null; }
+}
+
 /** ¿El fallo se arregla repitiendo la toma? Un problema del ordenador no debe gastar escaneos del restaurante. */
 export const deCaptura = (msg) => /situ(ar|aron)|no se ve|no se distingue|quedó muy poco|repite|sin fotos utilizables/i.test(String(msg || ''));
 
@@ -171,7 +249,7 @@ export async function startApp(ctx) {
   const base = join(cfg.workDir, 'app');
   await mkdir(base, { recursive: true });
   const settingsFile = join(base, 'ajustes.json');
-  const settings = { updates: true, auto: false, autoPublish: false };
+  const settings = { updates: true, auto: false, autoPublish: false, copias: true };
   try { Object.assign(settings, JSON.parse(await readFile(settingsFile, 'utf8'))); } catch { /* primera vez */ }
 
   /** Trabajos de este ordenador: id → { scan, state, step, pct, startedAt, seconds, log[], result, error } */
@@ -206,6 +284,16 @@ export async function startApp(ctx) {
       if(saved.resultado==='publicado')remember(saved);
     }catch{/* No hay datos de este trabajo anterior. */}
   }
+  const copias = { dir: process.env.COPIAS_DIR || join(homedir(), 'Gastro IQ copias'), ultima: null, copiando: false, error: null, siguiente: 0 };
+  copias.ultima = await ultimaCopia(copias.dir);
+  /** Una al día. Si falla, se reintenta en una hora; nunca a la vez que una reconstrucción. */
+  async function hacerCopia() {
+    if (copias.copiando) return;
+    copias.copiando = true; copias.error = null;
+    try { copias.ultima = await copiar({ api, dir: copias.dir, log }); } catch (err) { copias.error = err.message; log(`⚠ copia de seguridad: ${err.message}`); } finally { copias.copiando = false; copias.siguiente = Date.now() + 3600_000; }
+  }
+  const tocaCopia = () => settings.copias && !copias.copiando && Date.now() > copias.siguiente && !(Date.now() - Date.parse(copias.ultima?.fecha) < 20 * 3600_000);
+
   const wanted = [];          // ids que el propietario pidió procesar, en orden
   let current = null;          // id en proceso (uno a la vez: la GPU es una)
   let queue = { pending: [], processing: [], recent: [] };
@@ -388,7 +476,7 @@ export async function startApp(ctx) {
   if (process.send) process.once('disconnect',()=>{ if(!current) process.exit(0); });
   let updateStatus=settings.updates?'Pendiente de comprobar':'Actualización automática desactivada';
   let pendingVersion=null, restarting=false, actions=0;
-  const idle=()=> !current && !wanted.length && !actions && ![...jobs.values()].some(j=>['procesando','publicando'].includes(j.state));
+  const idle=()=> !current && !wanted.length && !actions && !copias.copiando && ![...jobs.values()].some(j=>['procesando','publicando'].includes(j.state));
   const notify=msg=>{ if(process.connected)process.send(msg,()=>{}); };
   process.on('message',msg=>{
     if(msg.status)updateStatus=msg.status;
@@ -411,8 +499,9 @@ export async function startApp(ctx) {
           // Fuera de horario y sin nadie mirando la ventana: una consulta cada media hora.
         } else if (!ctx.problem()) {
           quiet = Date.now();
-          if (Date.now() - lastBeat > 60_000) { await ctx.heartbeat(); lastBeat = Date.now(); }
+          if (Date.now() - lastBeat > 60_000) { await ctx.heartbeat(settings.auto && settings.autoPublish); lastBeat = Date.now(); }
           await refreshQueue();
+          if (online && !current && !wanted.length && !(settings.auto && queue.pending.length) && tocaCopia()) hacerCopia(); // en segundo plano
           // Mantener reservados los que esperan revisión
           for (const job of jobs.values()) {
             if (job.state !== 'procesando' && Date.now() - (job.keptAt || 0) > KEEP_EVERY) {
@@ -450,7 +539,7 @@ export async function startApp(ctx) {
   const state = () => ({
     version: ctx.version, machine: hostname(), server: cfg.url, online, lastContact, lastError,
     problem: ctx.problem(), engines: ctx.engineLabel(), canReal: ctx.engines.includes('real'), canIa: ctx.engines.includes('ia'),
-    settings, current, wanted, updateStatus, hardware,
+    settings, current, wanted, updateStatus, hardware, copias,
     queue:{...queue,recent:queue.recent.map(row=>({...row,quality:history.find(h=>h.id===Number(row.id))?.quality}))},
     jobs: [...jobs.values()].map(({ log: l, ...j }) => ({ ...j, logLines:l?.length||0,
       timing:j.state==='procesando'?estimacion(j,history):null,
@@ -489,6 +578,7 @@ export async function startApp(ctx) {
         notify({check:true});
         return send(res,200,{ok:true});
       }
+      if (path === '/api/copiar') { hacerCopia(); return send(res, 200, { ok: true }); }
       if (path === '/api/procesar') {
         const id = Number(body.id);
         if (!Number.isInteger(id) || id <= 0) return send(res, 400, { error: 'Petición no válida' });
@@ -510,8 +600,9 @@ export async function startApp(ctx) {
           if(!settings.updates)pendingVersion=null;
           notify({toggle:settings.updates});
         }
-        if (typeof body.auto === 'boolean') settings.auto = body.auto;
-        if (typeof body.autoPublish === 'boolean') settings.autoPublish = body.autoPublish;
+        if (typeof body.copias === 'boolean') settings.copias = body.copias;
+        if (typeof body.auto === 'boolean') { settings.auto = body.auto; lastBeat = 0; }
+        if (typeof body.autoPublish === 'boolean') { settings.autoPublish = body.autoPublish; lastBeat = 0; }
         await writeFile(settingsFile, JSON.stringify(settings));
         return send(res, 200, settings);
       }

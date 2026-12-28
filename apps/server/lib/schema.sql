@@ -190,3 +190,18 @@ CREATE INDEX IF NOT EXISTS audit_at_idx ON audit (at);
 -- Verificación en dos pasos (TOTP). El secreto se guarda cifrado con SESSION_SECRET.
 ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_secret text;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_last bigint;
+
+-- 0.19 · Acceso con Google. google_sub es el identificador fijo de la cuenta; el correo de Google solo se enseña.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS google_sub text;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS google_email text;
+CREATE UNIQUE INDEX IF NOT EXISTS users_google_idx ON users (google_sub) WHERE google_sub IS NOT NULL;
+
+-- Avisos en el móvil: dispositivos donde cada persona los activó. Se borran con la cuenta.
+CREATE TABLE IF NOT EXISTS push_subs (
+  id         bigserial PRIMARY KEY,
+  user_id    bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  endpoint   text NOT NULL UNIQUE,
+  p256dh     text NOT NULL,
+  auth       text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);

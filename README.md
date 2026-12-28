@@ -36,6 +36,7 @@ notebooks/
   triposr_colab.ipynb  Modelo 3D desde una foto con TripoSR en Google Colab (gratis)
 docs/
   PROJECT_STATUS.md    Estado de la fase y próximos pasos
+  ACCESO.md            Acceso con Google, envíos, avisos y copias de seguridad (y cómo restaurarlas)
   3D_ENGINE.md         Vías de captura, guía de escaneo y tabla comparativa
 .github/workflows/     Pruebas en cada cambio y publicación en GitHub Pages
 ```
@@ -76,7 +77,7 @@ cd apps/server && DATABASE_URL="postgres://…" PUBLIC_URL=https://gastro-iq.onr
 
 Después se puede cambiar en *Panel → Ajustes y QR*. Alternativa: fijarla con la variable `ADMIN_PASSWORD` en el servidor (tiene prioridad).
 
-Variables de entorno: `DATABASE_URL` (Neon), `SESSION_SECRET` (secreto aleatorio), `PUBLIC_URL` (opcional, para los QR), `ADMIN_PASSWORD` (opcional).
+Variables de entorno: `DATABASE_URL` (Neon), `SESSION_SECRET` (secreto aleatorio), `PUBLIC_URL` (opcional, para los QR), `ADMIN_PASSWORD` (opcional), `GOOGLE_CLIENT_ID` (opcional: activa el acceso con Google; ver [`docs/ACCESO.md`](docs/ACCESO.md)).
 
 Al subir un modelo se exige la medida real (diámetro o lado mayor, en cm): el servidor lo orienta, lo escala a tamaño real, lo apoya en el suelo y lo optimiza (texturas WebP, máximo 8 MB). Las fotos se reducen a 1200 px en WebP y se les quitan los metadatos (GPS incluido).
 

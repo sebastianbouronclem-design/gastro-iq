@@ -230,37 +230,3 @@ test('24 sectores sin repeticiones, cierre angular y visual obligatorio',async()
   for(let i=0;i<24;i++)fixed.add(i,[0,0]);
   assert.equal(fixed.closure(0,[0,0]),false);
 });
-
-test('108 capturas locales con el primer envío detenido, borrado solo tras confirmar',async()=>{
-  const {uploadQueue}=await import('../public/panel/upload.mjs');
-  const memory=new Map(),received=[];
-  let release;
-  const hold=new Promise(resolve=>{release=resolve;});
-  const queue=uploadQueue({put:(i,b)=>memory.set(i,b),get:i=>memory.get(i),remove:i=>memory.delete(i),close(){}},
-    async(batch,offset)=>{
-      await hold;
-      assert.equal(offset,received.length);
-      received.push(...batch);
-      return {frames:received.length};
-    },()=>{});
-  for(let i=0;i<108;i++)await queue.add(i);
-  assert.equal(memory.size,108);
-  release();await queue.finish();await queue.close();
-  assert.equal(memory.size,0);
-  assert.deepEqual(received,Array.from({length:108},(_,i)=>i));
-});
-
-test('reintentos para desconexión y 503, sin bucle en conflictos ni al cancelar',async()=>{
-  const {retryUpload}=await import('../public/panel/upload.mjs');
-  const controller=new AbortController();
-  let n=0;
-  const result=await retryUpload(async()=>{
-    if(++n===1)throw Error('offline');
-    if(n===2)throw Object.assign(Error(),{status:503});
-    return true;
-  },controller.signal,()=>{},1);
-  assert.equal(result,true);
-  await assert.rejects(retryUpload(()=>{throw Object.assign(Error('conflicto'),{status:409});},controller.signal,()=>{},1),/conflicto/);
-  controller.abort();
-  await assert.rejects(retryUpload(()=>true,controller.signal,()=>{}),/abort/i);
-});

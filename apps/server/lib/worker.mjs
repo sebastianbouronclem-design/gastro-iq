@@ -94,11 +94,22 @@ export async function requireWorker(req, res, next) {
   }
 }
 
+const MOTOR_HOURS = [7, 24]; // horario de consulta del motor, hora de Lima; fuera pregunta cada media hora
+/** ¿Está encendido el motor central y procesa solo? Un programa anterior a la 0.19 no dice si procesa solo: se da por hecho. */
+export async function motorState(now = Date.now()) {
+  const seen = presence.get('0')?.seen || Date.parse(await getSetting('worker_last_seen') || '') || 0;
+  const hour = Number(new Intl.DateTimeFormat('en-GB', { timeZone: 'America/Lima', hour: '2-digit', hourCycle: 'h23' }).format(now));
+  const wait = hour >= MOTOR_HOURS[0] && hour < MOTOR_HOURS[1] ? 4 * 60_000 : 40 * 60_000;
+  let info = {}; try { info = JSON.parse(await getSetting('worker_info') || '{}'); } catch { /* sin datos */ }
+  return { on: now - seen < wait, auto: info.auto !== false };
+}
+
 export async function heartbeat(body) {
   const info = {
     name: typeof body?.name === 'string' ? body.name.slice(0, 60) : null,
     engine: typeof body?.engine === 'string' ? body.engine.slice(0, 60) : null,
     bottle: body?.bottle === true,
+    auto: typeof body?.auto === 'boolean' ? body.auto : undefined,
     version: typeof body?.version === 'string' ? body.version.slice(0, 20) : null,
     engines: Array.isArray(body?.engines) ? body.engines.filter((e) => WORKER_ENGINES.includes(e)) : [],
   };
@@ -246,7 +257,8 @@ export async function startPhotoScan(dishId, body = {}, { auto = false, photos =
 
 /** Abre una captura (aún no se procesa). Limpia capturas abandonadas a medias. */
 export async function startCapture(dishId) {
-  await q(`DELETE FROM scans WHERE status = 'enviando' AND engine IN ('ia', 'real') AND updated_at < now() - interval '2 hours'`);
+  // El móvil conserva las fotos hasta el final: si vuelve más tarde, las envía otra vez desde el principio.
+  await q(`DELETE FROM scans WHERE status = 'enviando' AND engine IN ('ia', 'real') AND updated_at < now() - interval '12 hours'`);
   const dish = await one('SELECT id FROM dishes WHERE id = $1', [dishId]);
   if (!dish) throw new UploadError('Ese plato no existe', 404);
   const connection=await workerInfo();
@@ -263,6 +275,13 @@ async function openCapture(id) {
   const scan = await one(`SELECT * FROM scans WHERE id = $1 AND status = 'enviando' AND engine IN ('ia', 'real') FOR UPDATE`, [Number(id) || 0]);
   if (!scan) throw new UploadError('Esa captura ya no está abierta. Vuelve a empezar.', 404);
   return scan;
+}
+
+/** Por dónde iba un envío interrumpido. */
+export async function captureStatus(id) {
+  const scan = await one(`SELECT id, status, frames, engine, width_cm FROM scans WHERE id = $1 AND engine IN ('ia', 'real')`, [Number(id) || 0]);
+  if (!scan) throw new UploadError('Esa captura ya no está abierta. Vuelve a empezar.', 404);
+  return { id: Number(scan.id), status: scan.status, frames: scan.frames, engine: scan.engine, widthCm: scan.width_cm };
 }
 
 export async function addCaptureFrames(id, files = [], offset) {
@@ -298,7 +317,7 @@ export function finishCapture(id, body = {}) {
       const row=await one('SELECT * FROM scans WHERE id=$1 FOR UPDATE',[Number(id)||0]);
       if(!row||row.frames!==body.expected)throw new UploadError('Captura incompleta',409);
       if(row.status!=='enviando' && ['real','ia'].includes(row.engine))
-        return {id:Number(row.id),status:row.status,engine:row.engine,frames:row.frames,widthCm:row.width_cm};
+        return {id:Number(row.id),dishId:row.dish_id,status:row.status,engine:row.engine,frames:row.frames,widthCm:row.width_cm};
     }
     return closeCapture(id,body);
   });
@@ -335,7 +354,7 @@ async function closeCapture(id,body){
     `UPDATE scans SET status = 'en_cola', engine = $2, width_cm = $3, depth_cm = $4, height_cm = $5, bottle = $6, mat = $7, mat_scale = $8, set_photo = set_photo AND $7::text IS NULL, updated_at = now() WHERE id = $1`,
     [scan.id, engine, widthCm, bottle ? widthCm : same ? dish.depth_cm : null, bottle ? height : same ? dish.height_cm : null, bottle, mat, matScale],
   );
-  return { id: Number(scan.id), status: 'en_cola', engine, frames: scan.frames, widthCm };
+  return { id: Number(scan.id), dishId: scan.dish_id, status: 'en_cola', engine, frames: scan.frames, widthCm };
 }
 
 export async function cancelCapture(id) {

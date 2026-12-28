@@ -9,7 +9,7 @@ let impl=null;
 let schema;
 export const restaurant=()=>context.getStore()?.site;
 export const inRestaurant=(site,fn)=>context.run({site},fn);
-function namespace(site){
+export function namespace(site){
   const id=String(site.id);
   if(!/^[1-9][0-9]{0,18}$/.test(id))throw Error('Identificador de restaurante inválido');
   return 'giq_site_'+id;

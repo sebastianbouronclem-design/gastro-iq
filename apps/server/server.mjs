@@ -11,20 +11,23 @@ import QRCode from 'qrcode';
 import sharp from 'sharp';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
-import { platformOwner, platformRoutes, registerSite, directoryLogin, prefix, resolveSite } from './lib/restaurants.mjs';
+import { platformOwner, platformRoutes, registerSite, prefix, resolveSite } from './lib/restaurants.mjs';
+import { accessRoutes, accountsByPassword } from './lib/acceso.mjs';
 import { initDb, q, one, tx, restaurant, inRestaurant } from './lib/db.mjs';
 import { createAuth, rateLimit, sameOrigin, AuthError, userOut } from './lib/auth.mjs';
 import { UploadError, LIMITS, getMobile, mediaHead, mediaBytes, savePhoto, deleteOrphanMedia, backfillMobile } from './lib/media.mjs';
 import { approveModel, rejectModel, restorePrevious } from './lib/kiri.mjs';
 import { auditRequests, recentActivity } from './lib/audit.mjs';
+import { configureAvisos, publicKey, addDevice, removeDevice, testNotice, noticeReady, noticeFailed, watchMotor, watchUpload, uploadDone } from './lib/avisos.mjs';
 import { listPlates, renamePlate, removePlate } from './lib/vajilla.mjs';
 import {
   publicMenu, adminDishes, createDish, updateDish, deleteDish, setPublished, getSettings, saveSettings, seedIfEmpty,
 } from './lib/dishes.mjs';
 import { recordEvent, stats, saveFeedback, listFeedback } from './lib/insights.mjs';
 import {usageRoutes,overview,recordRun} from './lib/usage.mjs';
+import { backupRoutes } from './lib/copia.mjs';
 import {fleetClaim,fleetQueue,bindJob,queueChanged} from './lib/fleet.mjs';
-import { createWorkerToken, revokeWorkerToken, workerInfo, requireWorker, heartbeat, framesZip, frameBytes, submitResult, failScan, cancelScan, keepScan, releaseScan, startPhotoScan, startCapture, addCaptureFrames, finishCapture, cancelCapture } from './lib/worker.mjs';
+import { createWorkerToken, revokeWorkerToken, workerInfo, requireWorker, heartbeat, framesZip, frameBytes, submitResult, failScan, cancelScan, keepScan, releaseScan, startPhotoScan, startCapture, captureStatus, addCaptureFrames, finishCapture, cancelCapture } from './lib/worker.mjs';
 import { reorientDish, legalInfo, mediaUrl } from './lib/dishes.mjs';
 import { configureI18n, languageSettings, saveLanguageSettings, translateMissing, saveCategoryTranslations, exchangeRates } from './lib/i18n.mjs';
 import { designInfo, saveTheme, saveLogo, deleteLogo, currentThemeCss } from './lib/design.mjs';
@@ -34,6 +37,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const CARTA_DIR = join(here, '../carta-lab');
 const PANEL_DIR = join(here, 'public/panel');
 
+const VERSION = '0.19.0';
 const FOTOS_POR_ENVIO = 6;
 // Sin caché ni hilos extra de imagen: en 512 MB la memoria importa más que unos milisegundos.
 sharp.cache(false);
@@ -45,6 +49,7 @@ export async function createApp(env = process.env) {
 
   configureI18n({ translateUrl: env.TRANSLATE_URL, translateEmail: env.TRANSLATE_EMAIL, ratesUrl: env.RATES_URL });
   configureKiri({ secret: env.SESSION_SECRET, envKey: env.KIRI_API_KEY, baseUrl: env.KIRI_BASE_URL });
+  configureAvisos({ secret: env.SESSION_SECRET, contact: env.PUBLIC_URL || 'https://gastro-iq.onrender.com', admin: env.SUPERADMIN_USER_ID || '', ...env.AVISOS });
   if (env.NODE_ENV !== 'test') startScanWatcher();
   const auth = createAuth({ envPassword: env.ADMIN_PASSWORD, secret: env.SESSION_SECRET });
   const app = express();
@@ -130,6 +135,8 @@ export async function createApp(env = process.env) {
   app.get('/privacidad',(_req,res)=>res.redirect(302,'/privacidad.html'));
   app.get('/registro',(_req,res)=>res.redirect(302,signupOpen?'/panel/?registro':'/restaurantes.html'));
   app.get('/entrar',(_req,res)=>res.redirect(302,'/panel/?entrar'));
+  const publicBase = (req) => (env.PUBLIC_URL || `${req.protocol}://${req.get('host')}`).replace(/\/$/, '');
+  const access=accessRoutes(app,{env,auth,wrap,publicBase});
   app.use(site);
   site.use('/api/admin',(req,res,next)=>{
     res.set('Cache-Control','no-store');
@@ -145,7 +152,7 @@ export async function createApp(env = process.env) {
   // ---------- Público ----------
   site.get('/healthz', wrap(async (req, res) => {
     await q('SELECT 1');
-    res.json({ ok: true, version:'0.18.2' });
+    res.json({ ok: true, version:VERSION });
   }));
 
   const sendMenu = wrap(async (req, res) => {
@@ -214,7 +221,7 @@ export async function createApp(env = process.env) {
   const workerRouter = express.Router();
   workerRouter.use(rateLimit({ windowMs: 60_000, max: 300 }), requireWorker);
   const changesQueue = (req, res, next) => {
-    if (['GET', 'HEAD'].includes(req.method) || req.path === '/heartbeat') return next();
+    if (['GET', 'HEAD'].includes(req.method) || req.path === '/heartbeat' || req.path.startsWith('/copia')) return next();
     queueChanged();
     res.once('finish', queueChanged);
     next();
@@ -224,6 +231,7 @@ export async function createApp(env = process.env) {
     res.set('Cache-Control','private, no-store');
     res.json(await overview(req,true));
   }));
+  backupRoutes(workerRouter,{wrap,json,version:VERSION,secret:env.SESSION_SECRET});
   workerRouter.post('/heartbeat', json, wrap(async (req, res) => res.json(await heartbeat(req.body))));
   workerRouter.post('/claim', json, wrap(async (req, res) => {
     const scan = await fleetClaim(req);
@@ -248,16 +256,19 @@ export async function createApp(env = process.env) {
     res.set({ 'Content-Type': 'application/octet-stream', 'Cache-Control': 'no-store' });
     res.end(bytes);
   }));
-  workerRouter.post('/scans/:id/result', withUpload, wrap(async (req, res) => res.json(await submitResult(req.scanId, req.files?.model?.[0], req.body))));
-  workerRouter.post('/scans/:id/fail', json, wrap(async (req, res) => { await failScan(req.scanId, req.body); res.json({ ok: true }); }));
+  workerRouter.post('/scans/:id/result', withUpload, wrap(async (req, res) => {
+    const out = await submitResult(req.scanId, req.files?.model?.[0], req.body);
+    await noticeReady(out);
+    res.json(out);
+  }));
+  workerRouter.post('/scans/:id/fail', json, wrap(async (req, res) => { await failScan(req.scanId, req.body); await noticeFailed(req.scanId); res.json({ ok: true }); }));
   site.use('/api/worker', workerRouter);
 
   // ---------- Panel ----------
   const loginLimit = rateLimit({ windowMs: 15 * 60_000, max: 10, failuresOnly: true, message: 'Demasiados intentos fallidos. Espera 15 minutos.' });
   const setupLimit = rateLimit({ windowMs: 15 * 60_000, max: 10, failuresOnly: true, message: 'Demasiados intentos fallidos. Espera 15 minutos.' });
   const inviteLimit = rateLimit({ windowMs: 15 * 60_000, max: 20, failuresOnly: true, message: 'Demasiados intentos fallidos. Espera 15 minutos.' });
-  const publicBase = (req) => (env.PUBLIC_URL || `${req.protocol}://${req.get('host')}`).replace(/\/$/, '');
-  const meOut = (u) => ({ email: u.email, name: u.name, isOwner: u.is_owner, twoStep: Boolean(u.totp_secret) });
+  const meOut = (u) => ({ email: u.email, name: u.name, isOwner: u.is_owner, twoStep: Boolean(u.totp_secret), password: Boolean(u.hash), google: u.google_email || null });
   const guard = (req, res) => {
     if (!auth.enabled) { res.status(503).json({ error: 'El panel no está configurado.' }); return false; }
     if (!sameOrigin(req)) { res.status(403).json({ error: 'Petición rechazada.' }); return false; }
@@ -279,8 +290,8 @@ export async function createApp(env = process.env) {
     if (!guard(req, res)) return;
     const user = !restaurant() && req.body?.directory===true ? null : await auth.login(req.body?.email, req.body?.password, req.body?.otp);
     if(!user && !restaurant()){
-      const match=await directoryLogin(auth,req.body?.email,req.body?.password,req.body?.otp);
-      if(match)return enterSite(req,res,match);
+      const found=await accountsByPassword(auth,req.body?.email,req.body?.password,req.body?.otp);
+      if(found.length)return res.json({ok:true,panel:await access.finish(req,res,found)});
     }
     if (!user) return res.status(401).json({ error: 'Correo o contraseña incorrectos' });
     auth.issue(res, user, req.secure);
@@ -311,7 +322,7 @@ export async function createApp(env = process.env) {
     res.set('Cache-Control', 'no-store');
     const user = await auth.sessionUser(req);
     res.json({
-      signup: signupOpen, enabled: auth.enabled, loggedIn: Boolean(user), needsSetup: auth.enabled && !await auth.configured(),
+      signup: signupOpen, google: access.google, enabled: auth.enabled, loggedIn: Boolean(user), needsSetup: auth.enabled && !await auth.configured(),
       user: user ? {...meOut(user),superadmin:platformOwner(user,env)} : null,
     });
   }));
@@ -329,6 +340,10 @@ export async function createApp(env = process.env) {
     res.json({ enabled: true });
   }));
   admin.delete('/2fa', slowTry, json, wrap(async (req, res) => { await auth.disableTotp(req.user, req.body?.password); res.json({ enabled: false }); }));
+  admin.get('/avisos', wrap(async (req, res) => res.json({ key: await publicKey() })));
+  admin.post('/avisos', json, wrap(async (req, res) => { await addDevice(req.user, req.body); res.status(201).json({ ok: true }); }));
+  admin.post('/avisos/prueba', rateLimit({ windowMs: 60_000, max: 5 }), json, wrap(async (req, res) => { await testNotice(req.user, req.body?.endpoint); res.json({ ok: true }); }));
+  admin.delete('/avisos', json, wrap(async (req, res) => { await removeDevice(req.user, req.body?.endpoint); res.status(204).end(); }));
   admin.get('/actividad', auth.requireOwner, wrap(async (req, res) => res.json(await recentActivity())));
   admin.get('/vajilla', wrap(async (req, res) => res.json({ plates: await listPlates() })));
   admin.patch('/vajilla/:id', json, wrap(async (req, res) => { await renamePlate(req.params.id, req.body?.name); res.json({ ok: true }); }));
@@ -392,13 +407,25 @@ export async function createApp(env = process.env) {
     res.status(413).json({ error: msg });
   }));
   admin.post('/dishes/:id/scan-foto', json, withFotos, wrap(async (req, res) => {
-    res.status(202).json(await startPhotoScan(req.params.id, req.body || {}, { photos: req.files || [] }));
+    const out = await startPhotoScan(req.params.id, req.body || {}, { photos: req.files || [] });
+    await watchMotor(req.params.id);
+    res.status(202).json(out);
   }));
   // Captura por tandas (el panel sube mientras saca fotos del vídeo): abrir → fotos (varias veces) → listo.
   admin.post('/dishes/:id/captura', wrap(async (req, res) => res.status(201).json(await startCapture(req.params.id))));
-  admin.post('/capturas/:id/fotos', withFotos, wrap(async (req, res) => res.json(await addCaptureFrames(req.params.id, req.files || [], req.body?.offset))));
-  admin.post('/capturas/:id/listo', json, wrap(async (req, res) => res.status(202).json(await finishCapture(req.params.id, req.body || {}))));
-  admin.delete('/capturas/:id', wrap(async (req, res) => { await cancelCapture(req.params.id); res.status(204).end(); }));
+  admin.post('/capturas/:id/fotos', withFotos, wrap(async (req, res) => {
+    const out = await addCaptureFrames(req.params.id, req.files || [], req.body?.offset);
+    watchUpload(req.params.id, out.frames);
+    res.json(out);
+  }));
+  admin.get('/capturas/:id', wrap(async (req, res) => res.json(await captureStatus(req.params.id))));
+  admin.post('/capturas/:id/listo', json, wrap(async (req, res) => {
+    const out = await finishCapture(req.params.id, req.body || {});
+    uploadDone(req.params.id);
+    await watchMotor(out.dishId);
+    res.status(202).json(out);
+  }));
+  admin.delete('/capturas/:id', wrap(async (req, res) => { await cancelCapture(req.params.id); uploadDone(req.params.id); res.status(204).end(); }));
   admin.post('/dishes/:id/scan', withFrames, wrap(async (req, res) => res.status(202).json(await startScan(req.params.id, req.body, req.files))));
   admin.get('/scans', wrap(async (req, res) => {
     if(!restaurant())await syncScans().catch(() => {});
@@ -462,6 +489,15 @@ export async function createApp(env = process.env) {
     res.type('text/css').send(await currentThemeCss());
   }));
   site.use('/fonts', express.static(join(CARTA_DIR, 'fonts'), { maxAge: '30d', immutable: true }));
+  // El panel se puede poner en la pantalla de inicio (en iPhone es la única forma de recibir avisos).
+  site.get('/panel/manifest.webmanifest', wrap(async (req, res) => {
+    const start = `${prefix()}/panel/`;
+    const name = (await getSettings()).name;
+    res.set('Cache-Control', 'no-cache').type('application/manifest+json').send(JSON.stringify({
+      id: start, start_url: start, scope: start, name: `Mi carta · ${name}`, short_name: 'Mi carta', lang: 'es', display: 'standalone', background_color: '#f4f4f2', theme_color: '#141414',
+      icons: [{ src: 'icono-192.png', sizes: '192x192', type: 'image/png' }, { src: 'icono-512.png', sizes: '512x512', type: 'image/png', purpose: 'any maskable' }],
+    }));
+  }));
   site.use('/panel', express.static(PANEL_DIR, { maxAge: 0 }));
   site.use(express.static(CARTA_DIR, { maxAge: '5m', index: 'index.html' }));
 

@@ -30,7 +30,7 @@ import obj2gltf from 'obj2gltf';
 import { optimizar, controlCalidad } from './movil.mjs';
 import { seleccionar, prepararFotos, generarIA } from './seleccion-fotos.mjs';
 
-const VERSION = '0.18.0';
+const VERSION = '0.19.0';
 const here = dirname(fileURLToPath(import.meta.url));
 const args = new Set(process.argv.slice(2));
 const RECALC = args.has('--revisar-botella');
@@ -151,8 +151,9 @@ async function api(path, { method = 'GET', body, json } = {}) {
   return res;
 }
 
-async function heartbeat() {
-  await api('/api/worker/heartbeat', { method: 'POST', json: { name: hostname(), engine: FAKE ? 'prueba' : engineLabel(), engines, bottle: engines.includes('real') && !FAKE, version: VERSION } }).catch(() => {});
+/** auto: procesa y entrega sin que nadie pulse nada. Si no, el servidor avisa a la administración cuando entra un escaneo. */
+async function heartbeat(auto = true) {
+  await api('/api/worker/heartbeat', { method: 'POST', json: { name: hostname(), engine: FAKE ? 'prueba' : engineLabel(), engines, bottle: engines.includes('real') && !FAKE, version: VERSION, auto } }).catch(() => {});
 }
 
 /* ---------- Procesado ---------- */

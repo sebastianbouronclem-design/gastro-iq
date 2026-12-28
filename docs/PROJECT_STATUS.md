@@ -2,6 +2,30 @@
 
 **Versión:** v0.03 (en curso, 24-12-2026) · **Fase actual:** 0 — Laboratorio 3D y AR · **Coste acumulado:** 0 €
 
+## Acceso con Google, envío que no se pierde, avisos y copias · Web 0.19.0 y Motor 0.19.0 · 28 de diciembre de 2026
+
+Pedido y autorizado por el propietario el 28-12-2026. Detalle y pasos en [`ACCESO.md`](ACCESO.md).
+
+- **Acceso con Google**, solo por invitación, con contraseña de reserva y una entrada común para todos los locales. Queda apagado hasta poner `GOOGLE_CLIENT_ID` en Render.
+- **Envío de los escaneos**: continúa tras cerrar el panel, perder la red o reiniciarse el servidor. Mientras tanto se puede usar el resto del panel. Una llamada durante el escaneo ya no lo tira si hay vistas suficientes.
+- **Avisos en el móvil** para el restaurante (3D listo, repetir, fotos sin enviar) y para la administración (escaneo esperando con la laptop apagada).
+- **Copia de seguridad diaria** en la laptop, con programa de restauración.
+
+| Prueba | Tipo | Resultado |
+| --- | --- | --- |
+| Servidor y panel | Automática (PGlite y PostgreSQL 16) | 138 de 138; accesos 10, avisos 8, copias 5 y envíos 12 son nuevas |
+| Copia y restauración, archivos byte a byte | Automática (PostgreSQL 16) | Correcto: misma carta, cuentas, contraseñas y estadísticas |
+| Motor y visor | Automática | 48 de 48 |
+| Cifrado de avisos | Ejemplo oficial del RFC 8291 | Idéntico |
+| Entrada con Google por HTTPS desde otro dominio | Banco, con un Google simulado | Correcto en Chromium |
+| Escaneo de 64 fotos con corte de red y pestaña cerrada en la 24 | Banco, cámara simulada | Sigue en la 24, llegan 64, ninguna repetida |
+| Motor real: copia, segunda copia y restauración | Banco | Correcto |
+| Base creada con la 0.18.2 y abierta con la 0.19.0 | PostgreSQL 16 | Correcto, sin cerrar sesiones |
+
+**Sin probar en real:** la entrada con el Google de verdad, los avisos en un iPhone y un Android, y la copia en Windows.
+
+Estudiado y aplazado: sacar los archivos de PostgreSQL. Cloudflare R2 es gratis hasta 10 GB, pero pide tarjeta y no admite tope de gasto; Backblaze B2 parece encajar mejor con la regla de 0 €. Se decide antes del primer restaurante real.
+
 ## Tapete, vajilla medida y aprobación por el restaurante · Web 0.18.0 y Motor 0.18.0 · 24 de diciembre de 2026
 
 **Publicado** el 24-12-2026 en producción (web 0.18.2) y en `motor-estable` (motor 0.18.0), con autorización del propietario.

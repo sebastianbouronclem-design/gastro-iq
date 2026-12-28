@@ -131,6 +131,12 @@ function renderStatus(st) {
   $('updates').checked = st.settings.updates;
   $('checkUpdate').disabled = !st.settings.updates;
   $('updateStatus').textContent = st.updateStatus;
+  const c = st.copias || {};
+  $('copias').checked = st.settings.copias !== false;
+  $('copyNow').disabled = !!c.copiando;
+  $('copyStatus').textContent = c.copiando ? 'Copiando…'
+    : (c.ultima ? `Última: ${ago(c.ultima.fecha)} · ${c.ultima.archivos} archivos, ${Math.max(1, Math.round(c.ultima.bytes / 1048576))} MB` : 'Todavía no hay ninguna.')
+      + (c.error ? ` · No se pudo hacer: ${c.error}` : '') + (c.dir ? ` · Carpeta: ${c.dir}` : '');
   $('auto').checked = st.settings.auto;
   $('autoPublish').checked = st.settings.autoPublish;
   const problem = st.problem || (!st.online && st.lastError) || null;
@@ -247,6 +253,8 @@ async function refresh() {
 $('configure').onclick=()=>$('settings').showModal();
 $('closeSettings').onclick=()=>$('settings').close();
 $('updates').addEventListener('change', e => act(()=>post('/api/ajustes',{updates:e.target.checked})));
+$('copias').addEventListener('change', (e) => act(() => post('/api/ajustes', { copias: e.target.checked })));
+$('copyNow').addEventListener('click', () => act(() => post('/api/copiar')));
 $('checkUpdate').addEventListener('click',()=>act(()=>post('/api/actualizar')));
 $('auto').addEventListener('change', (e) => act(() => post('/api/ajustes', { auto: e.target.checked })));
 $('autoPublish').addEventListener('change', (e) => act(() => post('/api/ajustes', { autoPublish: e.target.checked })));
