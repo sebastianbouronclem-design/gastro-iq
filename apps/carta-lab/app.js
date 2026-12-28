@@ -75,7 +75,8 @@ async function loadFx(menu) {
   if (!menu.api || menu.showFx === false) return;
   try { chosen = params.get('moneda')?.toUpperCase() || localStorage.getItem(currencyKey()); } catch { /* sin almacenamiento */ }
   try {
-    rates = (await fetch('api/rates', { signal: AbortSignal.timeout(12_000) }).then((x) => x.json())).rates;
+    rates = (await fetch('api/rates?v=2', { // el número evita la copia sin el sol que guardaba la 0.20
+      signal: AbortSignal.timeout(12_000) }).then((x) => x.json())).rates;
   } catch { /* sin tipo de cambio: solo precio oficial */ }
   applyCurrency(menu);
 }
