@@ -14,10 +14,12 @@ Versión 0.20 · 28 de diciembre de 2026. Código: `apps/server/rutas/acceso.mjs
 
 Se activa con una variable en Render, `GOOGLE_CLIENT_ID`. Sin ella, el panel funciona solo con contraseña y el botón no aparece. **No hay ningún secreto de Google**: si la consola enseña un «client secret», no se usa ni se copia a ninguna parte.
 
+**Activado el 28-12-2026** en el proyecto de Google Cloud `gastro-iq`, de la cuenta del propietario, sin facturación.
+
 ### Crear el identificador (una vez, el propietario)
 
 1. [Proyecto nuevo](https://console.cloud.google.com/projectcreate) llamado `Gastro IQ`, separado del de ObradorIQ. No hace falta activar la facturación.
-2. [Branding](https://console.developers.google.com/auth/branding): nombre `Gastro IQ`, correo de soporte, público **Externo**.
+2. [Branding](https://console.developers.google.com/auth/branding): nombre `Gastro IQ`, correo de soporte, público **Externo**. Sin estas dos direcciones Google no deja publicar (paso 5): página principal `https://gastro-iq.onrender.com/restaurantes.html` y privacidad `https://gastro-iq.onrender.com/privacidad.html`. Sin logotipo: subir uno obliga a pasar la verificación de Google.
 3. [Clients](https://console.developers.google.com/auth/clients) → *Create client* → **Web application**. En **Authorized redirect URIs**, exactamente: `https://gastro-iq.onrender.com/auth/google/vuelta`. *JavaScript origins* se deja vacío.
 4. Copiar el **Client ID** (acaba en `.apps.googleusercontent.com`; es público) y ponerlo en Render como `GOOGLE_CLIENT_ID`.
 5. [Audience](https://console.developers.google.com/auth/audience) → **Publish app**. En modo de prueba solo entran 100 correos apuntados a mano.
@@ -29,6 +31,7 @@ Con otro dominio hay que añadir su dirección en el paso 3 y cambiar `PUBLIC_UR
 - Se va a la página de Google y se vuelve con la identidad firmada (`response_type=id_token`, `form_post`). Se comprueban firma, emisor, destinatario, caducidad y que la respuesta sea para ese navegador (`nonce`). No se carga nada de Google en nuestras páginas.
 - La primera vez, la cuenta se une por correo solo si Google es quien da ese correo (Gmail, o Workspace del mismo dominio). Con otro correo hace falta abrir el enlace de invitación.
 - Después manda `google_sub`, que no cambia ni se reutiliza. Un correo reciclado no hereda el acceso.
+- La sesión dura 90 días en cada dispositivo. Mientras esté abierta, `/entrar` va directo al último panel usado; «Salir» permite cambiar de cuenta.
 - Restablecer o quitar el acceso cierra las sesiones y desvincula Google.
 - Quien tiene los dos pasos de Gastro IQ entra con contraseña y código. Quien solo usa Google los activa en su cuenta de Google.
 

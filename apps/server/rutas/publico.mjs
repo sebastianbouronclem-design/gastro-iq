@@ -34,7 +34,6 @@ export function commonRoutes(app, { wrap, legalInfo, signupOpen }) {
   app.get('/api/legal', wrap(async (_req, res) => res.set('Cache-Control', 'public, max-age=300').json(await legalInfo())));
   app.get('/privacidad', (_req, res) => res.redirect(302, '/privacidad.html'));
   app.get('/registro', (_req, res) => res.redirect(302, signupOpen ? '/panel/?registro' : '/restaurantes.html'));
-  app.get('/entrar', (_req, res) => res.redirect(302, '/panel/?entrar'));
 }
 
 export function publicRoutes(site, { auth, wrap, json, version }) {

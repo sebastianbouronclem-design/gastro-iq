@@ -2,6 +2,12 @@
 
 **Versión:** v0.03 (en curso, 24-12-2026) · **Fase actual:** 0 — Laboratorio 3D y AR · **Coste acumulado:** 0 €
 
+## La entrada recuerda la sesión · Web 0.20.1 · 28 de diciembre de 2026
+
+Pedido por el propietario. `/entrar` enseñaba siempre el formulario, aunque la sesión de 90 días siguiera abierta. Ahora lleva directo al último panel usado en ese dispositivo (cookie `giq_ultimo`, que no da acceso a nada). Para cambiar de cuenta o de restaurante: «Salir». Prueba nueva en `test/google.test.mjs`.
+
+**Moneda, comprobado y pendiente de decidir:** el precio aproximado depende de la región del idioma del móvil, no de dónde está. Con móviles de Perú y de España no aparece nunca, ni con la carta en euros ni en soles: el BCE no publica el sol y la zona euro no está en la lista de `app.js`. Con un móvil de EE. UU. o México sí aparece si la carta está en euros.
+
 ## Inspección y reorganización del servidor · Web 0.20.0 · 28 de diciembre de 2026
 
 Pedido por el propietario el 28-12-2026: revisar todo el código, ordenarlo, optimizarlo y comprobar que no se filtran datos. El motor sigue en la 0.19.0. Mapa, permisos y datos guardados en [`ARQUITECTURA.md`](ARQUITECTURA.md).
@@ -49,7 +55,7 @@ Pedido por el propietario el 28-12-2026: revisar todo el código, ordenarlo, opt
 
 Pedido y autorizado por el propietario el 28-12-2026. Detalle y pasos en [`ACCESO.md`](ACCESO.md).
 
-- **Acceso con Google**, solo por invitación, con contraseña de reserva y una entrada común para todos los locales. Queda apagado hasta poner `GOOGLE_CLIENT_ID` en Render.
+- **Acceso con Google**, solo por invitación, con contraseña de reserva y una entrada común para todos los locales. Activado en producción el 28-12-2026: aplicación publicada en Google, `GOOGLE_CLIENT_ID` en Render y botón visible en `/entrar`. Primera entrada real correcta ese mismo día, con la cuenta del propietario.
 - **Envío de los escaneos**: continúa tras cerrar el panel, perder la red o reiniciarse el servidor. Mientras tanto se puede usar el resto del panel. Una llamada durante el escaneo ya no lo tira si hay vistas suficientes.
 - **Avisos en el móvil** para el restaurante (3D listo, repetir, fotos sin enviar) y para la administración (escaneo esperando con la laptop apagada).
 - **Copia de seguridad diaria** en la laptop, con programa de restauración.
@@ -65,7 +71,7 @@ Pedido y autorizado por el propietario el 28-12-2026. Detalle y pasos en [`ACCES
 | Motor real: copia, segunda copia y restauración | Banco | Correcto |
 | Base creada con la 0.18.2 y abierta con la 0.19.0 | PostgreSQL 16 | Correcto, sin cerrar sesiones |
 
-**Sin probar en real:** la entrada con el Google de verdad, los avisos en un iPhone y un Android, y la copia en Windows.
+**Sin probar en real:** los avisos en un iPhone y un Android, y la copia en Windows.
 
 Estudiado y aplazado: sacar los archivos de PostgreSQL. Cloudflare R2 es gratis hasta 10 GB, pero pide tarjeta y no admite tope de gasto; Backblaze B2 parece encajar mejor con la regla de 0 €. Se decide antes del primer restaurante real.
 

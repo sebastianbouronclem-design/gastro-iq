@@ -24,7 +24,7 @@ import { motorRoutes } from './rutas/motor.mjs';
 import { panelRoutes } from './rutas/panel.mjs';
 import { commonRoutes, publicRoutes, staticFiles } from './rutas/publico.mjs';
 
-export const VERSION = '0.20.0';
+export const VERSION = '0.20.1';
 const here = dirname(fileURLToPath(import.meta.url));
 const cartaDir = join(here, '../carta-lab');
 const panelDir = join(here, 'public/panel');
