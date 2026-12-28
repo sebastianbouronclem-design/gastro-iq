@@ -184,3 +184,35 @@ test('un local suspendido no aparece ni deja entrar', async () => {
   const [s] = await q("SELECT id,slug FROM public.giq_restaurants WHERE slug='sol'");
   assert.equal((await inRestaurant(s, () => q('SELECT 1 FROM users WHERE google_sub IS NOT NULL'))).length, 1);
 });
+
+test('con la sesión abierta, la entrada común va directa al panel; al salir vuelve a pedir la cuenta', async () => {
+  const to = async (b, path) => { // sigue las redirecciones propias
+    for (let i = 0; i < 6; i++) { const r = await b.call(path); const l = r.headers.get('location'); if (!l) { assert.equal(r.status, 200, path); return path; } path = l; }
+    assert.fail('redirecciones sin fin');
+  };
+  const boss = browser();
+  assert.equal(await to(boss, '/entrar'), '/panel/?entrar');
+  assert.equal(boss.jar.size, 0, 'a quien no ha entrado no se le guarda nada');
+  await json(boss.call('/api/admin/login', { method: 'POST', body: { email: 'sebas@gmail.com', password: 'clave-raiz-1' } }));
+  assert.equal(await to(boss, '/entrar'), '/panel/', 'también sin haber abierto antes el panel');
+  await session(boss);
+  assert.equal(await to(boss, '/entrar'), '/panel/');
+  assert.equal(await to(boss, '/panel/?entrar'), '/panel/', 'vale también la dirección que se guarda en favoritos');
+  assert.equal(await to(boss, '/panel/?entrar&acceso=cancelado'), '/panel/?entrar&acceso=cancelado', 'los avisos de Google se siguen viendo');
+  await boss.call('/api/admin/logout', { method: 'POST' });
+  assert.equal(await to(boss, '/entrar'), '/panel/?entrar');
+
+  await local('luna', 'luna.recuerda@gmail.com');
+  const b = browser();
+  assert.equal((await b.google({ sub: 'g-luna-r', email: 'luna.recuerda@gmail.com' })).to, '/r/luna/panel/');
+  assert.ok(await session(b, 'luna'));
+  assert.equal(await to(b, '/entrar'), '/r/luna/panel/');
+  assert.equal(await to(b, '/panel/?entrar'), '/r/luna/panel/');
+  // Sesión del local revocada: se olvida la pista y se puede entrar con otra cuenta.
+  const { id } = await inRestaurant(await (await import('../lib/base/db.mjs')).one("SELECT id,slug,epoch FROM public.giq_restaurants WHERE slug='luna'"), () => q('UPDATE users SET session_version=session_version+1 RETURNING id')).then((r) => r[0]);
+  assert.ok(id);
+  assert.equal(await to(b, '/entrar'), '/panel/?entrar');
+  assert.ok(!b.jar.has('giq_ultimo'));
+  // Una pista inventada no lleva a ninguna parte.
+  for (const bad of ['no-existe', '../../x', '%2F%2Fmalo.com']) { b.jar.set('giq_ultimo', bad); assert.equal(await to(b, '/entrar'), '/panel/?entrar'); }
+});

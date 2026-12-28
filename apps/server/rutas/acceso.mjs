@@ -13,6 +13,8 @@ import { seal, open } from '../lib/base/cifrado.mjs';
 const MINUTES = 10;
 const NONCE = 'giq_google';
 const CHOICE = 'giq_elegir';
+const LAST = 'giq_ultimo'; // último panel usado en este dispositivo; no da acceso a nada, solo dice dónde mirar
+const LAST_MS = 90 * 24 * 3600_000;
 
 export const meOut = (u) => ({ email: u.email, name: u.name, isOwner: u.is_owner, twoStep: Boolean(u.totp_secret), password: Boolean(u.hash), google: u.google_email || null });
 
@@ -37,6 +39,20 @@ export function commonAccess(app, { env, auth, wrap, publicBase }) {
       { httpOnly: true, sameSite: 'lax', secure: req.secure, maxAge: MINUTES * 60_000, path: '/api/acceso' });
     return '/panel/?entrar&elegir';
   }
+
+  // Entrada común con la sesión abierta: directo al panel. La cookie de cada local solo llega a su dirección, así que
+  // se pregunta allí (`/r/<slug>/entrar`) y, si ya no vale, se vuelve aquí sin esa pista.
+  app.get(['/entrar', '/panel/'], wrap(async (req, res, next) => {
+    const form = req.path !== '/entrar';
+    if (form && (req.query.entrar === undefined || req.query.elegir !== undefined || req.query.acceso !== undefined)) return next();
+    res.set('Cache-Control', 'no-store');
+    const last = cookie(req, LAST);
+    const site = last && last !== '-' ? await resolveSite(last) : null;
+    if (site?.active) return res.redirect(302, `/r/${site.slug}/entrar`);
+    if (await auth.sessionUser(req)) return res.redirect(302, '/panel/');
+    if (form) return next();
+    res.redirect(302, '/panel/?entrar');
+  }));
 
   // Holgado: todo el equipo de un local comparte la misma Wi-Fi. Una identidad falsa no entra por mucho que se repita.
   const limit = () => rateLimit({ windowMs: 15 * 60_000, max: 90, message: 'Demasiados intentos. Espera 15 minutos.' });
@@ -165,9 +181,16 @@ export function siteAccess(site, { env, auth, wrap, json, access, signupOpen }) 
   }));
   site.post('/api/admin/invite', inviteLimit, json, guard, wrap(async (req, res) => welcome(req, res, await auth.acceptInvite(req.body?.code, req.body?.password))));
 
-  site.post('/api/admin/logout', (req, res) => { auth.clear(res); res.json({ ok: true }); });
+  site.post('/api/admin/logout', (req, res) => { auth.clear(res); res.clearCookie(LAST, { path: '/' }); res.json({ ok: true }); });
+  site.get('/entrar', wrap(async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    if (await auth.sessionUser(req)) return res.redirect(302, `/r/${restaurant().slug}/panel/`);
+    res.clearCookie(LAST, { path: '/' });
+    res.redirect(302, '/entrar');
+  }));
   site.get('/api/admin/session', wrap(async (req, res) => {
     const user = await auth.sessionUser(req);
+    if (user) res.cookie(LAST, restaurant()?.slug || '-', { httpOnly: true, sameSite: 'lax', secure: req.secure, maxAge: LAST_MS, path: '/' });
     res.json({
       signup: signupOpen, google: access.google, enabled: auth.enabled, loggedIn: Boolean(user), needsSetup: auth.enabled && !await auth.configured(),
       user: user ? { ...meOut(user), superadmin: platformOwner(user, env) } : null,

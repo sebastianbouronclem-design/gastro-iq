@@ -31,6 +31,7 @@ Con otro dominio hay que añadir su dirección en el paso 3 y cambiar `PUBLIC_UR
 - Se va a la página de Google y se vuelve con la identidad firmada (`response_type=id_token`, `form_post`). Se comprueban firma, emisor, destinatario, caducidad y que la respuesta sea para ese navegador (`nonce`). No se carga nada de Google en nuestras páginas.
 - La primera vez, la cuenta se une por correo solo si Google es quien da ese correo (Gmail, o Workspace del mismo dominio). Con otro correo hace falta abrir el enlace de invitación.
 - Después manda `google_sub`, que no cambia ni se reutiliza. Un correo reciclado no hereda el acceso.
+- La sesión dura 90 días en cada dispositivo. Mientras esté abierta, `/entrar` va directo al último panel usado; «Salir» permite cambiar de cuenta.
 - Restablecer o quitar el acceso cierra las sesiones y desvincula Google.
 - Quien tiene los dos pasos de Gastro IQ entra con contraseña y código. Quien solo usa Google los activa en su cuenta de Google.
 
