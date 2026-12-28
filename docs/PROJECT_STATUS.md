@@ -41,7 +41,9 @@ Pedido por el propietario el 28-12-2026: revisar todo el código, ordenarlo, opt
 | Recorrido con cámara, cortes, Google simulado, avisos, motor 0.19 y copia | Banco en Chromium | Correcto |
 | Volver a la 0.19 con la base de datos de la 0.20 | Ensayo | Carta y sesiones bien; quien entró con contraseña en la 0.20 necesita Google o un enlace nuevo |
 
-**Pendiente de comprobar en producción:** que Render entrega la dirección de Cloudflare (queda una línea `[red]` en el registro al arrancar) y el apagado ordenado al dormirse.
+**Publicado** el 28-12-2026 a las 16:42 UTC, con autorización del propietario (petición nº 25). Comprobado en producción: versión, carta principal, local `prueba`, entrada y privacidad; la foto de un plato oculto da 404; esquema al día en la raíz y en el local; mismos platos, cuentas y fotos en espera; limpieza hecha sin borrar nada. Render entrega la dirección de Cloudflare y es distinta del último intermediario: el límite anterior contaba juntos a visitantes distintos. El 3D se comprobó con el mismo código en Chromium con WebGL, no en la web publicada: el navegador de comprobación no tiene WebGL.
+
+**Pendiente de comprobar:** 3D y realidad aumentada en un móvil real con la 0.20, y un modelo de verdad enviado por el motor.
 
 ## Acceso con Google, envío que no se pierde, avisos y copias · Web 0.19.0 y Motor 0.19.0 · 28 de diciembre de 2026
 
