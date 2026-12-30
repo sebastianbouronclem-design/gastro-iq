@@ -60,6 +60,27 @@ class Reparacion(unittest.TestCase):
 
 
 class Vajilla(unittest.TestCase):
+    def test_la_carcasa_no_asoma_por_el_plato_fotografiado(self):
+        """Un plato más hondo que el perfil de la carcasa: antes asomaba en manchas lisas."""
+        from reparar_plato import ARRIBA_CASCO, casco_vajilla
+        import trimesh
+        ajuste, alto = np.array([0, 0, 1., 1., 0, 2.]), .19
+        g = np.arange(-1, 1.001, .01)
+        x, z = np.meshgrid(g, g)
+        r = np.hypot(x, z).ravel()
+        y = np.interp(r, *np.array(ARRIBA_CASCO).T) * alto - np.where(r < .9, .012 * (1 + np.sin(9 * x.ravel())), 0)
+        visto = np.c_[x.ravel(), y, z.ravel()][r < .98]
+        def asoma(v, f):
+            m = trimesh.Trimesh(v, f, process=False)
+            p, cara = trimesh.sample.sample_surface(m, 40000, seed=1)
+            p = p[(m.face_normals[cara, 1] > .3) & (np.hypot(p[:, 0], p[:, 2]) < .88)]
+            i = np.rint((p[:, [0, 2]] + 1) / .01).astype(int)
+            return (p[:, 1] > y.reshape(x.shape)[i[:, 1], i[:, 0]]).mean()
+        self.assertGreater(asoma(*casco_vajilla(ajuste, alto)), .5)
+        v, f = casco_vajilla(ajuste, alto, visto=visto)
+        self.assertLess(asoma(v, f), .01)
+        self.assertGreaterEqual(v[:, 1].min(), 0)
+
     def test_recorte_limpio_con_apoyo(self):
         from reparar_plato import detectar_vajilla
         v=self.escena()

@@ -5,13 +5,43 @@ import { positive, sha256 } from '../base/comun.mjs';
 import { AppError } from '../base/errores.mjs';
 import { MAX_PHOTO_FRAMES, roomForScan, saveFrames, readFrame, frameHashes, freeSpace } from './fotogramas.mjs';
 import { savePhoto, getFile } from '../carta/archivos.mjs';
-import { workerInfo, workerCan, motorUnavailable } from './motor.mjs';
+import { workerInfo, workerCan, keptScans, motorUnavailable } from './motor.mjs';
 
 const REAL_MIN_FRAMES = 20; // con menos imágenes la fotogrametría no es fiable: se usa la IA
 const engineFor = async (frames) => (frames >= REAL_MIN_FRAMES && await workerCan('real') ? 'real' : 'ia');
 const DEFAULT_PLATE_CM = 26; // plato llano normal: se usa si no se indica tamaño (se puede cambiar al editar)
 const plateSize = (typed, dish) => { const n = positive(typed); return n && n <= 200 ? n : dish?.width_cm || DEFAULT_PLATE_CM; };
 const MATS = ['A2', 'A3'];
+const EXTRA_MIN = 4;  // fotos nuevas para que completar merezca la pena
+const EXTRA_MAX = 64; // como mucho, una vuelta entera
+
+/** Último escaneo terminado de cada plato cuyas fotos siguen en la laptop: plato → { id, mat }. */
+export async function reusableScans(dishId = null) {
+  const kept = await keptScans();
+  if (!kept.size) return new Map();
+  const rows = await q(`SELECT DISTINCT ON (dish_id) id, dish_id, mat FROM scans
+     WHERE status = 'listo' AND engine = 'real' AND NOT bottle AND id = ANY($1::bigint[]) AND ($2::text IS NULL OR dish_id = $2)
+     ORDER BY dish_id, id DESC`, [[...kept], dishId]);
+  return new Map(rows.map((r) => [r.dish_id, { id: Number(r.id), mat: r.mat }]));
+}
+async function baseOf(dishId, needMat) {
+  const base = (await reusableScans(dishId)).get(dishId);
+  if (!base) throw new AppError('Las fotos de ese escaneo ya no están guardadas. Haz un escaneo completo.', 409);
+  if (needMat && !base.mat) throw new AppError('Ese escaneo se hizo sin tapete y no se sabe dónde encajan las fotos nuevas. Haz un escaneo completo con el tapete.', 409);
+  return base;
+}
+const free = async (dishId) => {
+  if (await one(`SELECT id FROM scans WHERE dish_id = $1 AND status IN ('en_cola', 'procesando')`, [dishId])) throw new AppError('Este plato ya tiene un 3D en proceso. Espera a que termine.', 409);
+};
+/** Vuelve a calcular el 3D con las fotos que ya hay en la laptop, sin volver a cocinar el plato. */
+export async function recalculate(dishId) {
+  if (!await one('SELECT id FROM dishes WHERE id = $1', [dishId])) throw new AppError('Ese plato no existe', 404);
+  await free(dishId);
+  const base = await baseOf(dishId, false);
+  const row = await one(`INSERT INTO scans (dish_id, engine, status, frames, width_cm, depth_cm, height_cm, mat, mat_scale, base_id, set_photo)
+     SELECT dish_id, 'real', 'en_cola', 0, width_cm, depth_cm, height_cm, mat, mat_scale, id, false FROM scans WHERE id = $1 RETURNING id`, [base.id]);
+  return { id: Number(row.id), dishId, status: 'en_cola', engine: 'real', frames: 0 };
+}
 
 /**
  * 3D desde fotos o vídeo (IA en el ordenador del propietario). Sin medidas obligatorias.
@@ -70,7 +100,7 @@ export async function startPhotoScan(dishId, body = {}, { auto = false, photos =
 /* ---------- Captura por tandas: el panel sube las fotos mientras las saca del vídeo ---------- */
 
 /** Abre una captura (aún no se procesa). Limpia capturas abandonadas a medias. */
-export async function startCapture(dishId) {
+export async function startCapture(dishId, { completar = false } = {}) {
   const dish = await one('SELECT id FROM dishes WHERE id = $1', [dishId]);
   if (!dish) throw new AppError('Ese plato no existe', 404);
   const connection=await workerInfo();
@@ -78,9 +108,10 @@ export async function startCapture(dishId) {
   if (await one(`SELECT id FROM scans WHERE dish_id = $1 AND status IN ('en_cola', 'procesando')`, [dishId])) {
     throw new AppError('Este plato ya tiene un 3D en proceso. Espera a que termine.', 409);
   }
+  const base = completar === true ? await baseOf(dishId, true) : null;
   await q(`DELETE FROM scans WHERE dish_id = $1 AND status = 'enviando' AND engine IN ('ia', 'real')`, [dishId]);
   await roomForScan();
-  const [{ id }] = await q(`INSERT INTO scans (dish_id, engine, status, frames, set_photo) VALUES ($1, 'ia', 'enviando', 0, true) RETURNING id`, [dishId]);
+  const [{ id }] = await q(`INSERT INTO scans (dish_id, engine, status, frames, set_photo, base_id) VALUES ($1, 'ia', 'enviando', 0, $2::bigint IS NULL, $2) RETURNING id`, [dishId, base?.id ?? null]);
   return { id: Number(id), maxFrames: MAX_PHOTO_FRAMES };
 }
 
@@ -103,6 +134,7 @@ export async function addCaptureFrames(id, files = [], offset) {
   const start = offset===undefined ? scan.frames : Number(offset);
   if(!Number.isInteger(start)||start<0||start>scan.frames||!list.length)
     throw new AppError('Tanda fuera de orden',409);
+  if(scan.base_id && start+list.length>EXTRA_MAX) throw new AppError(`Máximo ${EXTRA_MAX} fotos para completar un 3D`);
   if(start+list.length>MAX_PHOTO_FRAMES) throw new AppError(`Máximo ${MAX_PHOTO_FRAMES} fotos por plato`);
   // No mantener el bloqueo durante la conversión JPEG.
   const frames=[];
@@ -138,6 +170,13 @@ export function finishCapture(id, body = {}) {
 async function closeCapture(id,body){
   const scan = await openCapture(id);
   if (!scan.frames) throw new AppError('No ha llegado ninguna foto. Vuelve a intentarlo.');
+  if (scan.base_id) {
+    if (scan.frames < EXTRA_MIN) throw new AppError(`Faltan fotos: haz al menos ${EXTRA_MIN}.`);
+    // Tamaño, tapete y escala son los del escaneo que se completa.
+    await q(`UPDATE scans s SET status = 'en_cola', engine = 'real', width_cm = b.width_cm, depth_cm = b.depth_cm, height_cm = b.height_cm, mat = b.mat, mat_scale = b.mat_scale, updated_at = now()
+       FROM scans b WHERE s.id = $1 AND b.id = s.base_id`, [scan.id]);
+    return { id: Number(scan.id), dishId: scan.dish_id, status: 'en_cola', engine: 'real', frames: scan.frames, widthCm: null };
+  }
   const dish = await one('SELECT photo_id, width_cm, depth_cm, height_cm FROM dishes WHERE id = $1', [scan.dish_id]);
   const n = positive(body.widthCm);
   const bottle = body.bottle === true;

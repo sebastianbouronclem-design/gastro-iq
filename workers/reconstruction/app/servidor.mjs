@@ -100,10 +100,11 @@ export function etapa(line){
   const step=/^(?:📐|✂)\s*(\d)\/(3|8) (.+?)(?:…)?$/.exec(s);
   if(step){
     const n=Number(step[1]),rs=step[2]==='3';
-    const pct=(rs?[.14,.73,.89]:[.14,.20,.26,.32,.38,.65,.72,.79])[n-1];
+    const pct=rs&&/^creando la superficie/.test(step[3])?.24:(rs?[.14,.73,.89]:[.14,.20,.26,.32,.38,.65,.72,.79])[n-1];
     if(pct!==undefined)return {step:step[3],pct,stage:pct<.73?2:3,tool:rs?'RealityScan':'COLMAP'};
   }
   if(/^⬇/.test(s))return {step:'Descargando fotos',pct:.02,stage:0};
+  if(/comprobando las fotos/.test(s))return {step:'Comprobando que las fotos sirven',pct:.21,stage:2,tool:'RealityScan'};
   if(/^🔎/.test(s))return {step:'Seleccionando las tomas más nítidas',pct:.08,stage:1};
   if(/^🤖/.test(s))return {step:'Reconstruyendo con IA',pct:.19,stage:2,tool:'TripoSR'};
   if(/^🧩/.test(s))return {step:'Reconstruyendo con Meshroom',pct:.14,stage:2,tool:'Meshroom'};
@@ -277,7 +278,11 @@ export async function startApp(ctx) {
       frames:scan.frames,seconds:job.seconds,quality:puntuar(result.quality,scan,result.engineUsed,result.sizeMB)?.score});
     history.splice(32);
   }
-  const folder=join(base,'historial');
+  // Hasta la 0.20 estaba en la carpeta temporal, que Windows puede vaciar.
+  const folder=cfg.historial||join(base,'historial');
+  await mkdir(folder,{recursive:true});
+  if(folder!==join(base,'historial'))for(const name of await readdir(join(base,'historial')).catch(()=>[]))
+    if(!existsSync(join(folder,name)))await rename(join(base,'historial',name),join(folder,name)).catch(err=>log('⚠ no se pudo mover '+name+': '+err.message));
   for(const name of (await readdir(folder).catch(()=>[])).slice(-8)){
     try{
       const saved=JSON.parse(await readFile(join(folder,name,'estado.json'),'utf8'));
@@ -308,6 +313,7 @@ export async function startApp(ctx) {
   async function save(job) {
     const { log: _l, result, ...rest } = job;
     await writeFile(metaFile(job.scan.id), JSON.stringify({ ...rest, result: result ? { ...result, glb: undefined } : null }));
+    await writeFile(join(jobDir(job.scan.id), 'registro.txt'), (_l || []).join('\n')); // si se cierra la app no se pierden los tiempos
   }
 
   // Trabajos que quedaron pendientes de revisar al cerrar la app.
@@ -316,7 +322,7 @@ export async function startApp(ctx) {
     try {
       const job = JSON.parse(await readFile(join(base, name, 'estado.json'), 'utf8'));
       if (job.state === 'procesando') { job.state = 'error'; job.error = 'La app se cerró mientras se procesaba. Pulsa «Reintentar».'; }
-      job.log = [];
+      job.log = (await readFile(join(base, name, 'registro.txt'), 'utf8').catch(() => '')).split('\n').filter(Boolean);
       jobs.set(job.scan.id, job);
     } catch { /* carpeta incompleta */ }
   }
@@ -340,6 +346,28 @@ export async function startApp(ctx) {
     } catch (err) {
       online = false; lastError = err.message;
     }
+  }
+
+  /** Escaneos que todavía se pueden completar: los que conservan sus fotos. */
+  async function conFotos() {
+    const ids = [];
+    for (const n of await readdir(folder).catch(() => [])) {
+      const fotos = (await readdir(join(folder, n, 'fotos')).catch(() => [])).filter((f) => /^foto-\d+\./.test(f)).length;
+      if (fotos >= 12 && Number.parseInt(n, 10) > 0) ids.push(Number.parseInt(n, 10));
+    }
+    return ids.sort((a, b) => b - a);
+  }
+  /** Baja las fotos mientras el móvil las envía o mientras se calcula otro plato. De una en una y sin estorbar. */
+  let bajando = false;
+  async function adelantarFotos() {
+    if (bajando || !ctx.adelantar || !online) return;
+    bajando = true;
+    try {
+      const lista = [...(queue.uploading || []), ...queue.pending.filter((s) => s.id !== current)].filter((s) => !jobs.has(s.id) && s.engine !== 'local' && s.frames > 0);
+      for (const s of lista.slice(0, 3)) await ctx.adelantar(s);
+      const vivos = new Set([...lista.map((s) => s.id), ...jobs.keys(), current, ...wanted]);
+      for (const n of await readdir(base)) if (n.startsWith('adelanto-') && !vivos.has(Number(n.slice(9)))) await rm(join(base, n), { recursive: true, force: true });
+    } catch { /* se bajan al empezar, como siempre */ } finally { bajando = false; }
   }
 
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -367,7 +395,8 @@ export async function startApp(ctx) {
         Object.assign(job, { state: 'error', error: err.message.split('\n')[0], seconds: Math.round((Date.now() - t0) / 1000) });
         await save(job);
         // En automático el restaurante debe enterarse ya, no cuando alguien abra esta ventana. Las fotos quedan en el historial.
-        if (settings.auto && settings.autoPublish && job.scan.mat && deCaptura(err.message)) await drop(id, 'fallido').catch(() => {});
+        // Si lo que falla son las fotos no hay nada que revisar aquí: se avisa aunque la entrega sea a mano.
+        if (settings.auto && (err.captura || (settings.autoPublish && job.scan.mat && deCaptura(err.message)))) await drop(id, 'fallido', job.scan.mat || job.scan.base ? true : false).catch(() => {});
       }
     } catch (err) {
       lastError = err.message;
@@ -402,7 +431,7 @@ export async function startApp(ctx) {
   async function keepCopy(job, result) {
     try {
       const slug = job.scan.dishName.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-zA-Z0-9]+/g, '-').replace(/^-|-$/g, '').toLowerCase() || 'plato';
-      const dest = join(base, 'historial', `${job.scan.id}-${slug}`);
+      const dest = join(folder, `${job.scan.id}-${slug}`);
       await rm(dest, { recursive: true, force: true });
       await mkdir(dest, { recursive: true });
       const fotos = join(jobDir(job.scan.id), 'proceso', 'fotos');
@@ -411,8 +440,8 @@ export async function startApp(ctx) {
       const { log: lines = [], ...meta } = job;
       await writeFile(join(dest, 'estado.json'), JSON.stringify({ ...meta, resultado: result, fecha: new Date().toISOString() }, null, 2));
       await writeFile(join(dest, 'registro.txt'), lines.join('\n'));
-      const all = (await readdir(join(base, 'historial'))).map((n) => ({ n, id: Number(n.split('-')[0]) || 0 })).sort((x, y) => y.id - x.id);
-      for (const old of all.slice(HISTORY)) await rm(join(base, 'historial', old.n), { recursive: true, force: true });
+      const all = (await readdir(folder)).map((n) => ({ n, id: Number(n.split('-')[0]) || 0 })).sort((x, y) => y.id - x.id);
+      for (const old of all.slice(HISTORY)) await rm(join(folder, old.n), { recursive: true, force: true });
     } catch (err) {
       log(`⚠ no se pudo guardar la copia del trabajo: ${err.message}`);
     }
@@ -456,7 +485,7 @@ export async function startApp(ctx) {
     }
   }
 
-  async function drop(id, how) {
+  async function drop(id, how, capture = false) {
     const job = jobs.get(id);
     if (!job || job.state === 'procesando' || job.state === 'publicando') throw new Error('Ese trabajo está ocupado');
     if (how === 'liberar') {
@@ -464,7 +493,7 @@ export async function startApp(ctx) {
       if (!r.ok && r.status !== 409) throw new Error(`Gastro IQ respondió ${r.status}`);
       log(`↩ «${job.scan.dishName}» vuelve a la cola`);
     } else {
-      await ctx.failRemote(job.scan, how === 'descartar' ? '' : job.error || 'No se pudo crear el 3D', { discarded: how === 'descartar' });
+      await ctx.failRemote(job.scan, how === 'descartar' ? '' : job.error || 'No se pudo crear el 3D', { discarded: how === 'descartar', capture });
       log(how === 'descartar' ? `🗑 «${job.scan.dishName}» descartado: el panel pedirá escanearlo de nuevo` : `✗ «${job.scan.dishName}» marcado como fallido`);
       await keepCopy(job, how === 'descartar' ? 'descartado' : 'fallido');
     }
@@ -499,8 +528,9 @@ export async function startApp(ctx) {
           // Fuera de horario y sin nadie mirando la ventana: una consulta cada media hora.
         } else if (!ctx.problem()) {
           quiet = Date.now();
-          if (Date.now() - lastBeat > 60_000) { await ctx.heartbeat(settings.auto && settings.autoPublish); lastBeat = Date.now(); }
+          if (Date.now() - lastBeat > 60_000) { await ctx.heartbeat(settings.auto && settings.autoPublish, await conFotos()); lastBeat = Date.now(); }
           await refreshQueue();
+          adelantarFotos(); // en segundo plano
           if (online && !current && !wanted.length && !(settings.auto && queue.pending.length) && tocaCopia()) hacerCopia(); // en segundo plano
           // Mantener reservados los que esperan revisión
           for (const job of jobs.values()) {
@@ -520,7 +550,7 @@ export async function startApp(ctx) {
       } catch (err) {
         lastError = err.message;
       }
-      await sleep(current ? 1000 : Date.now() - viewed < 60_000 || wanted.length ? 4000 : 20_000);
+      await sleep(current ? 1000 : Date.now() - viewed < 60_000 || wanted.length || queue.uploading?.length ? 4000 : 20_000);
     }
   }
 

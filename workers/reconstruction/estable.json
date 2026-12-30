@@ -1,19 +1,19 @@
 {
   "format": 1,
-  "version": "0.20.0",
+  "version": "0.21.0",
   "files": {
-    "motor.mjs": "c66edd82753fe5fe9b1872829a618ce26d31b283fadb752725e08f0ae17b013c",
+    "motor.mjs": "35fef1c8e1029b1fddf0b1a4bf62f912d7f4ca6b5e6dd0802cb5719d95a50430",
     "historial-botella.mjs": "49ad4c33808b9274f8b42f8ce3c300998d0eedbceae8f0b1b9992c787d89037c",
     "revisar-botella.bat": "81a982abb9ed85b54c5d5a33df9fc7a630b4b65bb33b98f4a21ef1ed07c3ad5e",
     "ia/botella.py": "f895b7b92f672f2af27ea935f7176ac743f2c6ca6e845db9cbb450afa147f8cb",
-    "ia/limpiar_escena.py": "023d064642d1f9fbc4f5a752483ba3f58a0a3d5408afb7f88111279c8d9fdda9",
-    "ia/perfil.py": "94ec4611d4fc08c9803f427cf9142721001e28665ef4d705a9dd2bf3b8bdf9ae",
+    "ia/limpiar_escena.py": "ae7d62c4c30c66eff1ba7152f36afdda85909e26be8fb9e4be8117139bf01cba",
+    "ia/perfil.py": "5e44f4be6b3bd26c22c998b4756f3eed97f4e117dba7d31791e5eec0266a3688",
     "ia/calidad_3d.py": "d416d2e601173eed0426d2045f9b9803ec7e4644aef19e3b3d1234af1b819400",
-    "ia/reparar_plato.py": "fa1e7a16079b8c406897d48c4e87c9dee9b478f79c44012f68638f6257bd74bf",
+    "ia/reparar_plato.py": "9b2b1baae9dbc6c502903a3ac286fc150856d28a9e61502829fcc5658badaad6",
     "movil.mjs": "b6c709804274189987c8aa317deee584b79719bf7e1bd387cec13869d7d45920",
     "seleccion-fotos.mjs": "49557f45c70603e353a2e7b41aa7b0c1e572333f30114890ecf01cfedd7f70cf",
-    "app/app.js": "ed06794202ed0609eb7c4193f0123fac8fd9335ab09cb97a4323dc8a04fd653b",
+    "app/app.js": "cb0e9525aa7138c15fc572c5daa72cd75acdab410fb92a40257c549172b2d901",
     "app/index.html": "e35b052c1e964841f26e2aae66a5f84bbf9581ad48f1b6486b6335d7d0d24832",
-    "app/servidor.mjs": "aec1062437a9099607049ff83bd3bafba47b8add67684cf139408957752caa96"
+    "app/servidor.mjs": "5425c3ee835f8685989be33555582f93c8ad59c298a6e4f0b649d54c8db81963"
   }
 }

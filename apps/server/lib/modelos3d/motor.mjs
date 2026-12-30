@@ -7,6 +7,7 @@ import { sha256, parseJson } from '../base/comun.mjs';
 import { AppError } from '../base/errores.mjs';
 
 export const WORKER_ENGINES = ['local', 'ia', 'real'];
+export const SCAN_BLOCK = 1_000_000_000; // cada local tiene su bloque de números en el motor central
 
 async function centralInfo(){
   if(!restaurant())return null;
@@ -50,13 +51,15 @@ export async function workerInfo() {
            FROM scans WHERE engine IN ('local', 'ia', 'real')`),
   ]);
   const central=await centralInfo();
+  const machine=central?central.machine:parseJson(info);
+  if(machine)delete machine.fotos;
   const stamp=central?central.seen:(lastSeen&&seenAt(siteKey()))||lastSeen;
   const seen=stamp?new Date(stamp):null;
   return {
     central:!!central, paired: central?central.paired:Boolean(hash),
     lastSeen: seen ? seen.toISOString() : null,
     online: Boolean(seen && Date.now() - seen.getTime() < 2 * 60_000),
-    machine: central?central.machine:parseJson(info),
+    machine,
     waiting: queue.waiting,
     processing: queue.processing,
   };
@@ -108,6 +111,8 @@ export async function heartbeat(body) {
     auto: typeof body?.auto === 'boolean' ? body.auto : undefined,
     version: typeof body?.version === 'string' ? body.version.slice(0, 20) : null,
     engines: Array.isArray(body?.engines) ? body.engines.filter((e) => WORKER_ENGINES.includes(e)) : [],
+    // Escaneos cuyas fotos conserva la laptop: son los que se pueden completar o volver a calcular.
+    fotos: Array.isArray(body?.fotos) ? body.fotos.filter((n) => Number.isSafeInteger(n) && n > 0).slice(0, 200) : undefined,
   };
   const p = presence.get(siteKey());
   const text = JSON.stringify(info);
@@ -115,6 +120,15 @@ export async function heartbeat(body) {
   await setSetting('worker_info', text);
   if (p) p.info = text;
   return { ok: true };
+}
+
+/** Escaneos de este local que el motor todavía puede completar (los números de otros locales no salen de aquí). */
+export async function keptScans() {
+  const central = await centralInfo().catch(() => null);
+  const machine = central ? central.machine : parseJson(await getSetting('worker_info'));
+  // El motor central usa números con el local delante; el motor propio de un local, los suyos.
+  const block = central ? Number(restaurant().id) * SCAN_BLOCK : 0;
+  return new Set((machine?.fotos || []).map((n) => n - block).filter((n) => n > 0 && n < SCAN_BLOCK));
 }
 
 export async function workerCan(engine) {

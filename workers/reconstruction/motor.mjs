@@ -19,18 +19,18 @@
  *   node gastro-worker.mjs --una-vez    procesa como mucho un escaneo y termina
  *   --modelo-ejemplo                    (desarrollo) no ejecuta la IA ni Meshroom y entrega un modelo de ejemplo
  */
-import { readFile, writeFile, mkdir, rm, readdir } from 'node:fs/promises';
+import { readFile, writeFile, mkdir, rm, readdir, rename, copyFile } from 'node:fs/promises';
 import { existsSync, readdirSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { join, dirname, resolve } from 'node:path';
-import { tmpdir, hostname } from 'node:os';
+import { tmpdir, homedir, hostname } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { unzipSync } from 'fflate';
 import obj2gltf from 'obj2gltf';
 import { optimizar, controlCalidad } from './movil.mjs';
 import { seleccionar, prepararFotos, generarIA } from './seleccion-fotos.mjs';
 
-const VERSION = '0.20.0';
+const VERSION = '0.21.0';
 const here = dirname(fileURLToPath(import.meta.url));
 const args = new Set(process.argv.slice(2));
 const RECALC = args.has('--revisar-botella');
@@ -60,6 +60,8 @@ const cfg = {
   meshroom: process.env.MESHROOM_BATCH || '',
   meshroomArgs: process.env.MESHROOM_ARGS || '-i {input} -p photogrammetry -o {output} --cache {cache}',
   workDir: process.env.WORK_DIR || join(tmpdir(), 'gastro-iq-worker'),
+  // Fotos y resultado de cada escaneo, para completarlo o rehacerlo. Fuera de la carpeta temporal: Windows la vacía.
+  historial: process.env.HISTORIAL_DIR || (process.env.WORK_DIR ? join(process.env.WORK_DIR, 'app', 'historial') : join(homedir(), 'Gastro IQ escaneos')),
   maxTriangles: Number(process.env.MAX_TRIANGLES) || 120_000, // igual que el servidor (compatible con AR)
   texture: Number(process.env.TEXTURE_SIZE) || 4096,
   up: process.env.MODEL_UP === 'z' ? 'z' : 'y',
@@ -74,7 +76,9 @@ const cfg = {
   rsReduccion: [1, 2, 4].includes(Number(process.env.RS_REDUCCION)) ? Number(process.env.RS_REDUCCION) : 2,
   rsSceneFaces: Number(process.env.RS_CARAS_ESCENA) || 2_000_000, // superficie de la escena antes de recortar
   rsDishFaces: Number(process.env.RS_CARAS_PLATO) || 400_000,     // superficie del plato para la textura
-  denseSize: Number(process.env.DENSO_MAX) || 4096,      // profundidad (GPU): más grande = más lento
+  // Con la profundidad a resolución completa COLMAP repetía el error de RealityScan: mucho más tiempo sin mejora visible.
+  denseSize: Number(process.env.DENSO_MAX) || 2000,      // profundidad (GPU): más grande = más lento
+  rsZona: process.env.RS_ZONA === '1', // calcular solo la hoja del tapete: apagado hasta medirlo con un escaneo real
   photoSize: Number(process.env.FOTO_MAX) || 4096,       // fotos para la textura
   poissonDepth: Number(process.env.POISSON_DEPTH) || 10, // detalle de la superficie del plato
   textureFaces: Number(process.env.CARAS_TEXTURA) || 300_000,
@@ -152,8 +156,8 @@ async function api(path, { method = 'GET', body, json } = {}) {
 }
 
 /** auto: procesa y entrega sin que nadie pulse nada. Si no, el servidor avisa a la administración cuando entra un escaneo. */
-async function heartbeat(auto = true) {
-  await api('/api/worker/heartbeat', { method: 'POST', json: { name: hostname(), engine: FAKE ? 'prueba' : engineLabel(), engines, bottle: engines.includes('real') && !FAKE, version: VERSION, auto } }).catch(() => {});
+async function heartbeat(auto = true, fotos = undefined) {
+  await api('/api/worker/heartbeat', { method: 'POST', json: { name: hostname(), engine: FAKE ? 'prueba' : engineLabel(), engines, bottle: engines.includes('real') && !FAKE, version: VERSION, auto, fotos } }).catch(() => {});
 }
 
 /* ---------- Procesado ---------- */
@@ -244,6 +248,22 @@ async function lectura(file) {
   } catch { return {}; }
 }
 
+/** Tras situar las fotos (el primer minuto): si no sirven se dice ya, con el plato todavía en la mesa. */
+async function revisarFotos(imagesDir, salida, scan, py, zona) {
+  const total = (await readdir(imagesDir)).filter((n) => /\.(jpe?g|png|webp)$/i.test(n)).length;
+  try {
+    await py('comprobando las fotos', ['--modo', 'revisar', '--camaras', imagesDir, '--salida', salida, '--total', String(total),
+      ...(scan?.mat ? ['--tapete', '--escala-tapete', String(Number(scan.matScale) || 1)] : []), ...(zona ? ['--zona', zona] : [])]);
+  } catch (err) {
+    log(`⚠ no se pudieron comprobar las fotos (${err.message.split('\n')[0]}). Se sigue adelante.`);
+    return {};
+  }
+  const r = JSON.parse(await readFile(salida, 'utf8'));
+  if (r.estado === 'mal') throw Object.assign(new Error(r.motivo), { captura: true });
+  if (r.estado === 'duda') log(`⚠ ${r.motivo} Se sigue adelante.`);
+  return r;
+}
+
 async function realityScan(imagesDir, dir, bottle = null, scan = null) {
   const rs = join(dir, 'rs');
   await mkdir(rs, { recursive: true });
@@ -262,18 +282,31 @@ async function realityScan(imagesDir, dir, bottle = null, scan = null) {
   const texturado = join(rs, 'plato-textura.obj');
   const analysis = join(rs, 'analisis.json');
 
-  await step('1/3 situando las fotos y creando la superficie (RealityScan)', [
-    '-newScene', '-set', 'sfmImageDownscaleFactor=1', '-set', `mvsNormalDownscaleFactor=${cfg.rsReduccion}`, '-addFolder', imagesDir, '-align', '-selectMaximalComponent', '-exportXMPForSelectedComponent',
-    '-setReconstructionRegionAuto', '-calculateNormalModel',
+  const situar = ['-newScene', '-set', 'sfmImageDownscaleFactor=1', '-addFolder', imagesDir, '-align', '-selectMaximalComponent', '-exportXMPForSelectedComponent', '-setReconstructionRegionAuto'];
+  const zona = join(rs, 'zona.rsbox');
+  const revision = join(rs, 'revision.json');
+  const conZona = cfg.rsZona && Boolean(scan?.mat) && !bottle;
+  await step('1/3 situando las fotos (RealityScan)', [...situar, ...(conZona ? ['-exportReconstructionRegion', zona] : []), '-save', proj]);
+  const { zona: usarZona } = bottle ? {} : await revisarFotos(imagesDir, revision, scan, py, conZona ? zona : null);
+  const superficie = [
+    '-set', `mvsNormalDownscaleFactor=${cfg.rsReduccion}`, '-calculateNormalModel',
     // (los triángulos de relleno que cierran el volumen los quita limpiar_escena.py;
     // quitarlos aquí con -removeSelectedTriangles hacía fallar el paso de textura)
     '-simplify', String(cfg.rsSceneFaces),
     // El color de cada punto lo saca limpiar_escena.py de las fotos (exportar PLY con color
     // dejaba a RealityScan sin poder texturizar después).
     '-exportSelectedModel', escena, '-save', proj,
-  ]);
+  ];
+  try {
+    await step('1/3 creando la superficie (RealityScan)', ['-load', proj, '-selectMaximalComponent', ...(usarZona ? ['-setReconstructionRegion', zona] : ['-setReconstructionRegionAuto']), ...superficie]);
+    if (!existsSync(escena)) throw new Error('sin superficie');
+  } catch (err) {
+    // Como hasta la 0.20: todo seguido, sin volver a abrir el proyecto y con la zona automática.
+    log(`⚠ se repite el cálculo de una sola vez (${err.message.split('\n')[0]})`);
+    await step('1/3 creando la superficie de una vez (RealityScan)', [...situar, ...superficie]);
+  }
   if (!existsSync(escena)) throw new Error('RealityScan no generó la superficie (¿se situaron las fotos?). Repite el escaneo con más luz y despacio.');
-  await py(bottle ? 'ajustando el perfil de la botella' : 'dejando solo el plato', ['--modo', 'rs-malla', '--entrada', escena, '--salida', plato, '--camaras', imagesDir, '--analisis', analysis, ...(bottle ? ['--botella', String(bottle)] : await matArgs(scan, rs))]);
+  await py(bottle ? 'ajustando el perfil de la botella' : 'dejando solo el plato', ['--modo', 'rs-malla', '--entrada', escena, '--salida', plato, '--camaras', imagesDir, '--analisis', analysis, ...(bottle ? ['--botella', String(bottle)] : ['--revision', revision, ...await matArgs(scan, rs)])]);
   await step('2/3 textura con los colores reales (RealityScan)', [
     '-load', proj, '-set', 'txtImageDownscaleTexture=1', '-set', 'unwrapMaxTexResolution=4096', '-importModel', plato, ...(bottle ? [] : ['-simplify', String(cfg.rsDishFaces)]), '-unwrap', '-calculateTexture',
     '-exportSelectedModel', texturado,
@@ -357,19 +390,63 @@ async function photogrammetry(imagesDir, dir, bottle = null, scan = null) {
 }
 
 /** De una en una: el servidor gratuito no aguanta preparar un ZIP de cientos de MB. Con uno antiguo, el ZIP. */
-async function descargarFotos(scan, imagesDir) {
-  const names = [];
+/** Carpeta donde se van guardando las fotos de un escaneo mientras el móvil las envía. */
+const adelantoDir = (id) => join(cfg.workDir, 'app', `adelanto-${id}`);
+const EXT = (type) => type.includes('png') ? 'png' : type.includes('webp') ? 'webp' : 'jpg';
+/** Baja las fotos que ya han llegado, aunque falten otras. No reserva nada: si algo falla, se bajan después como siempre. */
+async function adelantar(scan) {
+  const dir = adelantoDir(scan.id);
+  await mkdir(dir, { recursive: true });
+  const have = new Set((await readdir(dir)).map((n) => parseInt(n, 10)));
+  let nuevas = 0;
   for (let i = 0; i < scan.frames; i++) {
+    if (have.has(i)) continue;
     const res = await api(`/api/worker/scans/${scan.id}/frames/${i}`);
-    if (i === 0 && res.status === 404) return descargarZip(scan, imagesDir);
+    if (!res.ok) break;
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    const name = `${i}.${EXT(res.headers.get('content-type') || '')}`;
+    await writeFile(join(dir, `${name}.parte`), bytes);
+    await rename(join(dir, `${name}.parte`), join(dir, name)); // nunca queda una foto a medias con nombre bueno
+    nuevas++;
+  }
+  return nuevas;
+}
+/** Al completar un escaneo: primero, las fotos que ya había en este ordenador. Devuelve el último número usado. */
+async function fotosDelAnterior(scan, imagesDir) {
+  if (!scan.base) return 0;
+  const carpeta = (await readdir(cfg.historial).catch(() => [])).find((n) => n.startsWith(`${scan.base}-`));
+  const dir = carpeta && join(cfg.historial, carpeta, 'fotos');
+  const fotos = (dir ? await readdir(dir).catch(() => []) : []).filter((n) => /^foto-\d+\.(jpe?g|png|webp)$/i.test(n));
+  if (fotos.length < 12) throw Object.assign(new Error('Las fotos del escaneo anterior ya no están guardadas. Haz un escaneo completo.'), { captura: true });
+  for (const n of fotos) await copyFile(join(dir, n), join(imagesDir, n));
+  log(`🖼 ${fotos.length} fotos del escaneo anterior y ${scan.frames} nuevas`);
+  return Math.max(...fotos.map((n) => Number(/\d+/.exec(n)[0])));
+}
+async function descargarFotos(scan, imagesDir) {
+  const desde = await fotosDelAnterior(scan, imagesDir);
+  const names = [];
+  const previas = new Map((await readdir(adelantoDir(scan.id)).catch(() => [])).filter((n) => /^\d+\.(jpg|png|webp)$/.test(n)).map((n) => [parseInt(n, 10), n]));
+  if (previas.size) log(`  ${Math.min(previas.size, scan.frames)} ya estaban aquí`);
+  const nombre = (i, ext) => `foto-${String(desde + i + 1).padStart(3, '0')}.${ext}`;
+  for (let i = 0; i < scan.frames; i++) {
+    const lista = previas.get(i);
+    if (lista) {
+      const name = nombre(i, lista.split('.')[1]);
+      await copyFile(join(adelantoDir(scan.id), lista), join(imagesDir, name));
+      names.push(name);
+      continue;
+    }
+    const res = await api(`/api/worker/scans/${scan.id}/frames/${i}`);
+    if (i === 0 && !desde && res.status === 404) return descargarZip(scan, imagesDir);
     if (res.status === 404) continue; // foto quitada
     if (!res.ok) throw new Error(`No se pudieron descargar las fotos (${res.status})`);
     const type = res.headers.get('content-type') || '';
-    const name = `foto-${String(i + 1).padStart(3, '0')}.${type.includes('png') ? 'png' : type.includes('webp') ? 'webp' : 'jpg'}`;
+    const name = nombre(i, EXT(type));
     await writeFile(join(imagesDir, name), new Uint8Array(await res.arrayBuffer()));
     names.push(name);
   }
-  if (!names.length) throw new Error('El escaneo no tiene fotos.');
+  await rm(adelantoDir(scan.id), { recursive: true, force: true });
+  if (!names.length && !desde) throw new Error('El escaneo no tiene fotos.');
 }
 async function descargarZip(scan, imagesDir) {
   const res = await api(`/api/worker/scans/${scan.id}/frames.zip`);
@@ -390,6 +467,7 @@ async function reconstruirReal(scan, selected, dir, bottle) {
       if (out.likeness === undefined || out.likeness >= PARECIDO_MINIMO) return mejor;
       log(`⚠ ${note}: parecido ${out.likeness}/100, por debajo de ${PARECIDO_MINIMO}.`);
     } catch (err) {
+      if (err.captura) throw err; // con esas fotos ningún motor puede
       motivo = err;
       log(`⚠ ${note} no salió (${err.message.split('\n')[0]}).`);
     }
@@ -424,7 +502,7 @@ async function reconstruct(scan, dir) {
       return { ...await reconstruirReal(scan, selected, dir, bottle), engineUsed: 'real', selected: selection.real.length };
     } catch (err) {
       // Con tapete lo escaneó el restaurante para tener su plato real: mejor pedir otra toma que inventarlo con IA.
-      if (bottle || scan.mat) throw err;
+      if (bottle || scan.mat || scan.base) throw err;
       log(`⚠ la fotogrametría no salió (${err.message.split('\n')[0]}). Se usa la IA con la mejor foto.`);
       return { ...await generarIA(selection, outDir, aiFromPhotos), note: 'fotogrametría fallida' };
     }
@@ -505,8 +583,8 @@ async function publish(scan, out) {
   return body;
 }
 
-async function failRemote(scan, message, { discarded = false } = {}) {
-  await api(`/api/worker/scans/${scan.id}/fail`, { method: 'POST', json: { error: (message || '').split('\n')[0], discarded } });
+async function failRemote(scan, message, { discarded = false, capture = false } = {}) {
+  await api(`/api/worker/scans/${scan.id}/fail`, { method: 'POST', json: { error: (message || '').split('\n')[0], discarded, capture } });
 }
 
 /** Modo clásico (iniciar.bat): procesa el siguiente y lo publica sin revisión. */
@@ -542,7 +620,7 @@ async function processNext() {
   } catch (err) {
     if(!usage)await sendUsage(scan,finish(scan,null));
     log(`❌ ${err.message}`);
-    await failRemote(scan, err.message).catch(() => {});
+    await failRemote(scan, err.message, { capture: err.captura === true }).catch(() => {});
   } finally {
     if (!cfg.keepFiles) await rm(dir, { recursive: true, force: true }).catch(() => {});
   }
@@ -631,7 +709,7 @@ if (APP) {
   const { startApp } = await import('./app/servidor.mjs');
   await startApp({
     cfg, api, heartbeat, engines, engineLabel, version: VERSION, here, iaOk, colmapOk,
-    claim, buildResult, aiFromJob, sendUsage, publish, failRemote, enHorario, log, onLog: (fn) => { logListeners.add(fn); return () => logListeners.delete(fn); },
+    claim, adelantar, adelantoDir, buildResult, aiFromJob, sendUsage, publish, failRemote, enHorario, log, onLog: (fn) => { logListeners.add(fn); return () => logListeners.delete(fn); },
     problem: () => problem, openWindow: !args.has('--sin-ventana'), port: Number(process.env.APP_PUERTO) || 4545,
   });
 } else {

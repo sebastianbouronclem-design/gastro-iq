@@ -64,6 +64,41 @@ class Tapete(unittest.TestCase):
         np.testing.assert_allclose(P, X * 1.03, atol=.0005)
 
 
+class Revision(unittest.TestCase):
+    marco = {"M": np.eye(4).tolist()}
+
+    def test_solo_rechaza_cuando_repetir_es_seguro(self):
+        cams = camaras(54)
+        r = perfil.revisar_fotos(cams, 54, self.marco)
+        self.assertEqual((r["estado"], r["situadas"]), ("bien", 54))
+        self.assertEqual(perfil.revisar_fotos(cams[::2], 54, self.marco)["estado"], "duda")
+        self.assertEqual(perfil.revisar_fotos(cams[::6], 54, self.marco)["estado"], "mal")
+        grados = lambda c: np.degrees(np.arctan2(c["C"][2], c["C"][0])) % 360
+        for centro, lado in ((0, "derecho"), (90, "de delante"), (180, "izquierdo"), (270, "de atrás")):
+            media = [c for c in camaras(108) if abs((grados(c) - centro + 180) % 360 - 180) > 65]
+            r = perfil.revisar_fotos(media, len(media), self.marco)
+            self.assertEqual(r["estado"], "mal")
+            self.assertIn(f"lado {lado} ", r["motivo"])
+        # Sin tapete no se sabe hacia dónde mira cada foto: nunca se rechaza aquí.
+        self.assertNotEqual(perfil.revisar_fotos(cams[:5], 54, None)["estado"], "mal")
+
+    def test_zona_de_calculo_contiene_la_hoja(self):
+        import re
+        Q, _ = np.linalg.qr(np.random.default_rng(4).normal(size=(3, 3)))
+        Q *= np.sign(np.linalg.det(Q))
+        s, t = 5., np.array([1., 2., 3.])
+        M = np.eye(4)
+        M[:3, :3], M[:3, 3] = Q.T / s, -Q.T @ t / s
+        num = lambda x, k: np.array(re.search(rf'{k}(?:>|=")([^<"]+)', x)[1].split(), float)
+        for base in ('<R yawPitchRoll="1 2 3" widthHeightDepth="9 9 9"><centre>0 0 0</centre><Residual R="1 0 0 0 1 0 0 0 1" t="0 0 0" s="1"/></R>',
+                     '<R yawPitchRoll="1 2 3"><widthHeightDepth>9 9 9</widthHeightDepth><centre>0 0 0</centre></R>'):
+            x = perfil.zona_tapete(base, M, .594, .42)
+            for p in ([.297, 0, .21], [-.297, .3, -.21], [0, 0, 0]):
+                self.assertTrue((np.abs(s * Q @ p + t - num(x, "centre")) <= num(x, "widthHeightDepth") / 2).all())
+            self.assertEqual(num(x, "yawPitchRoll").tolist(), [0, 0, 0])
+        self.assertIsNone(perfil.zona_tapete("<R/>", M, .594, .42))
+
+
 def plato(R=.13, alto=.022, ruido=.0006, comida=True):
     g = .0016
     x, z = np.meshgrid(np.arange(-.2, .2, g), np.arange(-.2, .2, g))

@@ -131,7 +131,12 @@ export const OBJETIVO = ANILLOS.reduce((n, a) => n + a.tramos, 0);
 
 /** Qué vistas hay y cuáles faltan. */
 export class Cobertura {
-  constructor(anillos = ANILLOS) { this.anillos = anillos; this.hechas = anillos.map((a) => Array(a.tramos).fill(false)); this.total = 0; }
+  /** @param solo Set de «anillo:tramo» para pedir únicamente esas vistas (al completar un 3D). */
+  constructor(anillos = ANILLOS, solo = null) {
+    this.anillos = anillos; this.solo = solo; this.total = 0;
+    this.hechas = anillos.map((a, i) => Array.from({ length: a.tramos }, (_, k) => Boolean(solo) && !solo.has(`${i}:${k}`)));
+    this.objetivo = this.hechas.flat().filter((x) => !x).length;
+  }
   celda({ elevacion, azimut }) {
     const i = this.anillos.findIndex((a) => elevacion >= a.min && elevacion <= a.max);
     return i < 0 ? null : { anillo: i, tramo: Math.floor(azimut / 360 * this.anillos[i].tramos) % this.anillos[i].tramos };
@@ -142,6 +147,7 @@ export class Cobertura {
   completo(i) { return this.llenas(i) === this.anillos[i].tramos; }
   /** Suficiente para reconstruir aunque queden tramos sueltos: sin huecos de dos seguidos y casi todo hecho. */
   suficiente() {
+    if (this.solo) return this.total >= Math.min(this.objetivo, Math.max(4, Math.ceil(this.objetivo * 0.75)));
     return this.anillos.every((a, i) => this.llenas(i) >= Math.ceil(a.tramos * (i === 2 ? 0.7 : 0.85)) &&
       this.hechas[i].every((x, k) => x || this.hechas[i][(k + 1) % a.tramos] || (i === 2 && this.hechas[i][(k + 2) % a.tramos])));
   }
