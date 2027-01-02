@@ -5,7 +5,7 @@ import { encuadrePlato, Selector, medirVideo, maximaResolucion, mejorVista, regi
 import { planCaptura, inclinacion, Orbit, sectorDe, SECTORES } from './angles.mjs?v=018';
 import { matCapture, buscarTapete } from './captura.mjs?v=020';
 import { OBJETIVO, escalaImpresa } from './tapete.mjs';
-import { renderReview, twoFactorCard, activityCard, platesCard, companyPage } from './extras.mjs?v=023';
+import { renderReview, twoFactorCard, activityCard, platesCard, companyPage } from './extras.mjs?v=025';
 import { listaPlatos } from './platos.mjs?v=025';
 import { nuevoPlato } from './nuevo.mjs?v=025';
 import { inicio, barra as barraNav, menuMas, opciones } from './inicio.mjs?v=025';
