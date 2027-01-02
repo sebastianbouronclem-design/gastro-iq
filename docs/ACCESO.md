@@ -7,7 +7,7 @@ Versión 0.20 · 28 de diciembre de 2026. Código: `apps/server/rutas/acceso.mjs
 - El comensal nunca se registra: el QR abre la carta.
 - Al panel solo entra quien tiene cuenta o invitación. Ni Google ni la contraseña crean accesos nuevos.
 - `/entrar` sirve para todos. Quien trabaja en varios locales elige cuál abrir.
-- Móvil perdido: «Ajustes y QR → Tu sesión → Cerrar en los demás dispositivos». También deja de recibir avisos.
+- Móvil perdido: «Más → Contraseña y sesión → Cerrar en los demás dispositivos» (en la administración, «Ajustes y QR → Tu sesión»). También deja de recibir avisos.
 - 20 contraseñas fallidas de un mismo correo en 15 minutos bloquean la entrada con contraseña de ese correo durante ese rato, vengan de donde vengan. Las sesiones abiertas y Google siguen funcionando.
 
 ## Acceso con Google

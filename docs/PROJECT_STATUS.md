@@ -2,6 +2,18 @@
 
 **Versión:** v0.03 (en curso, 24-12-2026) · **Fase actual:** 0 — Laboratorio 3D y AR · **Coste acumulado:** 0 €
 
+## Panel más sencillo para los restaurantes · Web 0.25.0 · 2 de enero de 2027
+
+Aprobado por el propietario sobre una imagen del antes y el después. **En la rama `feature/panel-sencillo`, sin publicar.** Solo cambia la web; sin cambios en la base de datos ni en el motor.
+
+- **Navegación:** Inicio, Platos, QR y Más, abajo en el móvil y arriba en pantallas anchas. En «Más» está todo lo que antes ocupaba «Diseño», «Visitas» y «Ajustes y QR», en pantallas separadas. La administración conserva sus nueve pestañas; los comerciales ven Platos, QR y Más.
+- **Inicio:** tres pasos con lo que ya está hecho (plato, escaneo y QR). Al terminarlos enseña lo que espera una decisión y las visitas de la semana. El paso del QR se da por hecho al descargarlo o cuando alguien abre la carta con él.
+- **Añadir plato:** tres pantallas. Se guarda en la segunda y en la tercera se ofrece escanear. Si no se saben los alérgenos, se guarda oculto. Descripción, medidas, modelo propio y traducciones siguen en «Editar».
+- **Lista:** una sola acción por plato, interruptor de visible y menú «⋯». Los 3D por revisar van primero.
+- **Código:** `public/panel/inicio.mjs`, `platos.mjs` y `nuevo.mjs`; «Ajustes» se divide en tarjetas que usan las dos navegaciones.
+
+**Probado:** 171 pruebas automáticas del servidor y el panel (7 nuevas) y 48 del motor y el visor. Recorrido en Chromium a 390 px con cámara simulada (alta, alérgenos, interruptor, menú, revisión del 3D, QR, todas las pantallas de «Más», administración y comercial) y sin desbordes a 320, 390 y 1280 px. **Sin probar en un iPhone o Android físicos ni con un restaurante de verdad.**
+
 ## Platos que no son redondos · Motor 0.20.0 y Web 0.23.1 · 28 de diciembre de 2026
 
 Pedido por el propietario: los platos no siempre son círculos perfectos y algunos son rectangulares. Se midió el motor con platos calculados por ordenador (redondo, hecho a mano, óvalo, cuadrado, rectangular, bandeja y triangular).

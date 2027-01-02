@@ -120,4 +120,4 @@ export async function heartbeat(body) {
 export async function workerCan(engine) {
   try { return (await workerInfo()).machine?.engines?.includes(engine) || false; } catch { return false; }
 }
-export const motorUnavailable=w=>w.central?'El motor central no está disponible. Vuelve a intentarlo más tarde.':'Primero conecta tu ordenador: Ajustes y QR → Mi ordenador.';
+export const motorUnavailable=w=>w.central?'El motor central no está disponible. Vuelve a intentarlo más tarde.':'Primero conecta tu ordenador en los ajustes del motor 3D.';
