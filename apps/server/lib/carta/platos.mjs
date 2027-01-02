@@ -8,6 +8,7 @@ import { AppError } from '../base/errores.mjs';
 import { enabledLanguages, parseTranslations } from './idiomas.mjs';
 import { savePhoto, saveModel, storeRaw, deleteOrphanMedia } from './archivos.mjs';
 import { recordVersion } from '../modelos3d/consumo.mjs';
+import { reusableScans } from '../modelos3d/captura.mjs';
 
 export const ALLERGENS = {
   gluten: 'Gluten', crustaceos: 'Crustáceos', huevos: 'Huevo', pescado: 'Pescado', cacahuetes: 'Cacahuete',
@@ -236,6 +237,7 @@ export async function adminDishes(seller = null) {
     [seller],
   );
   const categories = await q('SELECT id, name, i18n FROM categories ORDER BY sort, name');
+  const reusable = await reusableScans();
   const { currency, locale } = await getSettings();
   return {
     categories, currency, locale,
@@ -255,6 +257,7 @@ export async function adminDishes(seller = null) {
       scanId: d.scan_id ? Number(d.scan_id) : null,
       draft: d.draft_model_id ? { model: mediaUrl(d.draft_model_id, 'glb'), ...d.draft_info } : null,
       canRestore: Boolean(d.previous_model_id),
+      reusable: reusable.get(d.id) || null, // se puede completar (con tapete) o volver a calcular
       i18n: d.i18n || {},
       updatedAt: d.updated_at,
     })),

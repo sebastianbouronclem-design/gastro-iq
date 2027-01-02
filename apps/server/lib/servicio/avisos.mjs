@@ -108,8 +108,9 @@ export const noticeReady = quiet(async ({ dishId, pending: review }) => {
     : { title: `«${name}» ya se ve en 3D`, body: 'El modelo nuevo está en la carta.', tag: `3d-${dishId}` });
 });
 export const noticeFailed = quiet(async (scanId) => {
-  const scan = await one("SELECT dish_id,error FROM scans WHERE id=$1 AND status='fallido'", [scanId]);
-  if (scan) everyone({ title: `Hay que repetir el escaneo de «${await dishName(scan.dish_id)}»`, body: scan.error || 'El 3D no salió bien.', tag: `3d-${scan.dish_id}` });
+  const scan = await one("SELECT dish_id,error,base_id FROM scans WHERE id=$1 AND status='fallido'", [scanId]);
+  const name = scan && await dishName(scan.dish_id);
+  if (scan) everyone({ title: scan.base_id ? `«${name}»: se queda el 3D que tenías` : `Hay que repetir el escaneo de «${name}»`, body: scan.error || 'El 3D no salió bien.', tag: `3d-${scan.dish_id}` });
 });
 
 /* ---------- Motor apagado: aviso a la administración ---------- */

@@ -107,3 +107,18 @@ test('escala de impresión', () => {
   assert.equal(escalaImpresa('7'), null);
   assert.equal(escalaImpresa(''), null);
 });
+
+test('completar un 3D pide solo las vistas que enseñan cada zona tocada', async () => {
+  const code = (await import('node:fs')).readFileSync(new URL('../public/panel/completar.mjs', import.meta.url), 'utf8').replace(/import \{ perspectiva.*\n/, '').replace("'./tapete.mjs'", `'${new URL('../public/panel/tapete.mjs', import.meta.url).href}'`);
+  const { vistasDe } = await import(`data:text/javascript,${encodeURIComponent(code)}`);
+  const delante = vistasDe([{ p: { x: 0, z: 0.12 }, n: { x: 0, y: 0.1, z: 1 } }], 0.13); // la palabra FRENTE está hacia z+
+  assert.ok(delante.size >= 10 && delante.size <= 20);
+  for (const c of delante) { const [i, k] = c.split(':').map(Number), g = (k + 0.5) * 360 / ANILLOS[i].tramos; assert.ok(Math.abs(g - 90) <= 50, `${c} a ${g}°`); }
+  const centro = vistasDe([{ p: { x: 0.01, z: 0 }, n: { x: 0, y: 1, z: 0 } }], 0.13);
+  assert.ok([...centro].every((c) => !c.startsWith('2:')), 'el centro no se ve a ras de mesa');
+  const cob = new Cobertura(ANILLOS, delante);
+  assert.deepEqual([cob.objetivo, cob.total, cob.suficiente(), cob.terminado], [delante.size, 0, false, false]);
+  assert.equal(cob.falta({ anillo: 1, tramo: 18 }), false, 'el lado de atrás no se pide');
+  for (const c of delante) { const [anillo, tramo] = c.split(':').map(Number); assert.ok(cob.marcar({ anillo, tramo })); }
+  assert.equal(cob.terminado, true);
+});

@@ -300,6 +300,57 @@ def situar_tapete(cams, escala=1.0):
     return mejor
 
 
+LADOS = ["derecho", "de delante", "izquierdo", "de atrás"]  # del plato, visto desde la palabra FRENTE
+
+
+def revisar_fotos(cams, total, marco):
+    """¿Sirven las fotos? Se mira nada más situar las cámaras, antes del cálculo largo. Devuelve
+    {"estado": "bien" | "duda" | "mal", "motivo", "situadas", "total", "hueco"}. Solo es "mal" cuando repetir es seguro."""
+    n = len(cams)
+    r = {"estado": "bien", "motivo": None, "situadas": n, "total": int(total), "hueco": None}
+    if marco is None:
+        if n < .6 * total:
+            r.update(estado="duda", motivo=f"Solo encajan {n} de {total} fotos.")
+        return r
+    if n < 12:
+        r.update(estado="mal", motivo=f"Solo encajan {n} de {total} fotos. Repite el escaneo más despacio, con más luz y sin mover el plato.")
+        return r
+    M = np.array(marco["M"])
+    p = np.array([c["C"] for c in cams]) @ M[:3, :3].T + M[:3, 3]
+    az = np.sort(np.mod(np.degrees(np.arctan2(p[:, 2], p[:, 0])), 360))
+    huecos = np.diff(np.r_[az, az[0] + 360])
+    k = int(np.argmax(huecos))
+    lado = LADOS[int(np.round(((az[k] + huecos[k] / 2) % 360) / 90)) % 4]
+    r["hueco"] = {"grados": round(float(huecos[k])), "lado": lado}
+    if huecos[k] > 100:
+        r.update(estado="mal", motivo=f"Faltan fotos del lado {lado} del plato. Repite el escaneo dando la vuelta completa.")
+    elif huecos[k] > 60 or n < .6 * total:
+        r.update(estado="duda", motivo=f"Hay pocas fotos del lado {lado} del plato." if huecos[k] > 60 else f"Solo encajan {n} de {total} fotos.")
+    return r
+
+
+def zona_tapete(texto, M, ancho, alto, altura=.35):
+    """Zona de cálculo de RealityScan (.rsbox) ajustada a la hoja del tapete. Parte del archivo que escribe el propio
+    programa y solo cambia centro, tamaño y giro. None si el archivo no es como se espera."""
+    import re
+    s = 1 / np.cbrt(np.linalg.det(np.array(M)[:3, :3]))  # unidades de la escena por metro
+    inv = np.linalg.inv(np.array(M))
+    x, y, z = np.meshgrid([-ancho / 2, ancho / 2], [-.03, altura], [-alto / 2, alto / 2])
+    p = np.c_[x.ravel(), y.ravel(), z.ravel()] @ inv[:3, :3].T + inv[:3, 3]
+    lo, hi = p.min(0) - .02 * s, p.max(0) + .02 * s
+    cambios = {"widthHeightDepth": hi - lo, "centre": (lo + hi) / 2, "yawPitchRoll": np.zeros(3)}
+    for nombre, valor in cambios.items():
+        nuevo = " ".join(f"{float(q):.12g}" for q in valor)
+        texto, n = re.subn(rf'(<{nombre}>)[^<]*(</{nombre}>)|(\b{nombre}=")[^"]*(")',
+                           lambda m: (m[1] or m[3]) + nuevo + (m[2] or m[4]), texto)
+        if n != 1 and nombre != "yawPitchRoll":
+            return None
+    residuo = re.search(r"<Residual([^>]*)>", texto)
+    if residuo and not (re.search(r'R="1 0 0 0 1 0 0 0 1"', residuo[1]) and re.search(r's="1"', residuo[1])):
+        return None
+    return texto
+
+
 def blanco_papel(obs, papel, maximo=16):
     """Color del papel junto a los marcadores: referencia de blanco bajo la luz del local."""
     from PIL import Image

@@ -2,6 +2,33 @@
 
 **Versión:** v0.03 (en curso, 24-12-2026) · **Fase actual:** 0 — Laboratorio 3D y AR · **Coste acumulado:** 0 €
 
+## Escaneo más fiable y completar un 3D · Motor 0.21.0 y Web 0.24.0 · 29 de diciembre de 2026
+
+Pedido por el propietario tras revisar los fideos en un tupper (restaurante «Prueba», escaneo del 23-12, 108 fotos, sin tapete).
+
+**Qué pasó con los fideos.** El 3D no aparecía porque estaba como borrador: el botón del motor decía «Publicar en la carta», pero en un local solo lo envía para que lo acepten. Las manchas claras del plato eran la carcasa lisa de porcelana, que asomaba hasta 0,3 mm por encima de la superficie fotografiada.
+
+**Tiempos medidos** (registros guardados en la laptop):
+
+| Escaneo | Fotos | Bajar fotos | Situar y superficie | Textura | Total |
+|---|---|---|---|---|---|
+| Omelette | 59 a 1920 px | 12 s | 142 s | 125 s | 5,5 min |
+| Amareto, resolución completa | 60 en 4K | 114 s | 840 s | 67 s | 18 min |
+| Cerdo, resolución completa | 60 en 4K | 68 s | 838 s | 162 s | 19 min |
+| Fideos, mitad de resolución | 108 en 4K | 159 s | sin registro | sin registro | 25 min |
+
+**Cambios**
+
+- **La carcasa queda siempre por debajo de lo fotografiado.** En el modelo real de los fideos, entre el 54 % y el 88 % del radio, la parte que asoma pasa del 3,8 % al 0,0 %.
+- **Aviso temprano.** RealityScan trabaja en dos pasos: sitúa las fotos y el motor comprueba cuántas encajan y si falta un lado. Si no sirven, avisa sin calcular la superficie, aunque la entrega sea manual. Si el segundo paso falla, se repite todo seguido como antes.
+- **Descarga adelantada.** La laptop baja las fotos mientras el móvil las envía.
+- **Completar con más fotos.** Al revisar un 3D hecho con tapete se tocan hasta tres zonas y el móvil pide solo esas vistas. Se unen a las que guarda la laptop. Sin tapete solo se puede «Volver a calcular». El resultado llega como borrador y, si el parecido baja más de dos puntos, se queda el anterior.
+- **COLMAP** (respaldo) calcula la profundidad a 2000 px en lugar de 4096.
+- **Fotos de los escaneos** en `Gastro IQ escaneos`, en la carpeta del usuario. Antes estaban en la carpeta temporal de Windows; se mueven solas. El registro ya no se pierde al cerrar la app.
+- **Solo la hoja del tapete** (`RS_ZONA=1`): preparado y **apagado** hasta medirlo con un escaneo real.
+
+**Probado:** pruebas automáticas y `workers/reconstruction/test/simulacion/recorrido.mjs`, que recorre servidor, motor y Python con un RealityScan simulado (completo, completar, vuelta incompleta, zona y fallo del segundo paso). Pantalla en Chromium a 390 px con cámara simulada: 11 vistas pedidas, 11 recibidas. **Sin probar:** RealityScan de verdad con los dos pasos, un móvil real y completar un plato real.
+
 ## Platos que no son redondos · Motor 0.20.0 y Web 0.23.1 · 28 de diciembre de 2026
 
 Pedido por el propietario: los platos no siempre son círculos perfectos y algunos son rectangulares. Se midió el motor con platos calculados por ordenador (redondo, hecho a mano, óvalo, cuadrado, rectangular, bandeja y triangular).

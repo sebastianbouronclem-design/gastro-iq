@@ -7,14 +7,14 @@ const period="date_trunc('month',now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'";
 const number=(n,max,whole=false)=>Number.isFinite(n)&&n>=0&&n<=max&&(!whole||Number.isInteger(n))?n:null;
 export async function recordRun(scanId,data){
   if(!data?.id || !UUID.test(data.id))throw new AppError('Medición no válida.');
-  const scan=await one("SELECT dish_id,frames FROM scans WHERE id=$1 AND status='procesando'",[scanId]);
+  const scan=await one("SELECT dish_id,frames,base_id FROM scans WHERE id=$1 AND status='procesando'",[scanId]);
   if(!scan)throw new AppError('Reserva no disponible.',409);
   const engine=['RealityScan','COLMAP','TripoSR','Meshroom','Ejemplo'].includes(data.engine)?data.engine:null;
   const texture=/^\d{1,5}x\d{1,5}$/.test(data.texture)?data.texture:null;
   await q(`INSERT INTO production_runs(run_id,scan_id,dish_id,seconds,score,cpu,gpu,ram,frames,selected,texture,engine,failed,warning,likeness,mat_error_mm)
     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) ON CONFLICT(run_id) DO NOTHING`,
     [data.id,scanId,scan.dish_id,number(data.seconds,604800),number(data.score,100,true),number(data.cpu,100),
-      number(data.gpu,100),number(data.ram,65536),scan.frames,number(data.selected,scan.frames,true),texture,engine,
+      number(data.gpu,100),number(data.ram,65536),scan.frames,number(data.selected,scan.base_id?500:scan.frames,true),texture,engine,
       data.failed===true,data.warning===true,number(data.likeness,100,true),number(data.matErrorMm,100)]);
 }
 export async function recordVersion(dish,model,scan=null,run=null){

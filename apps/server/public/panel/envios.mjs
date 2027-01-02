@@ -109,7 +109,7 @@ export function crearEnvios({ almacen, red, sitio = '', alCambiar = () => {}, al
     const f = e.ficha, señal = e.ctl.signal;
     for (;;) {
       señal.throwIfAborted();
-      if (f.captura == null) { f.captura = (await insistir(e, () => red.abrir(f.plato.id))).id; f.enviadas = 0; await guardar(e); }
+      if (f.captura == null) { f.captura = (await insistir(e, () => red.abrir(f.plato.id, f.plato.completar))).id; f.enviadas = 0; await guardar(e); }
       const quedan = f.total - f.enviadas;
       if (quedan >= tanda || (f.lista && quedan > 0)) {
         const desde = f.enviadas, n = Math.min(tanda, quedan);
@@ -166,8 +166,8 @@ export function crearEnvios({ almacen, red, sitio = '', alCambiar = () => {}, al
       // Un escaneo nuevo sustituye al que quedara a medias del mismo plato: el servidor solo admite uno.
       for (const o of [...vivos.values()]) if (o.ficha.plato.id === plato.id) await publico.descartar(o);
       let captura = null;
-      try { captura = (await Promise.race([red.abrir(plato.id), new Promise((_ok, ko) => { setTimeout(() => ko(new Error('tarda')), tope); })])).id; } catch (err) { if (respuesta(err)) throw err; }
-      const ficha = { clave: `${ahora()}-${[...crypto.getRandomValues(new Uint32Array(3))].map((n) => n.toString(36)).join('')}`, sitio, plato: { id: plato.id, name: plato.name }, captura, total: 0, enviadas: 0, lista: false, basta: false, cuerpo, creado: ahora() };
+      try { captura = (await Promise.race([red.abrir(plato.id, plato.completar), new Promise((_ok, ko) => { setTimeout(() => ko(new Error('tarda')), tope); })])).id; } catch (err) { if (respuesta(err)) throw err; }
+      const ficha = { clave: `${ahora()}-${[...crypto.getRandomValues(new Uint32Array(3))].map((n) => n.toString(36)).join('')}`, sitio, plato: { id: plato.id, name: plato.name, completar: plato.completar || undefined }, captura, total: 0, enviadas: 0, lista: false, basta: false, cuerpo, creado: ahora() };
       const e = preparar(ficha);
       await guardar(e);
       trabajar(e);

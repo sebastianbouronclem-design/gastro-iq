@@ -252,7 +252,8 @@ def vajilla_hibrida(mesh, uv, img):
     arriba=trimesh.Trimesh(v,f,process=False)
     arriba.remove_unreferenced_vertices()
     # Ajustar una banda de apoyo por debajo del alimento, sin tallar la superficie real.
-    base,caras=casco_vajilla(ajuste,h)
+    q=arriba.vertices
+    base,caras=casco_vajilla(ajuste,h,visto=np.vstack([q,q[arriba.faces].mean(1)]))
     log(f"vajilla ajustada · {mascara.sum()} caras originales y {len(caras)} de soporte")
     return arriba,uv[mascara],base,caras,tone
 
@@ -1006,7 +1007,21 @@ def modo_malla(entrada, salida, ruta_analisis, camaras=None, fotos=None, bibliot
     log(f"superficie del plato: {len(mesh.faces):,} triángulos".replace(",", "."))
 
 
-def modo_rs_malla(entrada, salida, camaras, ruta_analisis, botella=None, escala=None, biblioteca=None):
+def modo_revisar(camaras, salida, total, escala=None, con_tapete=False, zona=None):
+    """Tras situar las fotos y antes del cálculo largo: ¿sirven? De paso deja leído el tapete para los pasos siguientes."""
+    from perfil import camaras_con_foto, revisar_fotos, zona_tapete
+    a, cams = (buscar_tapete(camaras, None, escala) if con_tapete else (None, camaras_con_foto(camaras)))
+    r = revisar_fotos(cams, total, a)
+    log(f"fotos situadas: {r['situadas']} de {r['total']}" + (f" · hueco mayor {r['hueco']['grados']}°" if r["hueco"] else ""))
+    if a and zona and Path(zona).exists():
+        texto = zona_tapete(Path(zona).read_text(encoding="utf-8"), a["M"], a["diag"], 2 * a["radio"])
+        r["zona"] = texto is not None
+        if texto:
+            Path(zona).write_text(texto, encoding="utf-8")
+    Path(salida).write_text(json.dumps({**r, "marco": a}), encoding="utf-8")
+
+
+def modo_rs_malla(entrada, salida, camaras, ruta_analisis, botella=None, escala=None, biblioteca=None, revision=None):
     """Superficie de toda la escena de RealityScan → solo el plato (con el lateral cerrado), en sus
     coordenadas, para que RealityScan le ponga la textura. Guarda el análisis para el paso final."""
     colores = None
@@ -1035,7 +1050,12 @@ def modo_rs_malla(entrada, salida, camaras, ruta_analisis, botella=None, escala=
             colores = colores[usados]
         mesh.remove_unreferenced_vertices()
         log(f"quitadas {int(tapa.sum()):,} caras de relleno en los bordes de la zona".replace(",", "."))
-    a, cams = buscar_tapete(camaras, None, escala) if botella is None else (None, [])
+    leido = json.loads(Path(revision).read_text(encoding="utf-8")).get("marco") if revision and Path(revision).exists() else None
+    if leido and botella is None:
+        from perfil import camaras_con_foto
+        a, cams = leido, camaras_con_foto(camaras)
+    else:
+        a, cams = buscar_tapete(camaras, None, escala) if botella is None else (None, [])
     if a:
         mesh = plato_medido(mesh, a, cams, biblioteca, Path(ruta_analisis).with_name("oculto.npz"))
         mesh.export(salida, include_normals=False, include_texture=False)
@@ -1112,24 +1132,32 @@ def limpiar(entrada, salida, camaras=None):
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("--entrada", required=True)
+    p.add_argument("--entrada")
     p.add_argument("--salida", required=True)
     p.add_argument("--camaras")
-    p.add_argument("--modo", choices=["escena", "puntos", "malla", "final", "rs-malla"], default="escena")
+    p.add_argument("--modo", choices=["escena", "puntos", "malla", "final", "rs-malla", "revisar"], default="escena")
     p.add_argument("--analisis")
     p.add_argument("--botella", type=float, help="altura / diámetro medidos")
     p.add_argument("--fotos", help="carpeta de las fotos (si las cámaras vienen de COLMAP)")
     p.add_argument("--escala-tapete", type=float, default=1.0, help="lo que mide la línea de 10 cm impresa, entre 10")
     p.add_argument("--platos", help="JSON con la vajilla ya medida del restaurante")
+    p.add_argument("--total", type=int, default=0, help="fotos que se enviaron")
+    p.add_argument("--tapete", action="store_true", help="el escaneo se hizo sobre el tapete")
+    p.add_argument("--zona", help="zona de cálculo de RealityScan que se ajusta al tapete")
+    p.add_argument("--revision", help="resultado de --modo revisar, para no leer el tapete dos veces")
     a = p.parse_args()
+    if a.modo != "revisar" and not a.entrada:
+        p.error("falta --entrada")
     try:
         platos = json.loads(Path(a.platos).read_text(encoding="utf-8")) if a.platos else None
         if a.modo == "puntos":
             modo_puntos(a.entrada, a.salida, a.camaras, a.analisis, a.botella, a.fotos, a.escala_tapete)
         elif a.modo == "malla":
             modo_malla(a.entrada, a.salida, a.analisis, a.camaras, a.fotos, platos)
+        elif a.modo == "revisar":
+            modo_revisar(a.camaras, a.salida, a.total, a.escala_tapete, a.tapete, a.zona)
         elif a.modo == "rs-malla":
-            modo_rs_malla(a.entrada, a.salida, a.camaras, a.analisis, a.botella, a.escala_tapete, platos)
+            modo_rs_malla(a.entrada, a.salida, a.camaras, a.analisis, a.botella, a.escala_tapete, platos, a.revision)
         elif a.modo == "final":
             modo_final(a.entrada, a.salida, a.analisis, a.camaras, a.fotos)
         else:

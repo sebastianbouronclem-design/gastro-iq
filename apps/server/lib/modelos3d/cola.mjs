@@ -3,10 +3,11 @@ import { inRestaurant, restaurant, q, one, tx, getSetting } from '../base/db.mjs
 import { workerQueue, claimScan } from './trabajos.mjs';
 import { memory } from '../base/cambios.mjs';
 import { AppError } from '../base/errores.mjs';
+import { SCAN_BLOCK } from './motor.mjs';
 
 // El Motor 0.13 usa identificadores numéricos en disco y en las rutas HTTP.
 // Se reserva el bloque 0 para los trabajos originales de la raíz.
-const BLOCK=1_000_000_000;
+const BLOCK=SCAN_BLOCK;
 function externalId(site,id){
   const n=Number(site?.id||0)*BLOCK+id;
   if(!Number.isSafeInteger(n)||!Number.isInteger(id)||id<1||id>=BLOCK)
@@ -14,7 +15,7 @@ function externalId(site,id){
   return n;
 }
 function identify(site,item){
-  return {...item,id:externalId(site,item.id),restaurant:site?.slug||null,
+  return {...item,id:externalId(site,item.id),...(item.base?{base:externalId(site,item.base)}:{}),restaurant:site?.slug||null,
     dishName:site?site.slug+' · '+item.dishName:item.dishName,
     ...(site && item.poster?{poster:'/r/'+site.slug+item.poster}:{})};
 }

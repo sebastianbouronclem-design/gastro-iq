@@ -29,7 +29,7 @@ export async function claimScan(engines, scanId = null) {
            AND ($3::bigint IS NULL OR id = $3::bigint)
          ORDER BY id LIMIT 1
          FOR UPDATE SKIP LOCKED)
-      RETURNING id, dish_id, engine, frames, width_cm, depth_cm, height_cm, bottle, mat, mat_scale`,
+      RETURNING id, dish_id, engine, frames, width_cm, depth_cm, height_cm, bottle, mat, mat_scale, base_id`,
     [STALE, list, only],
   );
   const scan = rows[0];
@@ -38,7 +38,8 @@ export async function claimScan(engines, scanId = null) {
   return {
     bottle: scan.bottle, id: Number(scan.id), dishId: scan.dish_id, dishName: dish?.name || scan.dish_id, engine: scan.engine,
     frames: scan.frames, widthCm: scan.width_cm, heightCm: scan.height_cm,
-    review: needsApproval(), // una persona del local lo revisa antes de que lo vean los clientes
+    review: needsApproval() || Boolean(scan.base_id), // una persona del local lo revisa antes de que lo vean los clientes
+    base: scan.base_id ? Number(scan.base_id) : undefined, // sus fotos se unen a las que la laptop guarda de ese escaneo
     mat: scan.mat, matScale: scan.mat_scale, plates: scan.mat && !scan.bottle ? await plateLibrary() : undefined,
   };
 }
@@ -53,7 +54,7 @@ export async function workerQueue() {
             d.name AS dish_name, CASE WHEN d.published THEN d.photo_id END AS photo_id -- la app del motor no tiene sesión: solo puede enseñar lo público
        FROM scans s JOIN dishes d ON d.id = s.dish_id
       WHERE s.engine IN ('local', 'ia', 'real')
-        AND (s.status IN ('en_cola', 'procesando') OR (s.status IN ('listo', 'fallido') AND s.updated_at > now() - interval '7 days'))
+        AND (s.status IN ('en_cola', 'procesando') OR (s.status = 'enviando' AND s.frames > 0 AND s.updated_at > now() - interval '30 minutes') OR (s.status IN ('listo', 'fallido') AND s.updated_at > now() - interval '7 days'))
       ORDER BY s.id DESC`,[STALE],
   );
   const item = (r) => ({
@@ -64,6 +65,7 @@ export async function workerQueue() {
   const all = rows.map(item);
   return {
     pending: all.filter(s=>s.status==='en_cola').reverse(),
+    uploading: all.filter(s=>s.status==='enviando').reverse(), // el motor va bajando las fotos mientras llegan
     processing: all.filter(s=>s.status==='procesando'),
     recent: all.filter((s) => s.status === 'listo' || s.status === 'fallido').slice(0, 15),
   };
@@ -111,9 +113,11 @@ export async function framesZip(id) {
   })();
 }
 
-/** Una sola foto del escaneo: el motor las pide de una en una y el servidor nunca junta la captura. */
+/** Una sola foto del escaneo: el motor las pide de una en una y el servidor nunca junta la captura. También mientras se envía. */
 export async function frameBytes(id, idx) {
-  const scan = await lockedScan(id);
+  const scan = await one(`SELECT id, frames, status FROM scans WHERE id = $1 AND engine IN ('local', 'ia', 'real')`, [id]);
+  if (!scan) throw new AppError('Ese escaneo no existe', 404);
+  if (!['enviando', 'en_cola', 'procesando'].includes(scan.status)) throw new AppError(`El escaneo no está en proceso (estado: ${scan.status})`, 409);
   if (!Number.isInteger(idx) || idx < 0 || idx >= scan.frames) throw new AppError('Esa foto no existe', 404);
   const bytes = await readFrame(id, idx);
   if (!bytes) throw new AppError('Esa foto ya no está guardada', 410);
@@ -123,6 +127,15 @@ export async function frameBytes(id, idx) {
 export const LIKENESS_MIN = 60;
 /** Los locales aprueban cada modelo; la carta original del laboratorio publica directamente. */
 const needsApproval = () => Boolean(restaurant());
+
+/** ¿Se parece menos a las fotos que el modelo que se quería mejorar? Con dos puntos de margen: la nota oscila. */
+async function worseThanBefore(scan, metrics) {
+  if (!Number.isInteger(metrics?.likeness)) return true;
+  const row = await one('SELECT draft_info FROM dishes WHERE id = $1', [scan.dish_id]);
+  const base = await one('SELECT max(likeness) AS likeness FROM production_runs WHERE scan_id = $1 AND NOT failed', [scan.base_id]);
+  const before = row?.draft_info?.likeness ?? base?.likeness;
+  return Number.isFinite(Number(before)) && before !== null && metrics.likeness < Number(before) - 2;
+}
 
 export async function submitResult(id, file, body) {
   let metrics = null;
@@ -135,7 +148,7 @@ export async function submitResult(id, file, body) {
     // Sin nadie delante no se envía lo que no se parece a sus fotos. Si el local lo revisa antes, los avisos se le
     // enseñan a él; si va directo a la carta (la raíz), no puede haber ninguno.
     const seen=Number.isInteger(metrics?.likeness);
-    const bad=metrics?.failed || (seen && metrics.likeness<LIKENESS_MIN) || (!needsApproval() && (!seen || metrics?.warning));
+    const bad=metrics?.failed || (seen && metrics.likeness<LIKENESS_MIN) || (!needsApproval() && !scan.base_id && (!seen || metrics?.warning));
     if(body.automatic==='true' && bad)
       throw new AppError('El modelo requiere revisión manual.',409);
     await recordRun(id,metrics);
@@ -154,17 +167,25 @@ export async function submitResult(id, file, body) {
   }
   // Fotogrametría que falló y se resolvió con la IA: la carta debe decir que es aproximado.
   const status = scan.engine === 'real' ? (body?.engineUsed === 'ia' ? 'ia' : 'escaneado') : null;
+  const review = needsApproval() || Boolean(scan.base_id); // al completar, una persona compara antes de cambiar nada
+  if (scan.base_id && await worseThanBefore(scan, metrics)) {
+    await q(`UPDATE scans SET status = 'fallido', error = $2, updated_at = now() WHERE id = $1`, [id, 'Con las fotos nuevas no mejoró. Se queda el 3D que ya tenías.']);
+    await dropFrames(id);
+    return { ok: true, dishId: scan.dish_id, pending: true, kept: true, plate: null, model: null };
+  }
   const measured = Boolean(scan.mat) && body?.measured === 'true' && !scan.bottle;
-  const model = await attachScanModel(scan, file.buffer, { up: body?.up === 'z' ? 'z' : 'y', flip: body?.flip === 'true', status, run, medido: measured, draft: needsApproval(),
+  const model = await attachScanModel(scan, file.buffer, { up: body?.up === 'z' ? 'z' : 'y', flip: body?.flip === 'true', status, run, medido: measured, draft: review,
     notes: { likeness: Number.isInteger(metrics?.likeness) ? metrics.likeness : undefined, matErrorMm: Number.isFinite(metrics?.matErrorMm) ? metrics.matErrorMm : undefined, warning: metrics?.warning === true || undefined } });
   const plate = measured && model ? await learnPlate(parsePlate(body?.plate)) : null;
-  return { ok: true, dishId: scan.dish_id, pending: needsApproval(), plate, model: model ? { widthCm: model.widthCm, heightCm: model.heightCm, triangles: model.triangles } : null };
+  return { ok: true, dishId: scan.dish_id, pending: review, plate, model: model ? { widthCm: model.widthCm, heightCm: model.heightCm, triangles: model.triangles } : null };
 }
 
 export async function failScan(id, body) {
   const scan = await lockedScan(id);
   const detail = !await isCentral() && typeof body?.error === 'string' && body.error.trim() ? body.error.trim().slice(0, 300) : '';
-  const reason = body?.discarded
+  // Las fotos no sirven y el motor sabe por qué: se dice tal cual, para repetir con el plato todavía en la mesa.
+  const capture = body?.capture === true && typeof body?.error === 'string' ? body.error.trim().slice(0, 300) : '';
+  const reason = capture ? capture : body?.discarded
     ? 'Descartado durante la revisión del modelo. Vuelve a escanear el plato (vuelta lenta, buena luz y el plato entero).'
     : scan.engine === 'real'
     ? `El motor 3D no pudo crear el 3D${detail ? `: ${detail}` : '. Graba otra vuelta más despacio, con buena luz y el plato entero.'}`
