@@ -45,7 +45,7 @@ export async function renderReview(dish, { el, api, notice, shell, loadViewer, b
       }
     }
     await api(`${base}/modelo/aprobar`, { method: 'POST' });
-    await back(notice('ok', `El 3D de «${dish.name}» ya está en la carta.${dish.published ? '' : ' El plato sigue oculto: pulsa «Mostrar» cuando quieras publicarlo.'}`));
+    await back(notice('ok', `El 3D de «${dish.name}» ya está en la carta.${dish.published ? '' : ' El plato sigue oculto: actívalo en la lista cuando quieras enseñarlo.'}`));
   });
   again.onclick = async () => {
     if (!await confirmDialog('¿Repetir el escaneo?', 'Este 3D se descarta. Lo que hay ahora en la carta no cambia.', 'Repetir')) return;

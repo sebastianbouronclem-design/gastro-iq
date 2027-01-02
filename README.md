@@ -97,7 +97,7 @@ En el plan gratuito de Render el servicio se duerme tras unos 15 minutos sin vis
 
 - Cada persona entra con **su correo y su contraseña**. La sesión dura 90 días en cada dispositivo.
 - **Primer propietario:** enlace de activación de un solo uso (`cd apps/server && DATABASE_URL=… node scripts/setup-code.mjs`). El mismo script sirve para recuperar la cuenta si el propietario olvida la contraseña. Si se venía de la versión con contraseña única, el primero que entra con su correo y esa contraseña pasa a ser el propietario.
-- **Equipo** (*Ajustes y QR → Equipo*, solo propietarios): se crea un enlace de invitación (un solo uso, 7 días) que se comparte por WhatsApp, por correo o en mano; no se envían correos automáticos (presupuesto 0 €). Quien lo abre crea su contraseña. Desde ahí se restablece la contraseña de alguien, se le da o se le quita la gestión del equipo, o se le quita el acceso.
+- **Equipo** (*Más → Equipo*, solo propietarios): se crea un enlace de invitación (un solo uso, 7 días) que se comparte por WhatsApp, por correo o en mano; no se envían correos automáticos (presupuesto 0 €). Quien lo abre crea su contraseña. Desde ahí se restablece la contraseña de alguien, se le da o se le quita la gestión del equipo, o se le quita el acceso.
 - Cambiar la contraseña, restablecerla o quitar el acceso **cierra las sesiones abiertas** de esa persona en todos sus dispositivos. Siempre queda al menos un propietario.
 - Los intentos fallidos de inicio de sesión se limitan (10 cada 15 minutos por conexión); los correctos no cuentan, para que un equipo en la misma Wi-Fi no se bloquee.
 - La **clave del ordenador** (motor 3D) es una sola para todo el restaurante: cualquiera que escanee desde el panel manda el trabajo a esa laptop.
@@ -116,7 +116,7 @@ Técnicamente: `apps/carta-lab/theme.mjs` (sin dependencias) lo comparten carta,
 
 ## Idiomas y moneda
 
-- **Idiomas:** español, inglés, francés, alemán, italiano y portugués. El restaurante activa los que quiera en *Panel → Ajustes y QR → Idiomas y moneda* (por defecto español e inglés).
+- **Idiomas:** español, inglés, francés, alemán, italiano y portugués. El restaurante activa los que quiera en *Panel → Más → Idiomas* (por defecto español e inglés).
 - **Qué idioma ve cada cliente:** el elegido en el selector de la carta (se recuerda en su móvil) o, si no, el idioma de su móvil, si está activado. Si no, español. No se usa la IP: el idioma del móvil acierta mejor con turistas y no hace falta enviar datos del cliente a terceros.
 - **Textos fijos** (botones, avisos, alérgenos): traducidos a mano en `apps/carta-lab/i18n.json`. Los alérgenos no se traducen nunca con traductor automático.
 - **Textos del restaurante** (platos, categorías, subtítulo): se escriben en *Editar → Traducciones* o con *Traducir automáticamente lo que falta* (MyMemory, gratis, con límite diario: unos 5.000 caracteres al día sin registro, o más con la variable `TRANSLATE_EMAIL`). Lo escrito a mano no se sobrescribe; si cambia el texto en español, las traducciones automáticas de ese plato se descartan para regenerarlas.

@@ -23,6 +23,8 @@ apps/server/
 
 `rutas` usa `lib`, nunca al revés, y no hay dependencias circulares.
 
+El panel (`public/panel/`) no se compila. `panel.js` decide las pantallas; `inicio.mjs` (primeros pasos, barra y «Más»), `platos.mjs` (lista) y `nuevo.mjs` (alta en tres pasos) no llaman al servidor: reciben las acciones de `panel.js`. Al cambiar un módulo hay que subir su `?v=` donde se importa.
+
 ## Cuatro ideas que conviene conocer
 
 1. **Cada restaurante, su esquema.** `/r/<slug>/` ejecuta las mismas rutas dentro del esquema `giq_site_<id>`. `q()` y `tx()` lo aplican solos; el esquema del local no ve el de los demás ni `public`. La cookie de sesión lleva el local y su `epoch` en la firma.

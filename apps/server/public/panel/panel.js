@@ -5,7 +5,10 @@ import { encuadrePlato, Selector, medirVideo, maximaResolucion, mejorVista, regi
 import { planCaptura, inclinacion, Orbit, sectorDe, SECTORES } from './angles.mjs?v=018';
 import { matCapture, buscarTapete } from './captura.mjs?v=024';
 import { OBJETIVO, escalaImpresa } from './tapete.mjs';
-import { renderReview, twoFactorCard, activityCard, platesCard, companyPage } from './extras.mjs?v=024';
+import { renderReview, twoFactorCard, activityCard, platesCard, companyPage } from './extras.mjs?v=025';
+import { listaPlatos } from './platos.mjs?v=025';
+import { nuevoPlato } from './nuevo.mjs?v=025';
+import { inicio, barra as barraNav, menuMas, opciones } from './inicio.mjs?v=025';
 import { renderCompletar } from './completar.mjs?v=024';
 // Gastro IQ · Panel del restaurante (laboratorio)
 // Sin build ni dependencias. Todo el texto entra con textContent (nunca innerHTML).
@@ -253,138 +256,136 @@ function renderSetup(code) {
   });
 }
 
-document.getElementById('logout').addEventListener('click', async () => {
+async function salir() {
   if (envios?.vivos.size && !await confirmDialog('¿Salir con fotos sin enviar?', 'Las fotos se quedan guardadas en este móvil y se enviarán cuando vuelvas a entrar.', 'Salir')) return;
   await desactivar(api).catch(() => {}); // los avisos son de quien ha entrado
   await localFetch('/api/admin/logout', { method: 'POST' });
   location.href = siteRoot + '/';
-});
+}
+document.getElementById('logout').addEventListener('click', salir);
 
 /* ---------------- Estructura ---------------- */
 
+// La administración conserva sus pestañas. Los restaurantes y los comerciales usan la barra de abajo: Inicio, Platos, QR y Más.
 const TABS = [
+  ['restaurantes', 'Restaurantes'], ['comerciales', 'Comerciales'], ['empresa', 'Tu empresa'], ['consumo', 'Motor 3D'], ['cuestionarios', 'Cuestionarios'],
   ['platos', 'Platos'], ['diseno', 'Diseño'], ['estadisticas', 'Visitas'], ['ajustes', 'Ajustes y QR'],
 ];
-// Lo que solo le sirve a quien administra la plataforma no aparece en el panel de los restaurantes.
-const ADMIN_TABS = [['restaurantes', 'Restaurantes'], ['comerciales', 'Comerciales'], ['empresa', 'Tu empresa'], ['consumo', 'Motor 3D'], ['cuestionarios', 'Cuestionarios']];
+const nav = document.getElementById('nav');
+const isAdmin = () => state.me?.superadmin === true;
+const rol = () => ({ owner: canDesign(), seller: isSeller() });
+const ir = (tab) => { state.tab = tab; window.scrollTo({ top: 0 }); return route(); };
 
-function shell(content) {
+/** foco: pantallas con su propio botón de salida (añadir o editar un plato). Se quita la navegación para no perder lo escrito. */
+function shell(content, { foco = false } = {}) {
   topActions.hidden = false;
-  const tabs = el('div', { class: 'tabs', role: 'tablist' },
-    (state.me?.superadmin ? [...ADMIN_TABS, ...TABS] : TABS).filter(([id]) => (id !== 'diseno' || canDesign()) && (id !== 'estadisticas' || !isSeller())).map(([id, label]) => el('button', {
-      type: 'button', role: 'tab', 'aria-selected': String(state.tab === id), text: label,
-      onclick: () => { state.tab = id; route(); },
-    })),
-  );
-  view.replaceChildren(tabs, content);
+  const conNav = !isAdmin() && !foco;
+  nav.hidden = !conNav;
+  document.body.classList.toggle('con-nav', conNav);
+  document.body.classList.toggle('foco', foco && !isAdmin());
+  document.getElementById('logout').hidden = !isAdmin(); // en los locales está en «Más»
+  if (!isAdmin()) { nav.replaceChildren(...barraNav({ el, rol: rol(), tab: state.tab, ir })); view.replaceChildren(content); return; }
+  view.replaceChildren(el('div', { class: 'tabs', role: 'tablist' }, TABS.map(([id, label]) => el('button', {
+    type: 'button', role: 'tab', 'aria-selected': String(state.tab === id), text: label, onclick: () => ir(id),
+  }))), content);
+}
+
+/** Pantallas de la administración y las que comparten todos. */
+const PAGES = {
+  platos: () => renderDishes(), diseno: () => renderDesign(), estadisticas: () => renderStats(), ajustes: () => renderSettings(),
+};
+const ADMIN_PAGES = {
+  restaurantes: () => restaurantsView(), comerciales: () => renderTeam(), consumo: () => usagePage(), cuestionarios: () => renderFeedback(),
+  empresa: () => companyPage({ el, api, notice, field, email: state.me.email }),
+};
+/** Las de dentro de «Más» y las de la barra. */
+const LOCAL_PAGES = {
+  inicio: () => renderHome(), qr: () => page('QR de tu carta', qrCard()), mas: () => menuMas({ el, rol: rol(), ir, salir, quien: state.me?.name || state.me?.email }),
+  restaurante: () => page('Nombre, moneda y precios', restaurantCard()), idiomas: () => page('Idiomas', renderLanguageSettings()), equipo: () => page('Equipo', renderTeam()),
+  vajilla: () => page('Tu vajilla', platesCard(cardCtx())), actividad: () => page('Actividad reciente', activityCard(cardCtx())), motor: () => page('Motor 3D', renderWorkerSettings()),
+  avisos: () => page('Avisos', avisosCard(cardCtx())), cuenta: () => page('Contraseña y sesión', accountCards()),
+};
+const cardCtx = () => ({ el, api, notice, field, confirmDialog, superadmin: isAdmin() });
+const dentroDeMas = (tab) => opciones(rol()).some(([, lista]) => lista.some(([id]) => id === tab));
+const volverAMas = () => el('button', { class: 'link back', type: 'button', text: '← Más', onclick: () => ir('mas') });
+
+async function page(title, cards) {
+  const list = [await cards].flat().filter(Boolean);
+  for (const c of list) if (c.matches?.('details')) c.open = true;
+  return el('section', { class: `stack${list.length === 1 ? ' solo' : ''}` }, el('h1', { text: title }), list);
 }
 
 async function route() {
-  const loading = el('p', { class: 'muted', text: 'Cargando…' });
+  const tab = state.tab, loading = el('p', { class: 'muted', text: 'Cargando…' });
+  const make = (isAdmin() ? ADMIN_PAGES[tab] || PAGES[tab] : LOCAL_PAGES[tab] || PAGES[tab]) || PAGES.platos;
   shell(loading);
+  let content;
   try {
-    if (state.tab === 'restaurantes' && state.me?.superadmin) loading.replaceWith(await restaurantsView());
-    else if (state.tab === 'comerciales' && state.me?.superadmin) loading.replaceWith(await renderTeam());
-    else if (state.tab === 'empresa' && state.me?.superadmin) loading.replaceWith(await companyPage({ el, api, notice, field, email: state.me.email }));
-    else if (state.tab === 'platos') loading.replaceWith(await renderDishes());
-    else if (state.tab === 'diseno') loading.replaceWith(await renderDesign());
-    else if (state.tab === 'consumo') loading.replaceWith(await usagePage());
-    else if (state.tab === 'estadisticas') loading.replaceWith(await renderStats());
-    else if (state.tab === 'cuestionarios') loading.replaceWith(await renderFeedback());
-    else loading.replaceWith(await renderSettings());
-  } catch (err) {
-    loading.replaceWith(notice('error', err.message));
-  }
+    content = await make();
+    if (!isAdmin() && dentroDeMas(tab)) content.prepend(volverAMas());
+  } catch (err) { content = notice('error', err.message); }
+  // Si mientras cargaba se ha ido a otra pantalla, esta ya no está y no se pinta.
+  loading.replaceWith(content);
+}
+
+/* ---------------- Inicio ---------------- */
+
+const qrFlag = 'giq_qr' + siteRoot;
+const qrUsed = () => { try { return localStorage.getItem(qrFlag) === '1'; } catch { return false; } };
+const markQr = () => { try { localStorage.setItem(qrFlag, '1'); } catch { /* sin almacenamiento */ } };
+
+async function renderHome() {
+  const [data, week, year] = await Promise.all([api('/api/admin/dishes'), api('/api/admin/stats?days=7').catch(() => null), qrUsed() ? null : api('/api/admin/stats?days=365').catch(() => null)]);
+  state.data = data;
+  return inicio({ el, dishes: data.dishes, stats: week, qr: qrUsed() || year?.totals?.qr > 0,
+    hacer: { nuevo: () => openForm(), qr: () => ir('qr'), visitas: () => ir('estadisticas'), ...dishActions() } });
 }
 
 /* ---------------- Platos ---------------- */
+
+const dishUrl = (d, rest = '') => `/api/admin/dishes/${encodeURIComponent(d.id)}${rest}`;
+/** Vuelve a la lista con un aviso arriba. */
+async function toList(flash) { state.tab = 'platos'; shell(await renderDishes(flash)); window.scrollTo({ top: 0 }); }
+const review = (d) => renderReview(d, { el, api, notice, shell, loadViewer, confirmDialog, rescan: () => renderScan(d), mejorar: () => mejorar3d(d),
+    back: toList });
+
+/** Lo que se puede hacer con un plato, desde la lista, su menú o el inicio. */
+function dishActions() {
+  const ask = (title, text, label, path, opts, done) => async (d) => {
+    if (!await confirmDialog(title(d), text, label)) return;
+    try { await api(path(d), opts); await toList(notice('ok', done(d))); } catch (err) { alertInline(err.message); }
+  };
+  const edit = async (d) => { state.langs ??= await api('/api/admin/languages').catch(() => null); openForm(d); };
+  return {
+    revisar: review, editar: edit, escanear: (d) => renderScan(d),
+    alergenos: async (d) => { await edit(d); document.getElementById('alergenos')?.scrollIntoView({ block: 'start' }); },
+    cancelar: ask(() => '¿Cancelar el escaneo?', 'Se borran las fotos grabadas y tendrás que grabar de nuevo.', 'Cancelar escaneo', (d) => `/api/admin/scans/${d.scanId}/cancel`, { method: 'POST' }, () => 'Escaneo cancelado.'),
+    restaurar: ask(() => '¿Volver al 3D anterior?', 'Se cambia el modelo de la carta por el que había antes. Puedes deshacerlo igual.', 'Volver', (d) => dishUrl(d, '/modelo/anterior'), { method: 'POST' }, (d) => `«${d.name}» vuelve a tener el 3D anterior.`),
+    eliminar: ask((d) => `¿Eliminar «${d.name}»?`, 'Se borran también su foto y su modelo 3D. No se puede deshacer.', 'Eliminar', (d) => dishUrl(d), { method: 'DELETE' }, (d) => `«${d.name}» eliminado.`),
+  };
+}
 
 async function renderDishes(flash) {
   [state.data, state.langs] = await Promise.all([api('/api/admin/dishes'), api('/api/admin/languages').catch(() => null)]);
   const { dishes } = state.data;
   const wrap = el('section');
   wrap.append(el('div', { class: 'head' },
-    el('div', {}, el('h1', { text: 'Platos' }), el('span', { class: 'muted', text: `${dishes.length} en total` })),
-    el('button', { class: 'btn accent', type: 'button', text: '+ Añadir plato', onclick: () => openForm() }),
+    el('h1', { text: 'Platos' }),
+    el('button', { class: 'btn accent', type: 'button', text: '+ Añadir', 'aria-label': 'Añadir plato', onclick: () => openForm() }),
   ));
   if (flash) { flash.classList.add('flash'); wrap.append(flash); }
   if (!dishes.length) {
-    wrap.append(el('p', { class: 'card muted', text: isSeller() ? 'Aquí verás los platos que añadas tú. Pulsa «Añadir plato» para crear el primero y escanearlo.' : 'Todavía no hay platos. Pulsa «Añadir plato» para subir el primero.' }));
+    wrap.append(el('p', { class: 'card muted', text: isSeller() ? 'Aquí verás los platos que añadas tú. Pulsa «Añadir» para crear el primero y escanearlo.' : 'Todavía no hay platos. Pulsa «Añadir» para crear el primero.' }));
     return wrap;
   }
-  const pending = dishes.filter((d) => d.draft);
-  const review = (d) => renderReview(d, { el, api, notice, shell, loadViewer, confirmDialog, rescan: () => renderScan(d), mejorar: () => mejorar3d(d),
-    back: async (flash) => { shell(await renderDishes(flash)); window.scrollTo({ top: 0 }); } });
-  if (pending.length) wrap.append(el('div', { class: 'card stack to-review' },
-    el('h2', { text: pending.length === 1 ? 'Tienes un 3D nuevo por revisar' : `Tienes ${pending.length} modelos 3D por revisar` }),
-    pending.map((d) => el('div', { class: 'row' }, el('strong', { text: d.name }), el('button', { class: 'btn accent small', type: 'button', text: 'Revisar', onclick: () => review(d) })))));
-  const list = el('div', { class: 'stack', 'data-lista': 'platos' });
-  for (const d of dishes) {
-    const status = {
-      provisional: ['Modelo provisional', 'warn'], escaneado: ['3D escaneado', 'on'], ia: ['3D por IA', 'warn'], externo: ['3D externo', 'on'],
-    }[d.modelStatus] || ['3D', ''];
-    list.append(el('article', { class: 'dish' },
-      d.poster ? el('img', { src: `/${d.poster}`, alt: '', loading: 'lazy' }) : el('div', { class: 'noimg', 'aria-hidden': 'true' }),
-      el('div', {},
-        el('h3', { text: d.name }),
-        el('div', { class: 'meta', text: `${d.categoryName} · ${money(d.priceCents)}${d.author && !isSeller() ? ` · de ${d.author}` : ''}` }),
-        d.scanStatus === 'fallido' && d.scanError ? el('div', { class: 'meta', text: d.scanError }) : null,
-        el('div', { class: 'badges' },
-          el('span', { class: `badge ${d.published ? 'on' : 'off'}`, text: d.published ? 'Publicado' : 'Oculto' }),
-          d.model ? el('span', { class: `badge ${status[1]}`, text: `${status[0]} · ${mb(d.modelBytes)}` }) : el('span', { class: 'badge', text: 'Sin 3D' }),
-          d.poster ? null : el('span', { class: 'badge', text: 'Sin foto' }),
-          d.allergensKnown ? null : el('span', { class: 'badge warn', text: 'Falta confirmar alérgenos' }),
-          d.draft ? el('span', { class: 'badge warn', text: '3D por revisar' }) : scanBadge(d),
-        ),
-      ),
-      el('div', { class: 'actions' },
-        el('a', { class: 'btn ghost small', href: `/plato.html?id=${encodeURIComponent(d.id)}`, target: '_blank', rel: 'noopener', text: 'Ver' }),
-        el('button', { class: 'btn ghost small', type: 'button', text: 'Editar', onclick: () => openForm(d) }),
-        d.scanEngine === 'local' && ['en_cola', 'procesando'].includes(d.scanStatus)
-          ? el('button', { class: 'btn ghost small', type: 'button', text: 'Cancelar 3D', onclick: async () => {
-            if (!await confirmDialog('¿Cancelar el escaneo?', 'Se borran las fotos grabadas y tendrás que grabar de nuevo.', 'Cancelar escaneo')) return;
-            try { await api(`/api/admin/scans/${d.scanId}/cancel`, { method: 'POST' }); view.lastElementChild.replaceWith(await renderDishes(notice('ok', 'Escaneo cancelado.'))); }
-            catch (err) { alertInline(err.message); }
-          } })
-          : el('button', { class: 'btn ghost small', type: 'button', text: d.model ? 'Repetir 3D' : 'Escanear', title: 'Crear el 3D con la cámara', onclick: () => renderScan(d) }),
-        d.canRestore ? el('button', { class: 'btn ghost small', type: 'button', text: '3D anterior', title: 'Volver al modelo 3D que había antes', onclick: async () => {
-          if (!await confirmDialog('¿Volver al 3D anterior?', 'Se cambia el modelo de la carta por el que había antes. Puedes deshacerlo igual.', 'Volver')) return;
-          try { await api(`/api/admin/dishes/${encodeURIComponent(d.id)}/modelo/anterior`, { method: 'POST' }); view.lastElementChild.replaceWith(await renderDishes(notice('ok', `«${d.name}» vuelve a tener el 3D anterior.`))); }
-          catch (err) { alertInline(err.message); }
-        } }) : null,
-        el('button', {
-          class: 'btn ghost small', type: 'button', text: d.published ? 'Ocultar' : 'Mostrar',
-          onclick: async () => {
-            try {
-              await api(`/api/admin/dishes/${encodeURIComponent(d.id)}/published`, {
-                method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ published: !d.published }),
-              });
-              view.lastElementChild.replaceWith(await renderDishes(notice('ok', d.published ? `«${d.name}» ya no se ve en la carta.` : `«${d.name}» vuelve a verse en la carta.`)));
-            } catch (err) { alertInline(err.message); }
-          },
-        }),
-        isSeller() ? null : el('button', {
-          class: 'btn ghost small', type: 'button', text: 'Eliminar',
-          onclick: async () => {
-            if (!await confirmDialog(`¿Eliminar «${d.name}»?`, 'Se borran también su foto y su modelo 3D. No se puede deshacer.')) return;
-            try {
-              await api(`/api/admin/dishes/${encodeURIComponent(d.id)}`, { method: 'DELETE' });
-              const content = await renderDishes(notice('ok', `«${d.name}» eliminado.`));
-              view.lastElementChild.replaceWith(content);
-            } catch (err) { alertInline(err.message); }
-          },
-        }),
-      ),
-    ));
-  }
-  wrap.append(list);
+  wrap.append(listaPlatos(dishes, { el, money, notice, isSeller: isSeller(), hacer: dishActions(),
+    mostrar: (d, published) => api(dishUrl(d, '/published'), { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ published }) }) }));
   if (dishes.some((d) => ['enviando', 'en_cola', 'procesando'].includes(d.scanStatus))) {
-    wrap.append(el('p', { class: 'hint', text: 'Hay escaneos 3D en proceso. Esta lista se actualiza sola cada 30 segundos.' }));
     clearTimeout(state.scanRefresh);
     state.scanRefresh = setTimeout(async () => {
-      if (state.tab !== 'platos' || !document.body.contains(wrap)) return;
+      if (state.tab !== 'platos' || !document.body.contains(wrap) || document.querySelector('dialog[open]')) return;
       await api('/api/admin/scans').catch(() => {});
-      wrap.replaceWith(await renderDishes());
+      if (document.body.contains(wrap) && !document.querySelector('dialog[open]')) wrap.replaceWith(await renderDishes());
     }, 30_000);
   }
   return wrap;
@@ -399,8 +400,36 @@ function field(label, input, hint) {
   return el('label', { class: 'field' }, label, input, hint ? el('small', { text: hint }) : null);
 }
 
+/** Envía el formulario con progreso. Devuelve la respuesta del servidor. */
+function sendDish(data, dish, onProgress) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open(dish ? 'PUT' : 'POST', scoped(dish ? dishUrl(dish) : '/api/admin/dishes'));
+    xhr.upload.onprogress = (ev) => { if (ev.lengthComputable) onProgress?.(Math.round((ev.loaded / ev.total) * 100)); };
+    xhr.onerror = () => reject(new Error('Sin conexión con el servidor. Inténtalo de nuevo.'));
+    xhr.onload = () => {
+      let body = {};
+      try { body = JSON.parse(xhr.responseText || '{}'); } catch { /* respuesta vacía */ }
+      if (xhr.status === 401) { renderLogin('La sesión ha caducado. Vuelve a entrar.'); reject(new Error('Sesión caducada')); return; }
+      if (xhr.status >= 400) reject(new Error(body.error || `Error ${xhr.status}`)); else resolve(body);
+    };
+    xhr.send(data);
+  });
+}
+
+function addDish() {
+  const d = state.data;
+  nuevoPlato({ el, notice, field, shell: (c) => shell(c, { foco: true }), alergenos: d.allergenNames, categorias: d.categories.map((c) => c.name),
+    moneda: d.currency, signo: CURRENCY_SIGN[d.currency] || d.currency, puedeCamara: canGuide(),
+    subir: (data, progress) => sendDish(data, null, progress),
+    leer: async (id) => { state.data = await api('/api/admin/dishes'); return state.data.dishes.find((x) => x.id === id); },
+    salir: () => leaveForm(), escanear: (dish) => renderScan(dish), 
+    completar: async (dish) => { await dishActions().editar(dish); const box = document.getElementById('detalles'); box.open = true; box.scrollIntoView({ block: 'start' }); } });
+}
+
+/** Sin plato, el alta en tres pasos. Con plato, todos sus datos. */
 function openForm(dish) {
-  const editing = Boolean(dish);
+  if (!dish) { addDish(); return; }
   const { categories, allergenNames } = state.data;
   const v = (x) => (x === null || x === undefined ? '' : String(x));
 
@@ -464,7 +493,7 @@ function openForm(dish) {
       }
     } catch (err) { msg.replaceChildren(notice('error', err.message)); }
   };
-  const currentModel = editing && dish.model ? el('div', { class: 'grid' },
+  const currentModel = dish.model ? el('div', { class: 'grid' },
     el('div', { class: 'current' },
       `Tiene modelo 3D (${mb(dish.modelBytes)}). Si subes otro, se reemplaza.`,
       el('label', { class: 'check' }, el('input', { type: 'checkbox', name: 'removeModel', value: 'true' }), 'Quitar modelo')),
@@ -490,7 +519,7 @@ function openForm(dish) {
   });
   const translations = otherLangs.length ? el('details', { class: 'card' },
     el('summary', { text: `Traducciones (${otherLangs.map((c) => c.toUpperCase()).join(', ')})` }),
-    el('p', { class: 'hint', text: 'Si dejas un idioma vacío, se usa el español. En Ajustes y QR puedes traducir automáticamente todo lo que falte y después revisarlo aquí. Si cambias el texto en español, las traducciones automáticas se borran para volver a generarlas.' }),
+    el('p', { class: 'hint', text: 'Si dejas un idioma vacío, se usa el español. En «Idiomas» puedes traducir automáticamente todo lo que falte y después revisarlo aquí. Si cambias el texto en español, las traducciones automáticas se borran para volver a generarlas.' }),
     el('div', { class: 'grid' }, trBlocks)) : null;
 
   const msg = el('div');
@@ -501,7 +530,7 @@ function openForm(dish) {
 
   const form = el('form', { class: 'grid', novalidate: true },
     el('div', { class: 'head' },
-      el('h1', { text: editing ? 'Editar plato' : 'Añadir plato' }),
+      el('h1', { text: 'Editar plato' }),
       el('button', { class: 'btn ghost small', type: 'button', text: 'Cancelar', onclick: () => leaveForm() }),
     ),
     el('div', { class: 'card grid' },
@@ -511,21 +540,21 @@ function openForm(dish) {
             el('label', { class: 'btn', for: 'camera', text: '📷 Hacer foto' }), camera,
             el('label', { class: 'btn ghost', for: 'gallery', text: 'Elegir de la galería' }), gallery),
           photoHint,
-          editing && dish.poster ? el('label', { class: 'check' }, removePhoto, 'Quitar foto') : null)),
+          dish.poster ? el('label', { class: 'check' }, removePhoto, 'Quitar foto') : null)),
       field('Nombre del plato', name),
       catList,
       el('div', { class: 'cols' }, field(`Precio (${CURRENCY_SIGN[state.data.currency] || state.data.currency})`, price, state.data.currency === 'PEN' ? 'Precio final, con IGV incluido' : null), field('Categoría', category, 'Elige una o escribe una nueva')),
       published,
     ),
-    el('div', { class: 'card grid' },
+    el('div', { class: 'card grid', id: 'alergenos' },
       el('h2', { text: 'Alérgenos' }),
       el('p', { class: 'hint', text: 'Hacen falta para mostrar el plato. Marca todos los que contiene, incluidas salsas y aceites. Si dudas, pregunta en cocina.' }),
       allergens,
       el('label', { class: 'check big' }, noAllergens, 'No contiene ninguno de esta lista')),
-    el('details', { class: 'card', open: editing && (dish.description || dish.ingredients?.length) ? true : null },
+    el('details', { class: 'card', id: 'detalles', open: dish.description || dish.ingredients?.length ? true : null },
       el('summary', { text: 'Más detalles (descripción, ingredientes, ración)' }),
       el('div', { class: 'grid' }, field('Descripción', desc), field('Ingredientes', ingredients, 'Separados por comas'), field('Ración', portion), featured)),
-    editing ? el('div', { class: 'card row' }, el('div', {}, el('strong', { text: dish.model ? 'Este plato ya tiene 3D' : 'Todavía no tiene 3D' }), el('p', { class: 'hint', text: 'Se crea escaneando el plato con el móvil sobre el tapete.' })), el('button', { class: 'btn', type: 'button', text: dish.model ? 'Repetir el escaneo' : 'Escanear', onclick: () => renderScan(dish) })) : null,
+    el('div', { class: 'card row' }, el('div', {}, el('strong', { text: dish.model ? 'Este plato ya tiene 3D' : 'Todavía no tiene 3D' }), el('p', { class: 'hint', text: 'Se crea escaneando el plato con el móvil sobre el tapete.' })), el('button', { class: 'btn', type: 'button', text: dish.model ? 'Repetir el escaneo' : 'Escanear', onclick: () => renderScan(dish) })),
     el('details', { class: 'card' },
       el('summary', { text: 'Avanzado: medidas o modelo 3D propio' }),
       el('div', { class: 'grid' },
@@ -567,31 +596,20 @@ function openForm(dish) {
     if (photoFile) data.set('photo', photoFile, photoFile.name || 'foto.jpg');
     if (!model.files.length) data.delete('model');
 
-    const xhr = new XMLHttpRequest();
-    xhr.open(editing ? 'PUT' : 'POST', scoped(editing ? `/api/admin/dishes/${encodeURIComponent(dish.id)}` : '/api/admin/dishes'));
     submit.disabled = true;
     progress.hidden = false; progressText.hidden = false;
     progressText.textContent = 'Guardando…';
-    xhr.upload.onprogress = (ev) => {
-      if (!ev.lengthComputable) return;
-      const pct = Math.round((ev.loaded / ev.total) * 100);
+    sendDish(data, dish, (pct) => {
       bar.style.width = `${pct}%`;
       progressText.textContent = pct < 100 ? `Subiendo… ${pct} %` : (model.files.length ? 'Procesando el modelo 3D (puede tardar hasta un minuto)…' : 'Guardando…');
-    };
-    xhr.onerror = () => { submit.disabled = false; progress.hidden = true; progressText.hidden = true; msg.append(notice('error', 'Sin conexión con el servidor. Inténtalo de nuevo.')); };
-    xhr.onload = async () => {
-      submit.disabled = false; progress.hidden = true; progressText.hidden = true;
-      let body = {};
-      try { body = JSON.parse(xhr.responseText || '{}'); } catch { /* respuesta vacía */ }
-      if (xhr.status === 401) return renderLogin('La sesión ha caducado. Vuelve a entrar.');
-      if (xhr.status >= 400) { msg.append(notice('error', body.error || `Error ${xhr.status}`)); return; }
+    }).then(async (body) => {
       if (state.returnTo && !body.model) { location.href = state.returnTo; return; }
-      await showSaved(body, `${editing ? 'Cambios guardados.' : 'Plato añadido a la carta.'}${body.foto3d ? ' El motor 3D procesará la foto.' : ''}`);
-    };
-    xhr.send(data);
+      await showSaved(body, `Cambios guardados.${body.foto3d ? ' El motor 3D procesará la foto.' : ''}`);
+    }).catch((err) => msg.append(notice('error', err.message)))
+      .finally(() => { submit.disabled = false; progress.hidden = true; progressText.hidden = true; });
   });
 
-  shell(form);
+  shell(form, { foco: true });
   window.scrollTo({ top: 0 });
 }
 
@@ -602,6 +620,7 @@ function leaveForm() {
 
 async function showSaved(result, text) {
   const parts = [text];
+  state.tab = 'platos';
   if (result.model) {
     const m = result.model;
     parts.push(`Modelo 3D: ${String(m.widthCm).replace('.', ',')} × ${String(m.depthCm).replace('.', ',')} cm, ${String(m.heightCm).replace('.', ',')} cm de alto, ${String(m.sizeMb).replace('.', ',')} MB.`);
@@ -705,7 +724,7 @@ async function renderFeedback() {
 
 /* ---------------- Ajustes y QR ---------------- */
 
-async function renderSettings() {
+async function restaurantCard() {
   const s = await api('/api/admin/settings');
   const name = el('input', { type: 'text', value: s.name, maxlength: 80 });
   const tagline = el('input', { type: 'text', value: s.tagline, maxlength: 140 });
@@ -732,8 +751,12 @@ async function renderSettings() {
       msg.append(notice('ok', 'Guardado.'));
     } catch (err) { msg.append(notice('error', err.message)); }
     save.disabled = false;
+    if (!isAdmin()) showBrand(name.value);
   });
+  return form;
+}
 
+async function qrCard() {
   const mesa = el('input', { type: 'text', placeholder: 'Ej.: 4 (vacío = carta general)', maxlength: 10, pattern: '[A-Za-z0-9_-]*' });
   const img = el('img', { alt: 'Código QR', src: '/api/admin/qr' });
   const link = el('a', { class: 'btn ghost small', href: '/api/admin/qr', download: 'qr-carta.png', text: 'Descargar PNG' });
@@ -761,7 +784,16 @@ async function renderSettings() {
   };
   mesa.addEventListener('input',update);
   update();
+  for (const a of [link, svg]) a.addEventListener('click', markQr); // el paso «Pon el QR en tus mesas» queda hecho
+  return el('div', { class: 'card grid qr' },
+    el('h2', { text: 'QR de la carta' }),
+    field('Mesa', mesa, 'Cada mesa puede tener su QR; así ves desde qué mesa se abre la carta.'),
+    el('p',{class:'hint',text:'Puedes cambiar platos, precios y diseño sin volver a imprimir el QR.'}),
+    img, urlText, el('div', { class: 'row' }, link,svg,copy));
+}
 
+/** Contraseña, verificación en dos pasos y sesiones de quien ha entrado. */
+async function accountCards() {
   const cur = el('input', { type: 'password', autocomplete: 'current-password' });
   const nxt = el('input', { type: 'password', autocomplete: 'new-password', minlength: '8' });
   const pwMsg = el('div');
@@ -789,36 +821,19 @@ async function renderSettings() {
   const sesCard = el('div', { class: 'card grid' }, el('h2', { text: 'Tu sesión' }),
     el('p', { class: 'hint', text: 'Si pierdes un móvil o dejas el panel abierto en otro sitio, ciérralo desde aquí.' }), sesMsg, el('div', { class: 'row end' }, sesBtn));
 
-  const teamCard = state.me?.superadmin ? null : await renderTeam(); // la administración lo tiene en «Comerciales»
-  const ctx = { el, api, notice, field, confirmDialog };
   // Quien entra solo con Google no tiene contraseña aquí: su seguridad está en su cuenta de Google.
   const local = state.me?.password !== false;
-  const avisos = await avisosCard({ ...ctx, superadmin: state.me?.superadmin });
-  const [twoFactor, activity, plates] = await Promise.all([local ? twoFactorCard(ctx) : el('div', { class: 'card grid' }, el('h2', { text: 'Tu acceso' }), el('p', { class: 'hint', text: `Entras con Google (${state.me.google}). La verificación en dos pasos se activa en tu cuenta de Google.` })), state.me?.isOwner ? activityCard(ctx) : null, isSeller() ? null : platesCard(ctx)]);
-  const langCard = canDesign() && await renderLanguageSettings();
-  const kiriForm = !siteRoot && state.me?.superadmin && (await kiriStatus())?.configured && await renderKiriSettings();
-  const workerCard = state.me?.isOwner && await renderWorkerSettings();
-  return el('section', { class: 'stack' },
-    el('h1', { text: 'Ajustes y QR' }),
-    el('div', { class: 'card grid qr' },
-      el('h2', { text: 'QR de la carta' }),
-      field('Mesa', mesa, 'Cada mesa puede tener su QR; así ves desde qué mesa se abre la carta.'),
-      el('p',{class:'hint',text:'Puedes cambiar platos, precios y diseño sin volver a imprimir el QR.'}),
-      img, urlText, el('div', { class: 'row' }, link,svg,copy)),
-    avisos,
-    canDesign() && form,
-    teamCard,
-    langCard,
-    plates,
-    twoFactor,
-    sesCard,
-    local && pwForm,
-    activity,
-    workerCard,
-    kiriForm,
-  );
+  const access = local ? await twoFactorCard(cardCtx()) : el('div', { class: 'card grid' }, el('h2', { text: 'Tu acceso' }), el('p', { class: 'hint', text: `Entras con Google (${state.me.google}). La verificación en dos pasos se activa en tu cuenta de Google.` }));
+  return [access, sesCard, local && pwForm];
 }
 
+/** «Ajustes y QR» de la administración: todo en una página. Los restaurantes lo tienen repartido en «QR» y «Más». */
+async function renderSettings() {
+  const ctx = cardCtx();
+  const kiri = !siteRoot && (await kiriStatus())?.configured && renderKiriSettings();
+  const cards = await Promise.all([qrCard(), avisosCard(ctx), restaurantCard(), renderLanguageSettings(), platesCard(ctx), accountCards(), activityCard(ctx), renderWorkerSettings(), kiri]);
+  return el('section', { class: 'stack' }, el('h1', { text: 'Ajustes y QR' }), cards.flat());
+}
 
 /* ---------------- Escaneo 3D con KIRI Engine ---------------- */
 
@@ -846,7 +861,7 @@ async function workerStatus() {
 
 function workerLine(w) {
   if(w?.central)return !w.paired?'Motor temporalmente no disponible.':w.online?'Conectado. Todo listo para escanear.':'Las capturas se guardarán en cola hasta que vuelva el motor.';
-  if (!w?.paired) return 'Sin conectar. Conéctalo en Ajustes y QR → Mi ordenador.';
+  if (!w?.paired) return 'Sin conectar. Genera una clave y ponla en Gastro IQ Motor.';
   if (w.online) return `Conectado ahora${w.machine?.name ? ` (${w.machine.name})` : ''}.`;
   return w.lastSeen ? `Apagado o sin conexión (visto por última vez ${new Date(w.lastSeen).toLocaleString('es-ES')}). Las grabaciones esperarán en cola.` : 'Clave creada, pero el ordenador aún no se ha conectado.';
 }
@@ -1332,7 +1347,7 @@ async function envioHecho(e, r) {
   barra.append(card);
   e.alAcabar?.();
   // Si está en la lista, que aparezca «en cola» sin tener que recargar.
-  if (document.querySelector('[data-lista="platos"]') && !document.getElementById('dialog').open) view.lastElementChild.replaceWith(await renderDishes());
+  if (document.querySelector('[data-lista="platos"]') && !document.querySelector('dialog[open]')) view.lastElementChild.replaceWith(await renderDishes());
 }
 
 /** Al entrar: continúa con lo que quedó a medias en este móvil. */
@@ -1372,6 +1387,7 @@ function mejorar3d(dish) {
 }
 
 async function renderScan(dish) {
+  state.tab = 'platos'; // al terminar o cancelar se vuelve a la lista
   const [worker, kiri] = await Promise.all([workerStatus(), kiriStatus()]);
   const advanced = !worker?.central && (kiri?.configured || /meshroom/i.test(worker?.machine?.engine || ''));
   const msg = el('div');
@@ -2098,7 +2114,7 @@ async function renderLanguageSettings() {
     try {
       await save();
       const r = await api('/api/admin/translate-missing', { method: 'POST' });
-      state.tab = 'ajustes'; await route();
+      await ir(isAdmin() ? 'ajustes' : 'idiomas');
       view.lastElementChild.prepend(notice('ok', `Listo: ${r.translated} textos traducidos. Revísalos en cada plato (Editar → Traducciones).`));
     } catch (err) {
       msg.replaceChildren(notice('error', err.message));
@@ -2120,7 +2136,7 @@ async function renderLanguageSettings() {
   );
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
-    try { await save(); state.tab = 'ajustes'; await route(); view.lastElementChild.prepend(notice('ok', 'Idiomas guardados.')); }
+    try { await save(); await ir(isAdmin() ? 'ajustes' : 'idiomas'); view.lastElementChild.prepend(notice('ok', 'Idiomas guardados.')); }
     catch (err) { msg.replaceChildren(notice('error', err.message)); }
   });
   return form;
@@ -2220,6 +2236,12 @@ function readHash() {
   };
 }
 
+/** En los locales, arriba va el nombre del restaurante. */
+function showBrand(name) {
+  document.getElementById('brandName').textContent = name || 'Mi carta';
+  document.getElementById('brandTag').hidden = true;
+}
+
 async function start() {
   const s = await localFetch('/api/admin/session', { cache: 'no-store' }).then((r) => r.json()).catch(() => null);
   state.signup = s?.signup === true;
@@ -2242,11 +2264,11 @@ async function start() {
   }
   if (!s.loggedIn) { renderLogin(why); return; }
   state.me = s.user;
-  state.tab = s.user?.superadmin && !hash.dishes ? 'restaurantes' : 'platos';
+  state.tab = hash.dishes || isSeller() ? 'platos' : isAdmin() ? 'restaurantes' : 'inicio';
   if (hash.dishes) history.replaceState(null, '', location.pathname);
   retomarEnvios();
   mantener(api);
-  if (siteRoot) document.querySelector('.brand .muted').textContent = '· Mi carta';
+  if (!isAdmin()) api('/api/admin/settings').then((c) => showBrand(c.name)).catch(() => {});
   const who = document.getElementById('who');
   if (who) who.textContent = s.user?.name || s.user?.email || '';
   state.returnTo = hash.back;
