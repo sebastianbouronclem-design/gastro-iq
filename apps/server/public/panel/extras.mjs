@@ -15,7 +15,7 @@ export function veredicto(d) {
 }
 
 /** Pantalla para dar el visto bueno al 3D antes de que lo vean los clientes. */
-export async function renderReview(dish, { el, api, notice, shell, loadViewer, back, rescan, confirmDialog }) {
+export async function renderReview(dish, { el, api, notice, shell, loadViewer, back, rescan, mejorar, confirmDialog }) {
   const d = dish.draft, base = `/api/admin/dishes/${encodeURIComponent(dish.id)}`;
   await loadViewer().catch(() => {});
   const vista = { ...dish, dimensions: { widthCm: d.widthCm, depthCm: d.depthCm, heightCm: d.heightCm } };
@@ -27,6 +27,8 @@ export async function renderReview(dish, { el, api, notice, shell, loadViewer, b
   const usePhoto = el('input', { type: 'checkbox', checked: !dish.poster });
   const ok = el('button', { class: 'btn accent wide', type: 'button', text: 'Ponerlo en la carta' });
   const again = el('button', { class: 'btn ghost wide', type: 'button', text: 'No está bien: repetir el escaneo' });
+  // Solo si la laptop conserva las fotos de este mismo 3D.
+  const mejor = dish.reusable?.id === d.scan ? el('button', { class: 'btn wide', type: 'button', text: dish.reusable.mat ? 'Completar con más fotos' : 'Mejorar este 3D', onclick: () => mejorar() }) : null;
   const work = async (button, action) => {
     msg.replaceChildren();
     ok.disabled = again.disabled = true;
@@ -59,7 +61,7 @@ export async function renderReview(dish, { el, api, notice, shell, loadViewer, b
         ? `Medido con el tapete: ${cm(d.widthCm)} × ${cm(d.depthCm)} cm y ${cm(d.heightCm)} cm de alto. En la mesa saldrá a tamaño real.`
         : `Tamaño: ${cm(d.widthCm)} cm de ancho, según la medida que indicaste.` }),
       el('label', { class: 'check' }, usePhoto, 'Usar esta vista como foto del plato'),
-      msg, ok, again),
+      msg, ok, mejor, again),
     dish.model ? el('details', { class: 'card' }, el('summary', { text: 'Comparar con el que hay ahora en la carta' }), visor(dish.model, dish, `Modelo actual de ${dish.name}`)) : null));
   window.scrollTo({ top: 0 });
 }

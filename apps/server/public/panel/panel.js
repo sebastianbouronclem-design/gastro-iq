@@ -1,14 +1,15 @@
-import { crearEnvios, almacenMovil } from './envios.mjs?v=020';
+import { crearEnvios, almacenMovil } from './envios.mjs?v=024';
 import { avisosCard, ofrecer, mantener, desactivar } from './avisos.mjs?v=020';
 import { perspectiva, ajustarVista } from '/visor.js';
 import { encuadrePlato, Selector, medirVideo, maximaResolucion, mejorVista, regionGuia, diagnostico, suficiente, rumbo } from './video-selection.mjs?v=015';
 import { planCaptura, inclinacion, Orbit, sectorDe, SECTORES } from './angles.mjs?v=018';
-import { matCapture, buscarTapete } from './captura.mjs?v=020';
+import { matCapture, buscarTapete } from './captura.mjs?v=024';
 import { OBJETIVO, escalaImpresa } from './tapete.mjs';
 import { renderReview, twoFactorCard, activityCard, platesCard, companyPage } from './extras.mjs?v=025';
 import { listaPlatos } from './platos.mjs?v=025';
 import { nuevoPlato } from './nuevo.mjs?v=025';
 import { inicio, barra as barraNav, menuMas, opciones } from './inicio.mjs?v=025';
+import { renderCompletar } from './completar.mjs?v=024';
 // Gastro IQ · Panel del restaurante (laboratorio)
 // Sin build ni dependencias. Todo el texto entra con textContent (nunca innerHTML).
 
@@ -345,7 +346,7 @@ async function renderHome() {
 const dishUrl = (d, rest = '') => `/api/admin/dishes/${encodeURIComponent(d.id)}${rest}`;
 /** Vuelve a la lista con un aviso arriba. */
 async function toList(flash) { state.tab = 'platos'; shell(await renderDishes(flash)); window.scrollTo({ top: 0 }); }
-const review = (d) => renderReview(d, { el, api, notice, shell, loadViewer, confirmDialog, rescan: () => renderScan(d),
+const review = (d) => renderReview(d, { el, api, notice, shell, loadViewer, confirmDialog, rescan: () => renderScan(d), mejorar: () => mejorar3d(d),
     back: toList });
 
 /** Lo que se puede hacer con un plato, desde la lista, su menú o el inicio. */
@@ -1302,7 +1303,7 @@ async function gestorEnvios() {
   envios ??= crearEnvios({
     almacen, sitio: siteRoot, tanda: BATCH, alCambiar: pintarEnvio, alTerminar: envioHecho,
     red: {
-      abrir: (id) => con(`/api/admin/dishes/${encodeURIComponent(id)}/captura`, { method: 'POST' }),
+      abrir: (id, completar) => con(`/api/admin/dishes/${encodeURIComponent(id)}/captura`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ completar: completar === true }) }),
       estado: (id) => con(captura(id)),
       fotos: (id, blobs, desde, signal) => {
         const fd = new FormData();
@@ -1367,6 +1368,23 @@ window.addEventListener('beforeunload', (e) => {
 
 /** Lo que mide de verdad la línea de 10 cm del tapete impreso. Se pregunta una vez por móvil. */
 const savedScale = () => { try { return localStorage.getItem('giq_tapete') || '10'; } catch { return '10'; } };
+
+/** Completar un 3D que ya existe: por zonas y con pocas fotos, o recalcularlo con las que hay. */
+function mejorar3d(dish) {
+  const volver = async (flash) => { state.tab = 'platos'; shell(await renderDishes(flash)); window.scrollTo({ top: 0 }); };
+  return renderCompletar(dish, { el, api, notice, shell, loadViewer, puedeCamara: canGuide(), volver,
+    fotos: async (vistas) => {
+      const scan = await (await gestorEnvios()).nuevo({ id: dish.id, name: dish.name, completar: true });
+      const meta = {};
+      scan.envio.pintar = () => { const tag = document.querySelector('.guide .sync-count'); if (tag) tag.textContent = scan.envio.estado === 'sin-red' ? 'Sin conexión' : `${scan.envio.ficha.enviadas} enviadas`; };
+      try {
+        for await (const blob of matCapture({ el, toJpeg, meta, solo: vistas })) await scan.add(blob, { basta: meta.basta === true });
+        scan.envio.pintar = null;
+        await scan.lista({});
+      } catch (err) { scan.envio.pintar = null; await scan.cancelar(); throw err; }
+      await volver(notice('ok', 'Fotos guardadas. Se envían solas y se unen a las que ya había. Te avisaremos cuando puedas comparar el resultado.'));
+    } });
+}
 
 async function renderScan(dish) {
   state.tab = 'platos'; // al terminar o cancelar se vuelve a la lista
@@ -1594,6 +1612,8 @@ async function renderScan(dish) {
     el('div', { class: 'head' },
       el('h1', { text: `3D de «${dish.name}»` }),
       el('button', { class: 'btn ghost small', type: 'button', text: 'Cancelar', onclick: leaveForm })),
+    dish.reusable && dish.model && !dish.draft ? el('div', { class: 'card grid' }, el('p', { text: '¿El 3D que tienes está casi bien? No hace falta repetirlo entero.' }),
+      el('button', { class: 'btn wide', type: 'button', text: dish.reusable.mat ? 'Completar con más fotos' : 'Mejorar el 3D que ya tienes', onclick: () => mejorar3d(dish) })) : null,
     el('div', { class: 'card grid scan-studio' },
       modes, matCard, bottleSize,
       guideBtn || notice('warn', 'Abre el panel en el móvil para usar la cámara.'),

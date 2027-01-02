@@ -16,7 +16,7 @@ import { platformOwner, prefix } from '../lib/servicio/locales.mjs';
 import { LIMITS } from '../lib/carta/archivos.mjs';
 import { approveModel, rejectModel, reorientDish, restorePrevious } from '../lib/modelos3d/modelos.mjs';
 import { listPlates, removePlate, renamePlate } from '../lib/modelos3d/vajilla.mjs';
-import { addCaptureFrames, cancelCapture, captureStatus, finishCapture, startCapture, startPhotoScan } from '../lib/modelos3d/captura.mjs';
+import { addCaptureFrames, cancelCapture, captureStatus, finishCapture, startCapture, startPhotoScan, recalculate } from '../lib/modelos3d/captura.mjs';
 import { cancelScan } from '../lib/modelos3d/trabajos.mjs';
 import { createWorkerToken, revokeWorkerToken, workerInfo } from '../lib/modelos3d/motor.mjs';
 import { usageRoutes } from './consumo.mjs';
@@ -118,7 +118,13 @@ export function panelRoutes({ env, auth, wrap, json, publicBase }) {
   const scanPhotos = uploads({ fields: [{ name: 'fotos', maxCount: PHOTOS_PER_REQUEST }], fileMb: 8, wait: 0 });
   /** Sin sitio en la base de datos el móvil insiste solo; quien puede arreglarlo es la administración. */
   const whenFull = (fn) => wrap(async (req, res) => { try { await fn(req, res); } catch (err) { if (err.status === 507) noticeFull(); throw err; } });
-  admin.post('/dishes/:id/captura', whenFull(async (req, res) => res.status(201).json(await startCapture(req.params.id))));
+  admin.post('/dishes/:id/captura', json, whenFull(async (req, res) => res.status(201).json(await startCapture(req.params.id, req.body || {}))));
+  // Volver a calcular con las fotos que ya guarda la laptop (el motor nuevo puede mejorar un 3D antiguo).
+  admin.post('/dishes/:id/recalcular', wrap(async (req, res) => {
+    const out = await recalculate(req.params.id);
+    await watchMotor(out.dishId);
+    res.status(202).json(out);
+  }));
   admin.get('/capturas/:id', wrap(async (req, res) => res.json(await captureStatus(req.params.id))));
   admin.post('/capturas/:id/fotos', scanPhotos, wrap(async (req, res) => {
     const out = await addCaptureFrames(req.params.id, req.files?.fotos || [], req.body?.offset);

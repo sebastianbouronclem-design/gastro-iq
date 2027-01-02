@@ -83,6 +83,8 @@ CREATE INDEX IF NOT EXISTS scans_status_idx ON scans (status);
 -- Motor del escaneo: 'kiri' (nube, de pago) o 'local' (ordenador del propietario con Meshroom, gratis).
 ALTER TABLE scans ADD COLUMN IF NOT EXISTS engine text NOT NULL DEFAULT 'kiri';
 ALTER TABLE scans ADD COLUMN IF NOT EXISTS locked_at timestamptz;
+-- Escaneo que completa a otro: el motor une sus fotos nuevas a las que conserva del anterior.
+ALTER TABLE scans ADD COLUMN IF NOT EXISTS base_id bigint;
 
 -- Fotos de un escaneo local, guardadas solo hasta que el ordenador lo procesa (luego se borran).
 CREATE TABLE IF NOT EXISTS scan_frames (

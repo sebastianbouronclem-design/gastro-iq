@@ -200,7 +200,7 @@ function renderReview(st) {
         fallback ? el('p', { class: 'note', text: 'Con estas fotos no salió el 3D real; este modelo es de IA y la carta lo indicará. Si no te convence, descártalo y vuelve a escanear.' }) : null,
         j.error ? el('p', { class: 'note bad', text: j.error }) : null,
         el('div', { class: 'actions' },
-          ready ? el('button', { class: 'btn accent', type: 'button', text: 'Publicar en la carta', onclick: () => act(() => post(`/api/trabajos/${id}/publicar`)) }) : null,
+          ready ? el('button', { class: 'btn accent', type: 'button', text: j.scan.review ? 'Enviar para que lo acepten' : 'Publicar en la carta', title: j.scan.review ? 'El local lo revisa en su panel y pulsa «Ponerlo en la carta». Hasta entonces no lo ven los clientes.' : '', onclick: () => act(() => post(`/api/trabajos/${id}/publicar`)) }) : null,
           j.state === 'error' ? el('button', { class: 'btn accent', type: 'button', text: 'Reintentar', onclick: () => act(() => post(`/api/trabajos/${id}/reintentar`)) }) : null,
           (ready || j.state === 'error') && !j.scan.bottle && j.scan.engine === 'real' && j.result?.engineUsed !== 'ia' ? el('button', { class: 'btn light', type: 'button', text: 'Repetir con IA', onclick: () => act(() => post(`/api/trabajos/${id}/repetir-ia`)) }) : null,
           el('button', { class: 'btn light', type: 'button', text: 'Devolver a la cola', title: 'Lo deja pendiente para más tarde', onclick: () => act(() => post(`/api/trabajos/${id}/liberar`)) }),

@@ -192,8 +192,13 @@ def detectar_vajilla(vertices):
     return ajuste, r, altura*escala+origen[1], suelo*escala+origen[1]
 
 
-def casco_vajilla(ajuste, alto, paso=160):
-    """Carcasa cerrada con labio redondeado, panza y pie plano. Eje vertical +Y."""
+ARRIBA_CASCO = [(.41, .29), (.68, .36), (.80, .54), (.93, .82), (.975, .954)]  # cara superior de la carcasa
+
+
+def casco_vajilla(ajuste, alto, paso=160, visto=None):
+    """Carcasa cerrada con labio redondeado, panza y pie plano. Eje vertical +Y.
+    `visto`: puntos de la superficie fotografiada, con el plato en el origen. La carcasa queda siempre por debajo: solo
+    tapa huecos, no asoma en manchas lisas entre el dibujo del plato."""
     _,_,a,b,theta,n=ajuste
     t=np.arange(paso)*2*np.pi/paso
     x,z=np.cos(t),np.sin(t)
@@ -201,7 +206,9 @@ def casco_vajilla(ajuste, alto, paso=160):
     x,z=x*a/norma,z*b/norma
     c,s=np.cos(theta),np.sin(theta)
     x,z=c*x-s*z,s*x+c*z
-    perfil=[(.41,.29),(.68,.36),(.80,.54),(.93,.82),(.975,.954),
+    rb,hb=np.array(ARRIBA_CASCO).T
+    finos=np.r_[np.arange(.08,.93,.05),.93,.975]
+    perfil=[*zip(finos,np.interp(finos,rb,hb)),
             (.984,.971),(.99,.976),(.995,.97),(.999,.955),(1,.935),
             (1,.9),(.998,.867),(.991,.827),(.975,.784),(.88,.56),
             (.71,.255),(.57,.122),(.54,.032),(.52,0),(.465,0),(.45,.066)]
@@ -219,7 +226,31 @@ def casco_vajilla(ajuste, alto, paso=160):
     for i in range(paso):
         f.append([len(v)-paso+i,len(v)-paso+(i+1)%paso,len(v)])
     v.append([0,.066*alto,0])
-    return np.array(v),np.array(f)
+    v=np.array(v)
+    if visto is not None and len(visto):
+        from scipy.spatial import cKDTree
+        plano=np.r_[0,0,ajuste[2:]]
+        radio=(a+b)/2
+        r=coordenadas_borde(visto[:,[0,2]],plano)
+        cerca=r<.96
+        q=visto[cerca]
+        sobra=np.interp(r[cerca],rb,hb)*alto-q[:,1]  # cuánto quedaría la carcasa por encima de lo fotografiado
+        arriba=np.arange(1+(len(finos)-1)*paso)
+        baja=np.zeros(len(arriba))
+        for i,ids in enumerate(cKDTree(q[:,[0,2]]).query_ball_point(v[arriba][:,[0,2]],.05*radio)):
+            if ids:
+                baja[i]=max(0,sobra[ids].max()+.006*radio)
+        v[arriba,1]=np.maximum(v[arriba,1]-baja,np.minimum(.01*radio,v[arriba,1]))
+        # La cara de abajo acompaña: nunca atraviesa la de arriba ni la mesa.
+        n=len(finos)-1
+        techo=v[1:1+n*paso,1].reshape(n,paso)
+        for k in range(n,len(perfil)):
+            if perfil[k][0]<.96 and k>len(finos):
+                j=1+k*paso+np.arange(paso)
+                tapa=np.array([np.interp(perfil[k][0],finos[:n],techo[:,i]) for i in range(paso)])
+                v[j,1]=np.clip(np.minimum(v[j,1],tapa-.006*radio),0,None)
+        v[-1,1]=min(v[-1,1],max(0,v[0,1]-.006*radio))
+    return v,np.array(f)
 
 
 def alisar_esmalte(v, caras, r, alto, uv, img, tono):

@@ -4,7 +4,7 @@
 
 ## Panel más sencillo para los restaurantes · Web 0.25.0 · 2 de enero de 2027
 
-Aprobado por el propietario sobre una imagen del antes y el después. **En la rama `feature/panel-sencillo`, sin publicar.** Solo cambia la web; sin cambios en la base de datos ni en el motor.
+Aprobado por el propietario sobre una imagen del antes y el después. Publicación autorizada por el propietario el 2-1-2027 (petición nº 34). Solo cambia la web; sin cambios en la base de datos ni en el motor.
 
 - **Navegación:** Inicio, Platos, QR y Más, abajo en el móvil y arriba en pantallas anchas. En «Más» está todo lo que antes ocupaba «Diseño», «Visitas» y «Ajustes y QR», en pantallas separadas. La administración conserva sus nueve pestañas; los comerciales ven Platos, QR y Más.
 - **Inicio:** tres pasos con lo que ya está hecho (plato, escaneo y QR). Al terminarlos enseña lo que espera una decisión y las visitas de la semana. El paso del QR se da por hecho al descargarlo o cuando alguien abre la carta con él.
@@ -12,7 +12,33 @@ Aprobado por el propietario sobre una imagen del antes y el después. **En la ra
 - **Lista:** una sola acción por plato, interruptor de visible y menú «⋯». Los 3D por revisar van primero.
 - **Código:** `public/panel/inicio.mjs`, `platos.mjs` y `nuevo.mjs`; «Ajustes» se divide en tarjetas que usan las dos navegaciones.
 
-**Probado:** 171 pruebas automáticas del servidor y el panel (7 nuevas) y 48 del motor y el visor. Recorrido en Chromium a 390 px con cámara simulada (alta, alérgenos, interruptor, menú, revisión del 3D, QR, todas las pantallas de «Más», administración y comercial) y sin desbordes a 320, 390 y 1280 px. **Sin probar en un iPhone o Android físicos ni con un restaurante de verdad.**
+**Probado:** 177 pruebas automáticas del servidor y el panel, unidas con la 0.24 (7 nuevas) y 48 del motor y el visor. Recorrido en Chromium a 390 px con cámara simulada (alta, alérgenos, interruptor, menú, revisión del 3D, QR, todas las pantallas de «Más», administración y comercial) y sin desbordes a 320, 390 y 1280 px. **Sin probar en un iPhone o Android físicos ni con un restaurante de verdad.**
+## Escaneo más fiable y completar un 3D · Motor 0.21.0 y Web 0.24.0 · 29 de diciembre de 2026
+
+**Publicado** el 2-1-2027 con autorización del propietario (petición nº 33): web 0.24.0 en producción y motor 0.21.0 en `motor-estable`. Pedido por el propietario tras revisar los fideos en un tupper (restaurante «Prueba», escaneo del 23-12, 108 fotos, sin tapete).
+
+**Qué pasó con los fideos.** El 3D no aparecía porque estaba como borrador: el botón del motor decía «Publicar en la carta», pero en un local solo lo envía para que lo acepten. Las manchas claras del plato eran la carcasa lisa de porcelana, que asomaba hasta 0,3 mm por encima de la superficie fotografiada.
+
+**Tiempos medidos** (registros guardados en la laptop):
+
+| Escaneo | Fotos | Bajar fotos | Situar y superficie | Textura | Total |
+|---|---|---|---|---|---|
+| Omelette | 59 a 1920 px | 12 s | 142 s | 125 s | 5,5 min |
+| Amareto, resolución completa | 60 en 4K | 114 s | 840 s | 67 s | 18 min |
+| Cerdo, resolución completa | 60 en 4K | 68 s | 838 s | 162 s | 19 min |
+| Fideos, mitad de resolución | 108 en 4K | 159 s | sin registro | sin registro | 25 min |
+
+**Cambios**
+
+- **La carcasa queda siempre por debajo de lo fotografiado.** En el modelo real de los fideos, entre el 54 % y el 88 % del radio, la parte que asoma pasa del 3,8 % al 0,0 %.
+- **Aviso temprano.** RealityScan trabaja en dos pasos: sitúa las fotos y el motor comprueba cuántas encajan y si falta un lado. Si no sirven, avisa sin calcular la superficie, aunque la entrega sea manual. Si el segundo paso falla, se repite todo seguido como antes.
+- **Descarga adelantada.** La laptop baja las fotos mientras el móvil las envía.
+- **Completar con más fotos.** Al revisar un 3D hecho con tapete se tocan hasta tres zonas y el móvil pide solo esas vistas. Se unen a las que guarda la laptop. Sin tapete solo se puede «Volver a calcular». El resultado llega como borrador y, si el parecido baja más de dos puntos, se queda el anterior.
+- **COLMAP** (respaldo) calcula la profundidad a 2000 px en lugar de 4096.
+- **Fotos de los escaneos** en `Gastro IQ escaneos`, en la carpeta del usuario. Antes estaban en la carpeta temporal de Windows; se mueven solas. El registro ya no se pierde al cerrar la app.
+- **Solo la hoja del tapete** (`RS_ZONA=1`): preparado y **apagado** hasta medirlo con un escaneo real.
+
+**Probado:** pruebas automáticas y `workers/reconstruction/test/simulacion/recorrido.mjs`, que recorre servidor, motor y Python con un RealityScan simulado (completo, completar, vuelta incompleta, zona y fallo del segundo paso). Pantalla en Chromium a 390 px con cámara simulada: 11 vistas pedidas, 11 recibidas. **Sin probar:** RealityScan de verdad con los dos pasos, un móvil real y completar un plato real.
 
 ## Platos que no son redondos · Motor 0.20.0 y Web 0.23.1 · 28 de diciembre de 2026
 

@@ -348,6 +348,7 @@ body.guide-open { overflow: hidden; }
 
 /* Revisión del 3D, actividad y vajilla */
 .review3d model-viewer { width:100%; height:min(62vh,460px); border-radius:16px; background:radial-gradient(#fff,#ecebe7); --progress-bar-color:#0f6b4f; }
+.zona { width:34px; height:34px; padding:0; border:3px solid #fff; border-radius:50%; background:#c8102e; color:#fff; font:700 15px/1 inherit; box-shadow:0 2px 8px #0006; cursor:pointer; }
 .to-review { border:2px solid #0f6b4f; }
 .to-review .row { justify-content:space-between; align-items:center; }
 .activity { list-style:none; margin:0; padding:0; display:grid; gap:10px; }

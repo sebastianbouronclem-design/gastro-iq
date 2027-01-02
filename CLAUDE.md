@@ -22,3 +22,4 @@ Lee esto antes de tocar el repositorio.
 18. Un aviso o una copia nunca pueden hacer fallar ni retrasar la operación principal.
 19. Servidor: el mapa está en `docs/ARQUITECTURA.md`. `rutas/` decide quién puede; `lib/` contiene las reglas. Lo que escriba en la base de datos fuera del panel o del motor llama a `changed()`, o la carta tardará en enterarse. Preparar modelos 3D va siempre en `lib/modelos3d/taller.mjs`, nunca en el hilo que atiende a los clientes.
 20. Toda ruta nueva de `/api/admin` tiene que pasar `test/seguridad.test.mjs`. Un dato personal nuevo se añade a la tabla de `docs/ARQUITECTURA.md`, a `privacidad.html` y, si caduca, a `lib/servicio/limpieza.mjs`.
+21. Completar un 3D (`scans.base_id`) une fotos nuevas a las que guarda la laptop en `Gastro IQ escaneos`. Solo por zonas si el escaneo se hizo con tapete. Siempre llega como borrador. Tras tocar el motor o la cola: `node workers/reconstruction/test/simulacion/recorrido.mjs`.

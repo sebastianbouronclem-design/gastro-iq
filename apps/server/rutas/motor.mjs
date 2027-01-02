@@ -72,7 +72,7 @@ export function motorRoutes({ wrap, json, version, secret }) {
   router.get('/scans/:id/frames/:idx', wrap(async (req, res) => res.type('application/octet-stream').end(await frameBytes(req.scanId, Number(req.params.idx)))));
   router.post('/scans/:id/result', uploads({ fields: [{ name: 'model', maxCount: 1 }], fileMb: LIMITS.modelMb, maxFields: 30, fieldKb: 16 }), wrap(async (req, res) => {
     const out = await submitResult(req.scanId, req.files?.model?.[0], req.body);
-    await noticeReady(out);
+    await (out.kept ? noticeFailed(req.scanId) : noticeReady(out));
     res.json(out);
   }));
   router.post('/scans/:id/fail', json, wrap(async (req, res) => { await failScan(req.scanId, req.body); await noticeFailed(req.scanId); ok(res); }));

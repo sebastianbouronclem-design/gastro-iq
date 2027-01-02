@@ -3,7 +3,7 @@
  * brújula ni seguir un orden. La persona rodea el plato y cada zona que falta se fotografía sola.
  */
 import { maximaResolucion } from './video-selection.mjs';
-import { Localizador, Cobertura, ANILLOS, OBJETIVO } from './tapete.mjs';
+import { Localizador, Cobertura, ANILLOS } from './tapete.mjs';
 
 const LADO_FOTO = 2880;   // lado mayor de cada foto: 0,2 mm por píxel a medio metro
 const LADO_LECTURA = 1280; // suficiente para leer los marcadores a ras de mesa
@@ -122,7 +122,7 @@ export function consejo(pose, cob) {
 }
 
 /** @param meta recibe { mat } al terminar; meta.sinTapete = true si la persona prefiere seguir sin él. */
-export async function* matCapture({ el, toJpeg, meta }) {
+export async function* matCapture({ el, toJpeg, meta, solo = null }) {
   const stream = await navigator.mediaDevices.getUserMedia({
     audio: false,
     video: { facingMode: { ideal: 'environment' }, width: { ideal: 3840 }, height: { ideal: 2160 }, frameRate: { ideal: 30 } },
@@ -135,11 +135,11 @@ export async function* matCapture({ el, toJpeg, meta }) {
   await maximaResolucion(track);
   const video = el('video', { class: 'guide-video', playsinline: '', muted: '', autoplay: '' });
   video.muted = true; video.playsInline = true; video.srcObject = stream;
-  const domo = cupula(), cob = new Cobertura(), loc = new Localizador(), marcas = lector();
-  const cuenta = el('strong', { class: 'mat-count', text: `0 de ${OBJETIVO}` });
+  const domo = cupula(), cob = new Cobertura(ANILLOS, solo), loc = new Localizador(), marcas = lector();
+  const cuenta = el('strong', { class: 'mat-count', text: `0 de ${cob.objetivo}` });
   const texto = el('p', { class: 'mat-tip', role: 'status', text: 'Buscando el tapete…' });
   const flecha = el('span', { class: 'mat-arrow', 'aria-hidden': 'true' });
-  const barra = el('progress', { max: OBJETIVO, value: 0, 'aria-label': 'Vistas guardadas' });
+  const barra = el('progress', { max: cob.objetivo, value: 0, 'aria-label': 'Vistas guardadas' });
   const enviadas = el('small', { class: 'sync-count', text: '0 enviadas' });
   const cancelar = el('button', { class: 'btn ghost', type: 'button', text: 'Cancelar' });
   const terminar = el('button', { class: 'btn accent', type: 'button', text: 'Terminar', hidden: true });
@@ -183,7 +183,7 @@ export async function* matCapture({ el, toJpeg, meta }) {
     notas[c.celda.anillo].push(c.nota);
     meta.basta = cob.suficiente();
     cola.push(blob); wake?.();
-    cuenta.textContent = `${cob.total} de ${OBJETIVO}`;
+    cuenta.textContent = `${cob.total} de ${cob.objetivo}`;
     barra.value = cob.total;
     const lleno = cob.completo(c.celda.anillo) && !anilloHecho[c.celda.anillo];
     if (lleno) anilloHecho[c.celda.anillo] = true;
@@ -207,7 +207,7 @@ export async function* matCapture({ el, toJpeg, meta }) {
     const leidas = await marcas.leer(img);
     if (fin) return;
     const pose = loc.situar(leidas, a, b);
-    if (pose) { visto = ahora; meta.mat = pose.formato; sin.hidden = true; } else if (ahora - visto > 7000 && !cob.total) sin.hidden = false;
+    if (pose) { visto = ahora; meta.mat = pose.formato; sin.hidden = true; } else if (ahora - visto > 7000 && !cob.total && !solo) sin.hidden = false;
     const c = consejo(pose, cob);
     domo.pintar(cob, pose, c.destino);
     if (!pose || c.mal) {
